@@ -1,0 +1,16 @@
+{
+  "name": "Accreto — Solar System Formation",
+  "short_name": "Accreto",
+  "description": "Real-time 3D astrophysics simulation of protoplanetary disk collapse, pebble accretion, gas giant formation, and terrestrial giant impacts.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#05070d",
+  "theme_color": "#05070d",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

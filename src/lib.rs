@@ -1,0 +1,323 @@
+//! Accreto — Real-time 3D Solar System Formation Simulator in Rust, WebAssembly, and WebGPU.
+
+pub mod camera;
+pub mod error;
+pub mod graphics;
+pub mod physics;
+pub mod postprocess;
+pub mod renderer;
+pub mod scenarios;
+pub mod units;
+pub mod utils;
+
+use crate::camera::{Camera, CameraPreset};
+use crate::error::AppError;
+use crate::graphics::Graphics;
+use crate::physics::Simulation;
+use crate::renderer::{DEFAULT_PARTICLE_COUNT, Renderer, VisualSettings};
+use crate::scenarios::{ScenarioId, SimConfig};
+use glam::Vec3;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+pub struct AccretoApp {
+    graphics: Graphics,
+    sim: Simulation,
+    camera: Camera,
+    renderer: Renderer,
+    visual: VisualSettings,
+    speed_mult: f64,
+    paused: bool,
+}
+
+#[wasm_bindgen]
+impl AccretoApp {
+    /// Boot the WebGPU simulation attached to an existing `<canvas>` element.
+    pub async fn create(canvas: web_sys::HtmlCanvasElement) -> Result<AccretoApp, JsValue> {
+        utils::init_panic_hook();
+
+        let graphics = Graphics::new(canvas).await?;
+        let aspect = graphics.size.0 as f32 / graphics.size.1.max(1) as f32;
+        let sim = Simulation::new(SimConfig::default());
+        let camera = Camera::new(aspect);
+        let renderer = Renderer::new(
+            &graphics.device,
+            graphics.config.format,
+            graphics.surface_is_srgb,
+            graphics.size,
+            &sim,
+            DEFAULT_PARTICLE_COUNT,
+        );
+
+        Ok(Self {
+            graphics,
+            sim,
+            camera,
+            renderer,
+            visual: VisualSettings::default(),
+            speed_mult: 1.0,
+            paused: false,
+        })
+    }
+
+    /// Resize the WebGPU swapchain and HDR post-processing targets.
+    pub fn resize(&mut self, width: u32, height: u32) {
+        if self.graphics.resize(width, height) {
+            self.camera.set_aspect(width, height);
+            self.renderer.resize(&self.graphics.device, (width, height));
+        }
+    }
+
+    /// Step astrophysics & render one HDR WebGPU frame.
+    pub fn frame(&mut self, dt_sec: f64) {
+        let dt = dt_sec.clamp(0.0, 0.05);
+        if !self.paused {
+            self.sim.step(dt, self.speed_mult);
+        }
+
+        // Smoothly follow selected planet if any
+        let followed_pos = self
+            .sim
+            .selected_body_id
+            .and_then(|id| self.sim.body_by_id(id))
+            .map(|b| Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32));
+        self.camera.update(dt as f32, followed_pos);
+
+        let output = match self.graphics.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                self.graphics.reconfigure();
+                return;
+            }
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return,
+            wgpu::CurrentSurfaceTexture::Validation => return,
+        };
+
+        let view = output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+
+        self.renderer.render(
+            &self.graphics.device,
+            &self.graphics.queue,
+            &view,
+            &mut self.sim,
+            &self.camera,
+            &self.visual,
+            dt as f32,
+            self.speed_mult as f32,
+            self.paused,
+        );
+
+        output.present();
+    }
+
+    /// Return a JSON snapshot of current epoch, stellar parameters, counts, selected body, and Mass-Distance chart data.
+    pub fn telemetry_json(&self) -> String {
+        serde_json::to_string(&self.sim.snapshot()).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    /// Return current simulation configuration as JSON (useful after scenario preset switches).
+    pub fn config_json(&self) -> String {
+        serde_json::to_string(&self.sim.config).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    // === Playback & Time Controls ===
+
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    pub fn toggle_paused(&mut self) -> bool {
+        self.paused = !self.paused;
+        self.paused
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    pub fn set_speed(&mut self, speed: f64) {
+        self.speed_mult = speed.clamp(0.1, 16.0);
+    }
+
+    // === Scenario & Astrophysics Parameter Controls ===
+
+    pub fn set_scenario(&mut self, scenario_id: &str) -> Result<String, JsValue> {
+        let scenario = ScenarioId::from_str_id(scenario_id)
+            .ok_or_else(|| AppError::Config(format!("Unknown scenario: {scenario_id}")))?;
+        let cfg = SimConfig::for_scenario(scenario);
+        self.sim.reset(cfg);
+        self.renderer.reseed_particles(
+            &self.graphics.device,
+            &self.sim,
+            self.renderer.particle_count(),
+        );
+        self.camera.clear_focus();
+        // Compact M-dwarf systems look best framed closer in!
+        if scenario == ScenarioId::CompactSuperEarths {
+            self.camera.apply_preset(CameraPreset::InnerSystem);
+        } else {
+            self.camera.apply_preset(CameraPreset::ObliqueDisk);
+        }
+        Ok(self.config_json())
+    }
+
+    pub fn restart(&mut self) {
+        let mut cfg = self.sim.config.clone();
+        // Bump seed slightly so Restart explores a fresh chaotic realization while keeping exact physics parameters!
+        cfg.seed = cfg.seed.wrapping_add(137);
+        self.sim.reset(cfg);
+        self.renderer.reseed_particles(
+            &self.graphics.device,
+            &self.sim,
+            self.renderer.particle_count(),
+        );
+        self.camera.clear_focus();
+    }
+
+    pub fn set_star_mass(&mut self, mass_solar: f64) {
+        self.sim.config.star_mass_solar = mass_solar.clamp(0.2, 2.0);
+    }
+
+    pub fn set_disk_mass(&mut self, mmsn: f64) {
+        self.sim.config.disk_mass_mmsn = mmsn.clamp(0.3, 3.0);
+    }
+
+    pub fn set_metallicity(&mut self, z: f64) {
+        self.sim.config.metallicity = z.clamp(0.25, 3.0);
+    }
+
+    pub fn set_disk_lifetime(&mut self, myr: f64) {
+        self.sim.config.disk_lifetime_myr = myr.clamp(1.5, 10.0);
+    }
+
+    pub fn set_migration_strength(&mut self, strength: f64) {
+        self.sim.config.migration_strength = strength.clamp(0.0, 2.5);
+    }
+
+    pub fn set_particle_count(&mut self, count: u32) {
+        self.renderer
+            .reseed_particles(&self.graphics.device, &self.sim, count);
+    }
+
+    pub fn particle_count(&self) -> u32 {
+        self.renderer.particle_count()
+    }
+
+    // === Visual Overlay Controls ===
+
+    pub fn set_show_nebula(&mut self, show: bool) {
+        self.visual.show_nebula = show;
+    }
+
+    pub fn set_show_snow_line(&mut self, show: bool) {
+        self.visual.show_snow_line = show;
+    }
+
+    pub fn set_show_habitable_zone(&mut self, show: bool) {
+        self.visual.show_habitable_zone = show;
+    }
+
+    pub fn set_show_orbits(&mut self, show: bool) {
+        self.visual.show_orbits = show;
+    }
+
+    // === Camera & Interactive Planet Picking ===
+
+    pub fn orbit_camera(&mut self, dx: f32, dy: f32) {
+        self.camera.orbit(dx, dy);
+    }
+
+    pub fn zoom_camera(&mut self, delta: f32) {
+        self.camera.zoom(delta);
+    }
+
+    pub fn set_camera_preset(&mut self, preset_id: &str) {
+        if let Some(preset) = CameraPreset::from_str_id(preset_id) {
+            self.sim.selected_body_id = None;
+            self.camera.clear_focus();
+            self.camera.apply_preset(preset);
+        }
+    }
+
+    pub fn toggle_auto_orbit(&mut self) -> bool {
+        self.camera.auto_orbit = !self.camera.auto_orbit;
+        self.camera.auto_orbit
+    }
+
+    /// Pick a planet/embryo under normalized screen coordinates `(ndc_x, ndc_y)` in `[-1, 1]`.
+    /// Returns the selected body ID (or 0 if empty space cleared selection).
+    pub fn pick_at_ndc(&mut self, ndc_x: f32, ndc_y: f32) -> u32 {
+        if let Some(id) = self.camera.pick_body(ndc_x, ndc_y, &self.sim.bodies) {
+            self.select_body(id);
+            id
+        } else {
+            self.clear_selection();
+            0
+        }
+    }
+
+    pub fn select_body(&mut self, id: u32) {
+        if let Some(b) = self.sim.body_by_id(id) {
+            let pos = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
+            let rad = b.visual_radius() as f32;
+            self.sim.selected_body_id = Some(id);
+            self.camera.focus_body(pos, rad);
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.sim.selected_body_id = None;
+        self.camera.clear_focus();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::renderer::{
+        GpuGiantWake, GpuGravBody, GpuParticle, GpuPlanet, OverlayVertex, SceneUniforms,
+        SimComputeUniforms,
+    };
+
+    #[test]
+    fn gpu_buffer_structs_have_valid_alignment() {
+        assert_eq!(std::mem::size_of::<SceneUniforms>() % 16, 0);
+        assert_eq!(std::mem::size_of::<SimComputeUniforms>() % 16, 0);
+        assert_eq!(std::mem::size_of::<GpuGravBody>() % 16, 0);
+        assert_eq!(std::mem::size_of::<GpuGiantWake>() % 16, 0);
+        assert_eq!(std::mem::size_of::<GpuParticle>(), 48);
+        assert_eq!(std::mem::size_of::<GpuPlanet>(), 64);
+        assert_eq!(std::mem::size_of::<OverlayVertex>(), 28);
+    }
+
+    #[test]
+    fn all_wgsl_shaders_parse_and_validate_with_naga() {
+        let shaders = [
+            (
+                "disk_compute.wgsl",
+                include_str!("shaders/disk_compute.wgsl"),
+            ),
+            ("backdrop.wgsl", include_str!("shaders/backdrop.wgsl")),
+            ("nebula_disk.wgsl", include_str!("shaders/nebula_disk.wgsl")),
+            ("particles.wgsl", include_str!("shaders/particles.wgsl")),
+            ("planets.wgsl", include_str!("shaders/planets.wgsl")),
+            ("overlays.wgsl", include_str!("shaders/overlays.wgsl")),
+            ("post.wgsl", include_str!("shaders/post.wgsl")),
+        ];
+
+        for (name, src) in shaders {
+            let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| {
+                panic!("WGSL parse failed in {name}:\n{}", e.emit_to_string(src))
+            });
+            let mut validator = naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            );
+            validator
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("WGSL validation failed in {name}:\n{e:?}"));
+        }
+    }
+}
