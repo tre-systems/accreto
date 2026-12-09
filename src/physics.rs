@@ -388,14 +388,17 @@ impl Body {
         }
         let thermal_keep = (((460.0 - self.eq_temp_k) / 140.0).clamp(0.0, 1.0))
             * (((r_orb - 0.25) / 0.20).clamp(0.0, 1.0));
-        // During gas-rich Epochs II-III, any growing giant >= 15 M_earth carries a luminous
-        // PDS 70c-style circumplanetary accretion disk; post-gas, massive giants >= 45 M_earth retain icy rings.
-        let raw = if gas_fraction > 0.10 && m >= 15.0 {
-            (m / 80.0).clamp(0.30, 1.0)
-        } else if m >= 45.0 {
+        // During gas-rich Epochs II-III, growing giants smoothly develop a luminous PDS 70c-style
+        // circumplanetary accretion disk (10 -> 45 M_earth); post-gas, massive giants smoothly
+        // retain icy rings (36 -> 75 M_earth) with zero sudden blink-on!
+        let raw = if gas_fraction > 0.10 && m >= 10.0 {
+            let cpd_ramp = ((m - 10.0) / 35.0).clamp(0.0, 1.0);
+            cpd_ramp * (0.25 + 0.75 * (m / 85.0).clamp(0.0, 1.0))
+        } else if m >= 36.0 {
             let ring_prob = ((self.seed * 17.31).sin() * 0.5 + 0.5).clamp(0.0, 1.0) as f64;
-            if m > 85.0 || ring_prob > 0.45 {
-                (0.40 + 0.60 * ring_prob).clamp(0.40, 1.0)
+            let mass_ramp = ((m - 36.0) / 34.0).clamp(0.0, 1.0);
+            if m > 75.0 || ring_prob > 0.45 {
+                mass_ramp * (0.38 + 0.62 * ring_prob).clamp(0.38, 1.0)
             } else {
                 0.0
             }

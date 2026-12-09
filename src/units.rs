@@ -158,18 +158,18 @@ pub fn planet_radius_earth(
     r_sub * (1.0 - blend) + r_giant * blend
 }
 
-/// Proportionate 3D display radius in AU:
-/// - Planetesimals/embryos (< 0.20 M_earth): tiny (0.008–0.028 AU) so they never look like giant dots.
-/// - True planets: Earth ~0.052 AU, Ice Giant ~0.098 AU, Jupiter ~0.162 AU (nesting cleanly inside ALMA gaps).
+/// Smooth C-infinity 3D display radius in AU (zero popping discontinuity as embryos grow into planets!):
+/// - Ceres/Moon planetesimals (~0.001-0.01 M_earth): 0.009-0.015 AU
+/// - Emerging protoplanets (~0.05-0.20 M_earth): smoothly swells 0.023-0.035 AU
+/// - True planets: Earth ~0.054 AU, Ice Giant ~0.102 AU, Jupiter ~0.158 AU (nesting cleanly inside ALMA gaps).
 pub fn visual_radius_au(total_me: f64, r_earth: f64) -> f64 {
     let m = total_me.max(1e-4);
-    if m < 0.20 {
-        (0.008 + 0.020 * (m / 0.20).powf(0.45)).clamp(0.008, 0.028)
-    } else {
-        let r_log = (1.0 + r_earth.max(0.3)).ln();
-        let base = 0.018 + 0.044 * r_log + 0.009 * (1.0 + m).ln().powf(0.70);
-        base.clamp(0.028, 0.185)
-    }
+    let r_e = r_earth.max(0.06);
+    let tiny = 0.0075 + 0.026 * (m / (m + 0.08)).powf(0.55);
+    let r_log = (1.0 + r_e).ln();
+    let macro_r = 0.016 + 0.044 * r_log + 0.009 * (1.0 + m).ln().powf(0.70);
+    let w = 0.5 + 0.5 * ((m.ln() - 0.18_f64.ln()) / 0.85).tanh();
+    (tiny * (1.0 - w) + macro_r * w).clamp(0.0075, 0.185)
 }
 
 /// Hill sphere radius in AU for a body of mass `mass_me` orbiting at `r_au` around `star_mass_solar`.
@@ -339,5 +339,25 @@ mod tests {
             (r_46 - r_44).abs() / r_44 < 0.08,
             "mass-radius must be continuous across 45 M_e: r(44)={r_44}, r(46)={r_46}"
         );
+    }
+
+    #[test]
+    fn visual_radius_grows_smoothly_without_popping_discontinuities() {
+        let mut prev = visual_radius_au(0.001, 0.12);
+        let mut m = 0.001_f64;
+        while m <= 500.0 {
+            let next_m = m * 1.08;
+            let re = planet_radius_earth(0.31 * next_m, 0.68 * next_m, 0.01 * next_m, 0.0, 260.0, 10.0);
+            let cur = visual_radius_au(next_m, re);
+            let rel_jump = (cur - prev).abs() / prev.max(1e-6);
+            assert!(
+                rel_jump < 0.05,
+                "visual_radius_au jumped {:.1}% from m={m:.4} ({prev:.4}) to m={next_m:.4} ({cur:.4})",
+                rel_jump * 100.0
+            );
+            assert!(cur >= prev - 1e-9, "visual_radius_au must be non-decreasing");
+            prev = cur;
+            m = next_m;
+        }
     }
 }
