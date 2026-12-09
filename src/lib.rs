@@ -1,13 +1,22 @@
 //! Accreto — Real-time 3D Solar System Formation Simulator in Rust, WebAssembly, and WebGPU.
 
+#[forbid(unsafe_code)]
 pub mod camera;
+#[forbid(unsafe_code)]
 pub mod disk;
+#[forbid(unsafe_code)]
 pub mod error;
+#[forbid(unsafe_code)]
 pub mod graphics;
+#[forbid(unsafe_code)]
 pub mod physics;
+#[forbid(unsafe_code)]
 pub mod postprocess;
+#[forbid(unsafe_code)]
 pub mod renderer;
+#[forbid(unsafe_code)]
 pub mod scenarios;
+#[forbid(unsafe_code)]
 pub mod units;
 pub mod utils;
 

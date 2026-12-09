@@ -4,4 +4,12 @@
 /node_modules
 .wrangler
 .DS_Store
+Thumbs.db
 *.log
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.vscode/
+.idea/

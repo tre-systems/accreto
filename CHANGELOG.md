@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to Accreto are documented in this file.
+
+## [0.6.0] — 2026-12-09
+
+### Astrophysics & Performance
+- Upgraded viscous disk heating to a Bell–Lin opacity-thermostat + Alcalá `Ṁ ∝ M★^1.8` law with a Lambrechts–Johansen outward pebble production front, `1450 K` silicate sublimation, coupled Thomas-tridiagonal boundary bins, and smooth magnetospheric cavity bounds (`0.017–0.085 AU`).
+- Replaced outward periapsis kicks with an Oberth-free circularizing Masset cavity trap; added Pierens–Raymond viscous Grand-Tack gating, 4:3/3:2 compact-chain resonant braking, and 4-tier energy-neutral post-gas stirring.
+- Improved impact thermodynamics (mass-weighted H₂/silicate specific heat and `T^4` radiative combination), Fortney giant degeneracy compression, Earth-matched `0.05%` inner water fraction, isolated hyperbolic rogues, exact flyby star back-reaction + tidal disk truncation, and Domingos Hill-stability pruning for volcanic Io / hazy Titan / icy / rocky moons.
+- Added minor-body gravity/collision partitioning (`< 0.012 M⊕`), single-`ln(r)` `DiskGrid::sample_all(r)`, and `max_substeps = 180` exact symplectic Verlet — achieving a ~5× benchmark speedup (102 runs in 74.7 s).
+
+### Graphics, Shaders & WebGPU
+- Upgraded tone mapping to **AgX Punchy** with 5-tap bilinear-folded bloom and zero `unsafe` code in WebGPU render passes.
+- Added clip-space billboard frustum culling, 360°-occluded IGN-dithered violet-indigo XUV cometary tails, edge-on HH 30 dark midplane dust absorption across the protostar, obsidian-crimson Hot Jupiters with eastward substellar hotspots, deep Cassini nightsides, orthonormal tangent-space surface relief, equatorial ring/moon alignment with opposition surge, and ridged synestia vapor rings.
+- Lowered close-up zoom floor to `0.028 AU`, added star-mass-scaled camera framing for `0.12 M☉` TRAPPIST-1 systems, workgroup-aligned GPU particle counts (`60,032` default), and filtered `< 0.05 M⊕` embryos out of compute gravity.
+
+### UI, Accessibility & Documentation
+- Fixed shareable `?scenario=&seed=` URL hydration TDZ bug and added custom physics parameter URL serialization (`m, d, z, lt, mig`) plus same-seed `Apply (Same Seed)`.
+- Hoisted `#lineup-tooltip` to top-level fixed (`z-index: 220`) with card dodging and safe `textContent` updates, kept `#status-toast` permanently mounted for `aria-live`, collapsed `Nebula & Star` in `<details>`, added live `#encounter-pill` for Cosmic Events, and added a 1-click `View 3D Moons (0.10×)` ↔ `Restore` pill inside the Planet Inspector.
+- Overhauled the 2D lineup (2-pass monotonic ring-aware non-overlap, cached backdrop, synestia/PDS 70c rings) and async `1600×540` poster exporter (3-tier staggered captions).
+- Updated `/physics` equations, Figures 3/4/6, v0.6.0 102-run observational benchmark summary, and all 41 references.
+
+## [0.5.0] — 2026-12-09
+- Added `0.12 M☉` TRAPPIST-1 Resonant Chain scenario, 3D Keplerian orbiting moons (slow-mo/paused), transient molten post-impact synestia rings, anti-stellar XUV photoevaporation tails, smooth glint-to-sphere emergence, Solar System reference overlay (`V`), `1600×540` poster export, Rogue Planet & Passing Star Flyby sandbox events, and emergent planet origin biographies.
+
+## [0.4.0] — 2026-12-09
+- Added bottom log-scale solar system lineup strip with planets, rings, moons, belts, and live collision shockwaves; calibrated zero-planet initialization (`t = 0.00 Myr`), Bondi-to-Hill pebble accretion, and 96-run observational population synthesis.
+
+## [0.3.0] — 2026-12-09
+- Set serene `0.30×` default playback speed, added 3D volumetric blackbody giant-impact plumes and anisotropic Keplerian-sheared ejecta bursts, and introduced four-regime Leinhardt–Stewart collisions.
+
+## [0.2.0] — 2026-12-09
+- Introduced conservative 128-bin `DiskGrid`, Birnstiel pebble drift, Kanagawa gaps, emergent Lindblad migration & Grand Tack, half-res Beer–Lambert volumetric gas disk, 3-level Karis bloom + AgX tone mapping, pointer-reveal minimalist HUD, and `/physics` companion essay.
+
+## [0.1.0] — 2026-12-08
+- Initial Rust + WebAssembly + WebGPU solar system formation simulator deployed to `accreto.tre.systems`.

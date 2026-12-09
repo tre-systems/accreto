@@ -1,8 +1,17 @@
 {
   "name": "accreto",
+  "private": true,
   "type": "module",
   "version": "0.6.0",
   "description": "Real-time 3D solar system formation simulation in Rust, WebAssembly, and WebGPU",
+  "homepage": "https://accreto.tre.systems",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tre-systems/accreto.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tre-systems/accreto/issues"
+  },
   "scripts": {
     "build:wasm": "wasm-pack build --target web --release --out-dir pkg --out-name accreto",
     "assemble": "node scripts/assemble-dist.mjs dist",

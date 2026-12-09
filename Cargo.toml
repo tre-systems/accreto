@@ -5,7 +5,11 @@ edition = "2024"
 authors = ["Total Reality Engineering"]
 description = "Real-time 3D solar system formation simulation in Rust, WebAssembly, and WebGPU — conservative 1D protoplanetary disk, pebble accretion, core accretion, ALMA gaps, emergent migration, and giant impacts."
 license = "MIT"
+readme = "README.md"
+homepage = "https://accreto.tre.systems"
 repository = "https://github.com/tre-systems/accreto"
+keywords = ["astrophysics", "simulation", "webgpu", "wasm", "n-body"]
+categories = ["science", "simulation", "wasm", "rendering"]
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = ["-O3"]

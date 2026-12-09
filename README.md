@@ -1,5 +1,8 @@
 # Accreto
 
+[![CI](https://github.com/tre-systems/accreto/actions/workflows/ci.yml/badge.svg)](https://github.com/tre-systems/accreto/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **Real-time 3D solar system formation simulation in Rust, WebAssembly, and WebGPU.**
 
 Live at **[accreto.tre.systems](https://accreto.tre.systems/)** · Companion science essay at **[accreto.tre.systems/physics](https://accreto.tre.systems/physics)**
@@ -56,6 +59,12 @@ npx wrangler deploy --dry-run
 npx wrangler deploy
 ```
 
+## Contributing & Security
+
+- Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, verification commands, and astrophysics benchmark guidelines.
+- Release history is tracked in [CHANGELOG.md](CHANGELOG.md).
+- To report a security issue privately, see [SECURITY.md](SECURITY.md).
+
 ## License
 
-MIT — Total Reality Engineering (`tre.systems`)
+[MIT](LICENSE) — Total Reality Engineering (`tre.systems`)
