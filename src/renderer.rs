@@ -1301,7 +1301,11 @@ impl Renderer {
             let vel_dir =
                 Vec3::new(ev.vel.x as f32, ev.vel.y as f32, ev.vel.z as f32).normalize_or_zero();
             let regime_seed = (ev.regime as u32 as f32) + ev.seed.clamp(0.0, 0.98) * 0.5;
-            let plume_rad = ev.radius_au.min((pos.length() * 0.36).max(0.018));
+            let plume_scale = match visual.scale_mode {
+                PlanetScaleMode::TrueScale => 0.12_f32,
+                PlanetScaleMode::Adaptive => (free_zoom_scale as f32).clamp(0.10, 1.45),
+            };
+            let plume_rad = (ev.radius_au * plume_scale).min((pos.length() * 0.28).max(0.012));
             let plume_dist = (pos - eye).length();
             let plume_sort_key = (plume_dist - plume_rad * 0.45).max(0.0).powi(2);
             self.planet_scratch.push((

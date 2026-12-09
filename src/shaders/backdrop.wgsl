@@ -96,6 +96,20 @@ fn oct_encode(d: vec3<f32>) -> vec2<f32> {
     return p;
 }
 
+// Realistic HR-diagram spectral tint (B/A sapphire-white, F/G crisp ivory, K golden, M warm amber)
+fn star_spectral_tint(u: f32) -> vec3<f32> {
+    if (u < 0.18) {
+        return mix(vec3<f32>(0.54, 0.74, 1.05), vec3<f32>(0.84, 0.92, 1.04), u / 0.18);
+    }
+    if (u < 0.55) {
+        return mix(vec3<f32>(0.90, 0.94, 1.02), vec3<f32>(1.00, 0.94, 0.84), (u - 0.18) / 0.37);
+    }
+    if (u < 0.84) {
+        return mix(vec3<f32>(1.00, 0.90, 0.74), vec3<f32>(1.02, 0.74, 0.46), (u - 0.55) / 0.29);
+    }
+    return mix(vec3<f32>(1.02, 0.70, 0.42), vec3<f32>(0.98, 0.52, 0.32), (u - 0.84) / 0.16);
+}
+
 fn star_layer_oct(uv: vec2<f32>, scale: f32, density_cut: f32, boost: f32) -> vec3<f32> {
     let p = uv * scale;
     let cell = floor(p);
@@ -104,17 +118,14 @@ fn star_layer_oct(uv: vec2<f32>, scale: f32, density_cut: f32, boost: f32) -> ve
     if (rnd.x < density_cut) {
         return vec3<f32>(0.0);
     }
-    let offset = (rnd.yz - 0.5) * 0.62;
+    let offset = (rnd.yz - 0.5) * 0.66;
     let d = length(f - offset);
-    let radius = mix(0.025, 0.095, pow(rnd.y, 3.0));
-    let core = exp(-(d * d) / max(radius * radius * 0.25, 1e-5));
-    let halo = exp(-d * 18.0) * 0.16 * smoothstep(0.19, 0.08, d);
-    let mag = pow(rnd.z, 3.6) * boost;
-
-    // Realistic stellar O/B/A/G/K/M spectral tint
-    let blue_white = vec3<f32>(0.62, 0.80, 1.0);
-    let warm_gold = vec3<f32>(1.0, 0.78, 0.54);
-    let tint = mix(blue_white, warm_gold, rnd.y);
+    // Razor-sharp telescope pinpoint cores (never blobby circles!) + delicate Airy wing on brightest stars
+    let radius = mix(0.018, 0.068, pow(rnd.y, 3.4));
+    let core = exp(-(d * d) / max(radius * radius * 0.22, 1e-5));
+    let halo = exp(-d * 24.0) * 0.14 * smoothstep(0.16, 0.06, d) * pow(rnd.z, 2.0);
+    let mag = pow(rnd.z, 3.8) * boost;
+    let tint = star_spectral_tint(fract(rnd.y * 1.73 + rnd.x * 0.61));
     return tint * (core + halo) * mag;
 }
 
@@ -124,24 +135,30 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let world_far = far_clip.xyz / far_clip.w;
     let dir = normalize(world_far - scene.camera_pos.xyz);
 
-    // True deep obsidian void (stays ~4-9/255 in sRGB after AgX — pure Galacto contrast!)
-    var col = vec3<f32>(0.00028, 0.00042, 0.00088);
+    // True deep obsidian void (stays ~3-8/255 in sRGB after AgX — pure space photography contrast!)
+    var col = vec3<f32>(0.00022, 0.00034, 0.00072);
 
-    // Whispered dark-rifted Milky Way band (guarded by early-out to save ~70% of sky ALU!)
+    // Whispered Barnard-rifted Milky Way band + galactic star-cloud dust (guarded by band early-out!)
     let gal_plane = abs(dot(dir, normalize(vec3<f32>(0.24, 0.91, -0.34))));
-    let band = exp(-gal_plane * 6.2);
+    let band = exp(-gal_plane * 6.4);
+    let oct_uv = oct_encode(dir);
     if (band > 0.015) {
         let cloud = fbm(dir * 3.8 + vec3<f32>(1.4, -0.7, 2.3));
-        let dust_lane = smoothstep(0.34, 0.70, fbm(dir * 7.8 + vec3<f32>(4.1, 2.0, -3.2)));
-        let mw_glow = vec3<f32>(0.0024, 0.0038, 0.0076) * band * cloud * (1.0 - 0.82 * dust_lane);
-        let warm_core = vec3<f32>(0.0032, 0.0020, 0.0014) * band * pow(cloud, 2.6) * (1.0 - 0.85 * dust_lane);
+        let rift_a = fbm(dir * 7.6 + vec3<f32>(4.1, 2.0, -3.2));
+        let rift_b = fbm(dir * 14.2 - vec3<f32>(2.3, 5.1, 1.9));
+        let dust_lane = smoothstep(0.32, 0.68, rift_a * 0.72 + rift_b * 0.28);
+        let mw_glow = vec3<f32>(0.0022, 0.0034, 0.0068) * band * cloud * (1.0 - 0.86 * dust_lane);
+        let warm_core = vec3<f32>(0.0034, 0.0021, 0.0014) * band * pow(cloud, 2.5) * (1.0 - 0.88 * dust_lane);
         col += mw_glow + warm_core;
+        // Fine unresolved Milky Way stellar dust layer concentrated strictly inside the galactic band!
+        if (band > 0.12) {
+            col += star_layer_oct(oct_uv + vec2<f32>(5.7, 13.4), 260.0, 0.925, 0.34 * band * (1.0 - 0.72 * dust_lane));
+        }
     }
 
-    // Crisp multi-scale octahedral starfield (fine field + rare spectral hero stars)
-    let oct_uv = oct_encode(dir);
-    col += star_layer_oct(oct_uv, 165.0, 0.955, 0.85);
-    col += star_layer_oct(oct_uv + vec2<f32>(17.3, 9.1), 82.0, 0.986, 1.65);
+    // Crisp multi-scale octahedral starfield (fine background stars + rare spectral hero stars)
+    col += star_layer_oct(oct_uv, 175.0, 0.955, 0.88);
+    col += star_layer_oct(oct_uv + vec2<f32>(17.3, 9.1), 84.0, 0.985, 1.75);
 
     return vec4<f32>(col, 1.0);
 }

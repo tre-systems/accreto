@@ -161,11 +161,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     let bounds = intersect_cylinder_slab(ro, rd, r_disk_max, 3.1);
     if (bounds.y > bounds.x) {
-        let steps = 48;
+        let steps = 64;
         let t_span = min(bounds.y - bounds.x, 62.0);
         let dt = t_span / f32(steps);
         let jitter = ign(in.pos.xy) * dt;
         let view_face = abs(rd.y); // 0 = edge-on dark dust lane, 1 = top-down
+        let star_rgb = scene.star_color_rad.rgb;
+        // Blend host-star spectral tint into scattered disk light (warm mahogany for M-dwarfs, ivory-steel for G-stars, silver-blue for A-stars!)
+        let scatter_star = mix(vec3<f32>(1.0), star_rgb, 0.72);
 
         // Scale inner cavity & photoevaporative clearing cleanly with r_in and r_snow (fixes TRAPPIST-1 HZ hole!)
         let r_clear = mix(max(r_in_disk * 1.4, 0.045), max(r_snow * 2.4, 0.8), pow(clamp((0.26 - gas) / 0.26, 0.0, 1.0), 1.65));
@@ -219,7 +222,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let n2 = fbm2(uv_a * 2.2 + vec2<f32>(n1 * 1.5, -log_r * 2.0));
             let ridged = 1.0 - abs(n2 * 2.0 - 1.0);
             let filaments = mix(0.28, 1.48, clamp(0.45 * n1 + 0.55 * ridged * ridged, 0.0, 1.0));
-            let micro_rings = 0.76 + 0.24 * pow(0.5 + 0.5 * sin(log_r * 34.0 + n1 * 1.3), 2.0);
+            // Nyquist-filtered radial micro-rings eliminate oblique raymarch stepping artifacts along disk wings!
+            let ring_aa = smoothstep(dt * 2.4, dt * 0.45, r * 0.14);
+            let micro_rings = mix(1.0, 0.88 + 0.12 * pow(0.5 + 0.5 * sin(log_r * 20.0 + n1 * 1.4), 2.0), ring_aa);
 
             // Trailing spiral Lindblad density wakes (hoisted azimuths!)
             var wake_boost = 0.0;
@@ -240,34 +245,44 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 continue;
             }
 
-            // Henyey-Greenstein forward Mie dust scattering + JWST/Hubble edge-on dark equatorial lane!
+            // Henyey-Greenstein Mie forward dust scattering + physical 3D flared-surface skin vs shadowed midplane (HH 30 / IM Lup)!
             let cos_theta = dot(normalize(p), -rd);
-            let phase = 0.54 + 2.2 * mix(hg_phase(cos_theta, 0.58), hg_phase(cos_theta, -0.18), 0.30);
-            let surface_lit = smoothstep(0.18, 1.32, abs(y_norm));
-            let dust_lane = mix(mix(0.05, 1.0, surface_lit), mix(0.54, 1.0, surface_lit), view_face);
+            let phase = 0.50 + 2.35 * mix(hg_phase(cos_theta, 0.62), hg_phase(cos_theta, -0.15), 0.26);
+            let abs_y = abs(y_norm);
+            let surface_lit = smoothstep(0.28, 1.42, abs_y);
+            // Flared upper & lower disk surfaces intercept direct grazing starlight; inner dense midplane self-shadows!
+            let rim_grazing = exp(-pow((abs_y - 1.28) / 0.62, 2.0)) * 0.42;
+            let dust_lane = mix(mix(0.035, 1.08, surface_lit), mix(0.50, 1.04, surface_lit), view_face) + rim_grazing * (1.0 - view_face * 0.55);
 
-            // Hue-preserving ALMA blackbody-amber -> champagne frost -> sapphire outer ice (scaled to r_snow for M-dwarfs!)
-            let inner_hot = smoothstep(max(r_snow * 0.42, 0.14), max(r_snow * 0.10, 0.04), r);
-            let snow_t = smoothstep(r_snow * 0.70, r_snow * 1.42, r);
-            let frost_band = exp(-pow((r - r_snow * 1.02) / max(r_snow * 0.36, 0.12), 2.0));
-            let outer_t = smoothstep(r_snow * 1.30, r_disk_max * 0.78, r);
+            // Physically grounded thermal + scattered-light disk palette:
+            // - Inner sublimation wall (< 0.35 r_snow): genuine 1450 K incandescent blackbody thermal glow
+            // - Warm silicate mid-disk: tawny amber / burnt-ochre dust + starlight scatter
+            // - Cold outer icy disk (> r_snow): micron ice-grain starlight scattering (tinted by host star M/G/A spectrum + subtle Rayleigh blue skin!)
+            let inner_wall = exp(-pow((r - r_clear * 1.35) / max(r_clear * 0.72, 0.06), 2.0));
+            let inner_hot = smoothstep(max(r_snow * 0.44, 0.14), max(r_snow * 0.10, 0.04), r);
+            let snow_t = smoothstep(r_snow * 0.68, r_snow * 1.45, r);
+            let frost_band = exp(-pow((r - r_snow * 1.02) / max(r_snow * 0.34, 0.12), 2.0));
+            let outer_t = smoothstep(r_snow * 1.28, r_disk_max * 0.78, r);
 
-            let hot_rim   = vec3<f32>(1.78, 1.06, 0.38);
-            let silicate  = vec3<f32>(1.08, 0.42, 0.12);
-            let champagne = vec3<f32>(0.82, 0.70, 0.54);
-            let frost_mid = vec3<f32>(0.34, 0.60, 1.12);
-            let outer_ice = vec3<f32>(0.11, 0.22, 0.46);
+            let hot_rim   = vec3<f32>(1.92, 1.16, 0.44);
+            let silicate  = vec3<f32>(0.96, 0.46, 0.18) * mix(vec3<f32>(1.0), scatter_star, 0.45);
+            let champagne = vec3<f32>(0.88, 0.78, 0.62) * scatter_star;
+            // Outer scattered dust: natural warm-taupe/champagne icy midplane + subtle Rayleigh blue-silver on illuminated upper skin!
+            let frost_mid_core = vec3<f32>(0.48, 0.56, 0.74) * scatter_star;
+            let frost_mid_skin = vec3<f32>(0.38, 0.62, 0.98) * scatter_star;
+            let frost_mid = mix(frost_mid_core, frost_mid_skin, surface_lit * 0.75);
+            let outer_ice = vec3<f32>(0.15, 0.22, 0.38) * scatter_star;
 
             var disk_col = mix(silicate, frost_mid, snow_t);
-            disk_col = mix(disk_col, champagne, frost_band * 0.36);
+            disk_col = mix(disk_col, champagne, frost_band * 0.42);
             disk_col = mix(disk_col, outer_ice, outer_t);
-            disk_col = mix(disk_col, hot_rim, inner_hot * 0.85);
+            disk_col = mix(disk_col, hot_rim, clamp(inner_hot * 0.78 + inner_wall * 0.58 * gas, 0.0, 0.92));
 
-            // Hue-preserving ALMA pressure-rim & spiral-wake highlight (warm inside snow line, crisp ice-blue outside!)
-            let rim_tint = mix(vec3<f32>(1.55, 0.90, 0.36), vec3<f32>(0.48, 0.78, 1.32), snow_t);
-            disk_col = mix(disk_col, rim_tint, clamp(pressure_rim * 0.65 + wake_boost * 0.55, 0.0, 0.72));
+            // ALMA millimeter-dust pressure-trap rims & Lindblad spiral-wake highlights (warm gold inside snow line, crisp frost-ivory outside!)
+            let rim_tint = mix(vec3<f32>(1.52, 0.92, 0.40), vec3<f32>(0.72, 0.86, 1.12) * scatter_star, snow_t);
+            disk_col = mix(disk_col, rim_tint, clamp(pressure_rim * 0.68 + wake_boost * 0.52, 0.0, 0.74));
 
-            let radiance = disk_col * phase * dust_lane * (1.0 + wake_boost * 0.85) * (0.64 + 0.44 * star_lum);
+            let radiance = disk_col * phase * dust_lane * (1.0 + wake_boost * 0.82) * (0.64 + 0.42 * star_lum);
 
             // Exact Beer-Lambert radiative transfer (strictly energy-conserving!)
             let sigma_t = density * 0.68;
@@ -284,7 +299,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let disk_alpha = clamp(1.0 - transmittance, 0.0, 1.0);
 
     // 2. Epoch I Infalling Molecular Cocoon & Tightly Collimated Herbig-Haro Bipolar Jets (gas > 0.62)
-    // Purely additive emissive light added into `accum` WITHOUT increasing `disk_alpha`!
+    // Scaled smoothly to host star / disk size so cool M-dwarfs have delicate gossamer jets (JWST HH 211 look!)
     let jet_strength = smoothstep(0.62, 0.96, gas);
     if (jet_strength > 0.005) {
         let a_xz = dot(rd.xz, rd.xz);
@@ -293,17 +308,21 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let p_axis = ro + rd * t_axis;
             let y_abs = abs(p_axis.y);
             let r_axis = length(p_axis.xz);
-            if (y_abs > 0.24 && y_abs < 11.0) {
-                let jet_w = 0.038 + 0.048 * pow(y_abs, 0.88);
+            let jet_scale = clamp(r_disk_max / 18.0, 0.20, 1.0);
+            let y_min_j = 0.22 * jet_scale;
+            let y_max_j = 10.5 * jet_scale;
+            if (y_abs > y_min_j && y_abs < y_max_j) {
+                let y_n = y_abs / jet_scale;
+                let jet_w = (0.022 + 0.028 * pow(y_n, 0.86)) * jet_scale;
                 let sheath = exp(-pow(r_axis / jet_w, 2.0));
-                let spine = exp(-pow(r_axis / (jet_w * 0.36), 2.0));
-                let fade = smoothstep(0.24, 1.0, y_abs) * exp(-y_abs / 3.8) * smoothstep(11.0, 6.5, y_abs);
-                let knot_wave = pow(0.5 + 0.5 * sin(y_abs * 3.1 - time * 5.2), 3.0);
+                let spine = exp(-pow(r_axis / (jet_w * 0.34), 2.0));
+                let fade = smoothstep(y_min_j, 0.95 * jet_scale, y_abs) * exp(-y_n / 3.6) * smoothstep(y_max_j, 6.2 * jet_scale, y_abs);
+                let knot_wave = pow(0.5 + 0.5 * sin(y_n * 3.1 - time * 5.2), 3.2);
 
-                let cyan_spine = vec3<f32>(0.62, 0.86, 1.48) * spine;
-                let hh_knot = vec3<f32>(1.05, 0.34, 0.64) * sheath * knot_wave * 0.52;
-                let blue_sheath = vec3<f32>(0.22, 0.46, 1.05) * sheath * 0.42;
-                accum += (cyan_spine + hh_knot + blue_sheath) * fade * jet_strength * 0.24;
+                let cyan_spine = vec3<f32>(0.58, 0.82, 1.35) * spine;
+                let hh_knot = vec3<f32>(1.15, 0.32, 0.56) * sheath * knot_wave * 0.58;
+                let blue_sheath = vec3<f32>(0.22, 0.42, 0.92) * sheath * 0.34;
+                accum += (cyan_spine + hh_knot + blue_sheath) * fade * jet_strength * 0.14 * (0.55 + 0.45 * jet_scale);
             }
         }
     }

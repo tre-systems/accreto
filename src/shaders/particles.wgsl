@@ -38,8 +38,8 @@ fn impact_blackbody(t_norm: f32) -> vec3<f32> {
     let t = clamp(t_norm, 0.0, 1.0);
     let c0 = vec3<f32>(0.24, 0.06, 0.02);
     let c1 = vec3<f32>(1.65, 0.28, 0.04);
-    let c2 = vec3<f32>(2.95, 1.42, 0.36);
-    let c3 = vec3<f32>(3.85, 4.15, 5.15);
+    let c2 = vec3<f32>(2.45, 1.24, 0.34);
+    let c3 = vec3<f32>(2.65, 2.80, 3.35);
     if (t < 0.33) {
         return mix(c0, c1, t / 0.33);
     }
@@ -80,10 +80,10 @@ fn vs_main(
     }
 
     let is_ejecta = comp > 1.5;
-    let world_size = p.vel_size.w * select(0.55, 1.38, is_ejecta);
-    let min_world = clip_center.w * 0.0020;
-    // Tight close-up sprite cap (~9 px dust / crisp 3 px core) so planetary portraits never get blobby bokeh!
-    let max_world = clip_center.w * select(0.0034, 0.014, is_ejecta);
+    let world_size = p.vel_size.w * select(mix(0.44, 0.54, gas), 1.38, is_ejecta);
+    let min_world = clip_center.w * select(0.0017, 0.0020, is_ejecta);
+    // Crisp sub-pixel pinpoint cosmic grains & asteroid belts (tighter in cleared systems!)
+    let max_world = clip_center.w * select(mix(0.0026, 0.0032, gas), 0.014, is_ejecta);
     var size = clamp(max(world_size, min_world), min_world, max_world);
     let area_comp = clamp(world_size / size, 0.34, 1.0);
     let near_lens_fade = select(smoothstep(0.18, 0.85, clip_center.w), 1.0, is_ejecta);
@@ -111,11 +111,12 @@ fn vs_main(
     let offset = (basis_r * (corner.x * sx) + basis_u * (corner.y * sy)) * size;
     let clip = scene.view_proj * vec4<f32>(world_pos + offset, 1.0);
 
-    // Galacto jewel-tone palette: warm amber silicates -> champagne frost -> sapphire outer ice
-    let rock_col = vec3<f32>(1.14, 0.62, 0.24);
-    let frost_mid = vec3<f32>(0.88, 0.78, 0.62);
-    let hot_rock_col = vec3<f32>(1.60, 1.20, 0.64);
-    let ice_col = vec3<f32>(0.42, 0.78, 1.34);
+    // Scientifically grounded dust & asteroid-belt palette harmonized to host star spectral color
+    let star_tint = mix(vec3<f32>(1.0), scene.star_color_rad.rgb, 0.52);
+    let rock_col = mix(vec3<f32>(0.76, 0.64, 0.52), vec3<f32>(1.10, 0.62, 0.26), gas) * star_tint;
+    let frost_mid = vec3<f32>(0.88, 0.80, 0.68) * star_tint;
+    let hot_rock_col = vec3<f32>(1.65, 1.22, 0.62);
+    let ice_col = mix(vec3<f32>(0.62, 0.78, 0.98), vec3<f32>(0.48, 0.76, 1.24), gas) * star_tint;
 
     var col: vec3<f32>;
     if (is_ejecta) {
@@ -135,14 +136,15 @@ fn vs_main(
             mix(rock_col, frost_mid, c_t * 2.0),
             c_t < 0.5,
         );
-        col = mix(base_c, hot_rock_col, clamp(heat * 0.65, 0.0, 0.82));
+        col = mix(base_c, hot_rock_col, clamp(heat * 0.68, 0.0, 0.85));
     }
 
-    // Subtle Henyey-Greenstein forward-scatter glint + analytic edge-on dark dust-lane extinction!
+    // Dual-lobe Mie forward-scatter gleam + subtle opposition backscatter + analytic HH 30 dark dust-lane extinction!
     let view_ray = normalize(world_pos - scene.camera_pos.xyz);
     let r_star = max(length(world_pos), 0.18);
-    let fwd_glint = 0.64 + 0.62 * pow(max(dot(world_pos / r_star, -view_ray), 0.0), 2.2);
-    let illum = clamp(1.95 / pow(r_star, 0.42), 0.30, 2.0);
+    let cos_phase = dot(world_pos / r_star, -view_ray);
+    let fwd_glint = 0.58 + 0.68 * pow(max(cos_phase, 0.0), 2.4) + 0.24 * pow(max(-cos_phase, 0.0), 3.0);
+    let illum = clamp(1.95 / pow(r_star, 0.44), 0.28, 2.0);
 
     var lane_atten = 1.0;
     if (gas > 0.02 && !is_ejecta) {
@@ -154,7 +156,7 @@ fn vs_main(
     }
 
     let density_balance = mix(0.28, 0.17, gas);
-    let ejecta_gain = mix(0.32, 0.92, clamp(heat * 0.72, 0.0, 1.0));
+    let ejecta_gain = mix(0.24, 0.54, clamp(heat * 0.65, 0.0, 1.0));
     let intensity = bright * illum * fwd_glint * area_comp * lane_atten * near_lens_fade * select(density_balance, ejecta_gain, is_ejecta);
 
     var out: VsOut;
@@ -171,7 +173,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     let d = sqrt(d2);
-    let core = exp(-d2 * 26.0);
-    let halo = pow(1.0 - d, 2.8) * 0.30;
+    let core = exp(-d2 * 34.0);
+    let halo = pow(1.0 - d, 3.2) * 0.24;
     return vec4<f32>(in.color * (core + halo), 0.0);
 }
