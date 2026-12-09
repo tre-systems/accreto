@@ -237,9 +237,17 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
 
     // 1. Base surface + procedural planetary aesthetics by physical class
     if (b.kind === 'gas-giant') {
-      const saturnLike = hasRings && b.mass_me < 195;
+      const isHot = (b.temperature_k || 120) > 820;
+      const saturnLike = !isHot && hasRings && b.mass_me < 195;
       const g = ctx.createLinearGradient(x, y - r, x, y + r);
-      if (saturnLike) {
+      if (isHot) {
+        g.addColorStop(0.0, '#2a1d3d');
+        g.addColorStop(0.24, '#6e323c');
+        g.addColorStop(0.45, '#e8682c');
+        g.addColorStop(0.62, '#3d2238');
+        g.addColorStop(0.82, '#c74d24');
+        g.addColorStop(1.0, '#1e142c');
+      } else if (saturnLike) {
         g.addColorStop(0.0, '#c8b489');
         g.addColorStop(0.22, '#efe0b8');
         g.addColorStop(0.42, '#dbc493');
@@ -247,14 +255,14 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
         g.addColorStop(0.80, '#cbb384');
         g.addColorStop(1.0, '#9d8760');
       } else {
-        g.addColorStop(0.0, '#b58d68');
+        g.addColorStop(0.0, '#6a7890');
         g.addColorStop(0.18, '#f0dfc4');
         g.addColorStop(0.32, '#d49a68');
         g.addColorStop(0.46, '#f6ebd6');
         g.addColorStop(0.60, '#c97e4c');
         g.addColorStop(0.76, '#ebd7b6');
         g.addColorStop(0.90, '#b88358');
-        g.addColorStop(1.0, '#876348');
+        g.addColorStop(1.0, '#5a6882');
       }
       ctx.fillStyle = g;
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
@@ -263,11 +271,17 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
       ctx.globalAlpha = saturnLike ? 0.16 : 0.26;
       for (let k = -3; k <= 3; k++) {
         const by = y + (k / 4.2) * r;
-        ctx.fillStyle = k % 2 === 0 ? '#fff6e4' : '#9c5228';
+        ctx.fillStyle = isHot
+          ? k % 2 === 0
+            ? '#ff9d4a'
+            : '#26142e'
+          : k % 2 === 0
+            ? '#fff6e4'
+            : '#9c5228';
         ctx.fillRect(x - r, by - r * 0.06, r * 2, r * 0.11);
       }
-      if (!saturnLike && r >= 13) {
-        ctx.globalAlpha = 0.58;
+      if (!saturnLike && !isHot && r >= 13) {
+        ctx.globalAlpha = 0.62;
         ctx.fillStyle = '#cf6a3c';
         ctx.beginPath();
         ctx.ellipse(x - r * 0.14, y + r * 0.22, r * 0.24, r * 0.13, -0.06, 0, Math.PI * 2);
@@ -883,6 +897,106 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
       const target = { type: 'planet', id: b.id, x, y, r: Math.max(12, r + 5), body: b };
       planetTargets.push(target);
       hitTargets.push(target);
+    }
+
+    // 7. Live Collision Shockwave Flashes & Debris Sparks on the Bottom Lineup Strip!
+    const impacts = tel.impacts || [];
+    if (impacts.length > 0) {
+      const survivorX = new Map();
+      for (const item of items) {
+        survivorX.set(item.body.id, item.x);
+      }
+      for (let ii = 0; ii < impacts.length; ii++) {
+        const imp = impacts[ii];
+        const age = Math.max(0, Math.min(1, imp.age_t || 0));
+        const fade = Math.pow(1.0 - age, 1.32);
+        if (fade <= 0.02) continue;
+        const ix = survivorX.has(imp.survivor_id)
+          ? survivorX.get(imp.survivor_id)
+          : toX(imp.semi_major_axis_au || 1.0);
+        const iy = cy;
+        const isIcy = (imp.ice_fraction || 0) > 0.35;
+        const inten = Math.max(0.6, Math.min(2.1, imp.intensity || 1.0));
+        const coreRgb = isIcy ? '170, 232, 255' : '255, 196, 108';
+        const outerRgb = isIcy ? '96, 178, 255' : '255, 96, 36';
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+
+        // Soft expanding incandescent plasma bloom
+        const bloomR = (10 + age * 22 * Math.sqrt(inten)) * scale;
+        const glow = ctx.createRadialGradient(ix, iy, 0.5, ix, iy, bloomR);
+        glow.addColorStop(0.0, `rgba(255, 250, 238, ${(0.88 * fade).toFixed(3)})`);
+        glow.addColorStop(0.32, `rgba(${coreRgb}, ${(0.56 * fade).toFixed(3)})`);
+        glow.addColorStop(0.72, `rgba(${outerRgb}, ${(0.22 * fade).toFixed(3)})`);
+        glow.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(ix, iy, bloomR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Expanding double shockwave rings
+        const ring1 = (5 + age * 26 * Math.sqrt(inten)) * scale;
+        ctx.strokeStyle = `rgba(${coreRgb}, ${(0.85 * fade).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.0, (2.2 - age * 1.4) * scale);
+        ctx.beginPath();
+        ctx.arc(ix, iy, ring1, 0, Math.PI * 2);
+        ctx.stroke();
+
+        const ring2 = (3 + age * 17 * Math.sqrt(inten)) * scale;
+        ctx.strokeStyle = `rgba(${outerRgb}, ${(0.58 * fade).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.7, (1.4 - age * 0.8) * scale);
+        ctx.beginPath();
+        ctx.arc(ix, iy, ring2, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Contact flash 4-point diffraction sparkle during initial impact moment (age < 0.34)
+        if (age < 0.34) {
+          const fl = Math.pow(1.0 - age / 0.34, 1.6);
+          const arm = (14 + 10 * inten) * fl * scale;
+          ctx.strokeStyle = `rgba(255, 252, 244, ${(0.95 * fl).toFixed(3)})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(ix - arm, iy);
+          ctx.lineTo(ix + arm, iy);
+          ctx.moveTo(ix, iy - arm * 0.78);
+          ctx.lineTo(ix, iy + arm * 0.78);
+          ctx.stroke();
+        }
+
+        // Ballistic glowing ember sparks fanning outward from impact point
+        const nSparks = 10;
+        const baseSeed = (imp.seed || 0.37) * 53.1 + ii * 11.7;
+        for (let s = 0; s < nSparks; s++) {
+          const ang = (s / nSparks) * Math.PI * 2 + (hash01(baseSeed + s * 3.7) - 0.5) * 0.45;
+          const spd = 0.55 + hash01(baseSeed + s * 7.3) * 0.85;
+          const dist = (4 + age * 28 * spd * Math.sqrt(inten)) * scale;
+          const sx = ix + Math.cos(ang) * dist;
+          const sy = iy + Math.sin(ang) * dist * 0.72;
+          const sr = Math.max(0.7, (1.6 - age * 0.9) * scale);
+          ctx.fillStyle = s % 2 === 0
+            ? `rgba(255, 236, 180, ${(0.88 * fade).toFixed(3)})`
+            : `rgba(${outerRgb}, ${(0.78 * fade).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Crisp micro-tag announcing the collision regime above the shockwave
+        if (age < 0.78 && !compact) {
+          ctx.globalCompositeOperation = 'source-over';
+          const tagAlpha = Math.min(1, (0.78 - age) * 2.2);
+          const tagText = imp.regime === 'Accretion Impact' ? 'Impact' : imp.regime;
+          ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, sans-serif';
+          ctx.fillStyle = isIcy
+            ? `rgba(186, 236, 255, ${(0.92 * tagAlpha).toFixed(3)})`
+            : `rgba(255, 212, 138, ${(0.95 * tagAlpha).toFixed(3)})`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillText(tagText, Math.max(padL + 24, Math.min(W - padR - 24, ix)), 4);
+        }
+        ctx.restore();
+      }
     }
 
     if (items.length === 0) {
@@ -2169,6 +2283,7 @@ async function boot() {
       if (systemLineup && !systemLineup.hidden) {
         lineup.draw(tel);
       }
+      hasActiveImpacts = Boolean(tel.impacts && tel.impacts.length > 0);
 
       const sel = tel.selected_body;
       if (sel) {
@@ -2235,6 +2350,7 @@ async function boot() {
     let lastTime = performance.now();
     let lastTelPoll = 0;
     let firstFrameDone = false;
+    let hasActiveImpacts = false;
 
     const tick = (now) => {
       if (halted) return;
@@ -2276,7 +2392,8 @@ async function boot() {
         !inspectorCard.hidden ||
         !epochStamp.hidden ||
         (systemLineup && !systemLineup.hidden);
-      if (telemetryDirty || (anyHudVisible && !app.is_paused() && now - lastTelPoll >= 150)) {
+      const pollMs = hasActiveImpacts ? 33 : 150;
+      if (telemetryDirty || (anyHudVisible && !app.is_paused() && now - lastTelPoll >= pollMs)) {
         telemetryDirty = false;
         lastTelPoll = now;
         try {

@@ -74,11 +74,12 @@
       <section id="s01">
         <h2><span class="num">01</span>Newtonian gravity and the stellar wobble</h2>
         <p>
-          Every macro-body in Accreto — from 0.01&nbsp;<var>M</var><sub>⊕</sub> planetesimal embryos
-          up to multi-Jupiter gas giants — pulls on every other body via exact all-pairs Newtonian
-          gravity in double precision (<code>f64</code>). The simulation works in heliocentric
-          coordinates (with the central protostar fixed at the origin), which is a <em>non-inertial</em>
-          frame whenever massive planets tug the star around their shared center of mass.
+          Every macro-body in Accreto — from sub-Lunar (&lt;&nbsp;0.011&nbsp;<var>M</var><sub>⊕</sub>)
+          streaming-instability planetesimals up to multi-Jupiter gas giants — pulls on every other
+          body via exact all-pairs Newtonian gravity in double precision (<code>f64</code>). The
+          simulation works in heliocentric coordinates (with the central protostar fixed at the
+          origin), which is a <em>non-inertial</em> frame whenever massive planets tug the star
+          around their shared center of mass.
         </p>
         <p>
           Leaving out that stellar reflex introduces an artificial center-of-mass drift and breaks
@@ -623,7 +624,7 @@
           </li>
           <li>
             <strong>Emergent Grand Tack:</strong> In a lower-viscosity resonant disk
-            (<var>α</var><sub>visc</sub> = 5.5×10<sup>−4</sup>), Jupiter carves a deep gap and marches inward first.
+            (<var>α</var><sub>visc</sub> = 3.2×10<sup>−4</sup>), Jupiter carves a deep gap and marches inward first.
             When a second giant (Saturn) grows behind it and opens an overlapping outer gap,
             <var>g</var><sub>out</sub> drops sharply below ½&nbsp;<var>g</var><sub>in</sub> — flipping
             the inner giant's net torque <strong>outward</strong>, just as in Masset &amp; Snellgrove
@@ -745,11 +746,14 @@
         </p>
         <ul>
           <li>
-            <strong>Hill-bounded cross-sections:</strong> Every body's collision radius is bounded
-            below one-quarter of its gravitational Hill sphere,
-            <var>R</var><sub>coll</sub> = min(<var>f</var><sub>exp</sub><var>R</var><sub>phys</sub>,&nbsp;0.25&nbsp;<var>R</var><sub>H</sub>)
-            (Kokubo–Ida expansion <var>f</var><sub>exp</sub> = 12× in gas, 26× gas-free),
-            so close-in super-Earths never artificially sweep up neighboring orbits.
+            <strong>Hill-bounded cross-sections &amp; secular assembly:</strong> Every body's collision
+            radius is bounded below a fraction of its gravitational Hill sphere,
+            <var>R</var><sub>coll</sub> = min(<var>f</var><sub>exp</sub><var>R</var><sub>phys</sub>,&nbsp;<var>c</var><sub>H</sub><var>R</var><sub>H</sub>)
+            (<var>f</var><sub>exp</sub> = 14×, <var>c</var><sub>H</sub> = 0.25 in gas; 34×, 0.34 gas-free),
+            so close-in super-Earths never artificially sweep up neighboring orbits. Once gas clears,
+            angular-momentum-conserving radial epicyclic stirring (Chambers et al. 1996) nudges
+            closely packed unstable pairs (<var>K</var> &lt; 22 for terrestrial embryos, &lt;&nbsp;4.8
+            for giants) into crossing orbits and shuts off to exact zero once stable spacing emerges.
           </li>
           <li>
             <strong>Four Leinhardt &amp; Stewart (2012) impact regimes <a href="#r23">[23]</a>:</strong>
@@ -761,11 +765,16 @@
             into <code>DiskGrid</code>), and grazing <strong>Hit-and-Run</strong> bounces
             (<var>b</var> &gt; <var>b</var><sub>crit</sub>, <var>v</var><sub>imp</sub> &gt; 1.18&nbsp;<var>v</var><sub>esc</sub>)
             that pull a collimated molten tidal bridge off the runner to forge iron-enriched Mercury
-            analogs. Impact heating follows thermodynamic Δ<var>T</var> = <var>f</var><sub>heat</sub><var>Q</var><sub>R</sub>/<var>c</var><sub>p</sub>,
+            analogs. Oblique terrestrial mergers also condense impact-forged <strong>rocky moons</strong>,
+            while growing outer giants condense up to four <strong>Canup–Ward circumplanetary moons</strong>
+            (volcanic Io-, hazy Titan-, or icy Galilean-class) that are tidally stripped if a Hot
+            Jupiter migrates inside 0.16&nbsp;<var>M</var><sub>★</sub><sup>1/2</sup>&nbsp;AU. Impact
+            heating follows thermodynamic Δ<var>T</var> = <var>f</var><sub>heat</sub><var>Q</var><sub>R</sub>/<var>c</var><sub>p</sub>,
             cooling exponentially over greenhouse-blanketed Myr timescales
             (<var>τ</var> = 2.0 + 1.6&nbsp;<var>M</var><sup>1/3</sup>&nbsp;Myr) combined in <var>T</var><sup>4</sup>
-            quadrature with disk temperature — driving animated magma-ocean crust fissures and
-            Keplerian-sheared incandescent debris arcs.
+            quadrature with disk temperature — driving animated magma-ocean crust fissures,
+            Keplerian-sheared incandescent debris arcs, and live shockwave indicators along the
+            bottom solar system lineup.
           </li>
         </ul>
         <p>
@@ -787,8 +796,10 @@
       <section id="s09">
         <h2><span class="num">09</span>Hybrid CPU <code>f64</code> + WebGPU <code>f32</code> architecture</h2>
         <p>
-          Planetary dynamics needs double-precision stability for ~200 seeded gravitating embryos
-          (196 background planetesimals + 6 snow-line streaming-instability winners <a href="#r20">[20]</a>),
+          Planetary dynamics needs double-precision stability for <strong>139</strong> seeded
+          sub-Lunar planetesimals (126 Ceres-scale belt planetesimals &lt;&nbsp;0.0024&nbsp;<var>M</var><sub>⊕</sub>
+          + 8 inner Izidoro-ring silicate seeds + 5 outer icy snow-line seeds, all &lt;&nbsp;0.011&nbsp;<var>M</var><sub>⊕</sub>
+          so every disk begins with <strong>zero pre-formed planets</strong> <a href="#r20">[20]</a>),
           while a nebula needs tens of thousands of dust grains to look like a real astrophysical disk.
           Accreto splits the work cleanly across Rust/WASM and WebGPU:
         </p>
@@ -834,7 +845,7 @@
             <text x="116" y="70" text-anchor="middle" fill="#c7d2fe" font-size="10">128-bin DiskGrid (Thomas PDE)</text>
             <text x="116" y="86" text-anchor="middle" fill="#c7d2fe" font-size="10">Adaptive Verlet + Indirect Term</text>
             <text x="116" y="102" text-anchor="middle" fill="#c7d2fe" font-size="10">Accretion · Migration · Impacts</text>
-            <text x="116" y="117" text-anchor="middle" fill="#79d6ff" font-size="9.5">~200 seeded macro-bodies</text>
+            <text x="116" y="117" text-anchor="middle" fill="#79d6ff" font-size="9.5">139 sub-Lunar seeds (0 pl at t=0)</text>
 
             <!-- Arrow 1->2 (x=216..280, wide 64px gap!) -->
             <line x1="216" y1="79" x2="274" y2="79" stroke="#79d6ff" stroke-width="1.6"/>
@@ -917,9 +928,11 @@
           <figcaption>
             <strong>Figure 5 — Architecture &amp; honest scale compression.</strong> A true-scale Earth
             (4.26×10<sup>−5</sup>&nbsp;AU) would be smaller than a thousandth of a pixel across a
-            30&nbsp;AU view. Accreto renders planets at logarithmic display radii (0.05&nbsp;AU for
-            Earth, 0.16&nbsp;AU for Jupiter), while the physics engine uses physical radii for gravity
-            and Hill-bounded Kokubo–Ida cross-sections (≤&nbsp;0.25&nbsp;<var>R</var><sub>H</sub>) for collisions.
+            30&nbsp;AU view. Accreto renders planets at logarithmic display radii (up to 0.05&nbsp;AU for
+            Earth and 0.16&nbsp;AU for outer Jupiter), while smoothly shrinking both the star and
+            close-in display spheres inside &lt;&nbsp;0.5&nbsp;AU (and suppressing rings on scorching
+            &gt;&nbsp;460&nbsp;K Hot Jupiters) so tight orbits never clip the star. The physics engine
+            uses true physical radii for gravity and Hill-bounded cross-sections for collisions.
           </figcaption>
         </figure>
       </section>
@@ -1087,7 +1100,7 @@
               <tr>
                 <td><strong>Core &amp; gas accretion</strong></td>
                 <td><span class="badge badge-param">Calibrated</span></td>
-                <td>3-tier streaming-instability seeding (116 Asteroid/Kuiper belt planetesimals below the 0.022&nbsp;M⊕ Hill barrier, 18 Izidoro-ring rocky oligarchs, 5 outer icy cores); Ormel–Liu 2D/3D pebble capture (0.04× drift &amp; 0.015× capture) up to Bitsch <var>M</var><sub>iso</sub>, Lee–Chiang envelopes, 10.2&nbsp;M⊕ Ikoma KH onset, and gap-edge Tanigawa–Tanaka / viscous runaway.</td>
+                <td>Zero pre-formed planets at <var>t</var> = 0.00&nbsp;Myr (126 belt planetesimals &lt;&nbsp;0.0024&nbsp;M⊕ below the 0.003&nbsp;M⊕ streaming-instability barrier, 8 Izidoro-ring silicate seeds, 5 outer icy seeds — all &lt;&nbsp;0.011&nbsp;M⊕); Bondi-to-Hill 3D/2D pebble capture (0.014× outer pebble-front drift, 0.08× dry-silicate bounce factor) up to Bitsch <var>M</var><sub>iso</sub>, Lissauer-isolated Kokubo–Ida inner oligarchic growth, Lee–Chiang envelopes, 10.2&nbsp;M⊕ Ikoma KH onset, and gap-edge Tanigawa–Tanaka / viscous runaway.</td>
               </tr>
               <tr>
                 <td><strong>Migration &amp; Grand Tack</strong></td>
@@ -1097,7 +1110,7 @@
               <tr>
                 <td><strong>Giant impacts, moons &amp; XUV</strong></td>
                 <td><span class="badge badge-param">Calibrated</span></td>
-                <td>4-regime Hill-bounded Leinhardt–Stewart collisions (accretion, oblique synestia forging rocky moons, hit-and-run mantle stripping, erosive shatter), Canup–Ward circumplanetary giant moons (tidally stripped on Hot Jupiters), Chambers–Wetherill post-gas Hill stirring, and Owen–Wu PMS-saturated XUV escape.</td>
+                <td>4-regime Hill-bounded Leinhardt–Stewart collisions (accretion, oblique synestia forging rocky moons, hit-and-run mantle stripping, erosive shatter), Canup–Ward circumplanetary giant moons (tidally stripped on Hot Jupiters), angular-momentum-conserving radial epicyclic Chambers–Wetherill stirring, post-gas Asteroid/Kuiper belt clustering, and Owen–Wu PMS-saturated XUV escape.</td>
               </tr>
               <tr>
                 <td><strong>Dual-clock speed ratio</strong></td>
@@ -1107,10 +1120,29 @@
               <tr>
                 <td><strong>3D rendering &amp; scales</strong></td>
                 <td><span class="badge badge-visual">Visual</span></td>
-                <td>Planetary spheres are logarithmically enlarged (0.05–0.16&nbsp;AU); GPU particles are passive tracers of the top 32 bodies + <code>DiskGrid</code>; impact vapor plumes, magma fissures, and Keplerian debris arcs are physically cued shaders rather than 3D SPH hydrodynamics.</td>
+                <td>Logarithmic display spheres with scale-adaptive star/planet clearance on tight orbits (&lt;&nbsp;0.5&nbsp;AU), thermal ring suppression (&gt;&nbsp;460&nbsp;K), analytic Cassini ring shadows cast across gas giant clouds, Juno/Cassini/Apollo/JWST planetary shaders, bottom log-scale lineup with live collision shockwaves, and GPU passive tracers of the top 32 bodies + <code>DiskGrid</code>.</td>
               </tr>
             </tbody>
           </table>
+        </div>
+
+        <div class="note key">
+          <span class="tag">Observational benchmark (v0.4.2)</span>
+          <p>
+            Headless multi-seed 35–100&nbsp;Myr ensembles confirm that Accreto starts all six
+            scenarios at <strong>0 planets</strong>, forms first snow-line icy cores around
+            ~0.4&nbsp;Myr, inner rocky embryos around ~1.5&nbsp;Myr, and runaway gas giants around
+            ~1.9&nbsp;Myr; achieves <strong>100% emergent Grand Tack outward reversals</strong>
+            (from ~1.6&nbsp;AU back to ~4.8&nbsp;AU) and <strong>100% Hot Jupiter cavity parking</strong>
+            at ~0.07&nbsp;AU; reproduces ~25% FGK vs. 0% M-dwarf giant occurrence, median giant
+            eccentricity 0.19, inner rocky density 5.19&nbsp;g/cm³, and a sharp 0.5% → 57% water
+            gradient across the snow line; and holds 25&nbsp;→&nbsp;100&nbsp;Myr post-gas mass loss
+            at 0.0%, angular momentum exact to 5 significant figures, and energy drift at
+            <strong>2.6×10<sup>−5</sup></strong>. Known simplifications remain: 1D axisymmetric
+            gas dynamics, compressed orbital-to-secular clocks, fewer ultra-compact TRAPPIST-1 chains
+            in generic M-dwarf disks, and outer 12–20&nbsp;AU ice giants frequently halting at
+            sub-Neptune masses (3–12&nbsp;<var>M</var><sub>⊕</sub>) when pebble drift is slow.
+          </p>
         </div>
 
         <div class="note key">

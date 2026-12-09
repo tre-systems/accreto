@@ -214,6 +214,16 @@ impl Body {
         visual_radius_au(self.total_mass_me(), self.physical_radius_earth())
     }
 
+    /// Scale-safe 3D display radius in AU that smoothly compresses inside tight inner orbits
+    /// so no close-in Hot Jupiter or ring system can ever clip or swallow the central star!
+    pub fn display_radius_au(&self, star_vis_rad: f64, has_rings: bool) -> f64 {
+        let base = self.visual_radius();
+        let r = self.pos.length().max(0.035);
+        let clearance = (r - star_vis_rad).max(0.008);
+        let frac = if has_rings { 0.32 } else { 0.50 };
+        base.min(clearance * frac).max(0.0045)
+    }
+
     pub fn classify(&self) -> BodyKind {
         let total = self.total_mass_me();
         let gas_frac = if total > 0.0 {
@@ -258,12 +268,20 @@ impl Body {
 
     pub fn has_rings(&self, gas_fraction: f64) -> f32 {
         let m = self.total_mass_me();
+        // Scorching close-in giants (< 0.25 AU or T_eq > 460 K, e.g. Hot Jupiters) sublimate ice
+        // and rapidly lose rings to Poynting-Robertson drag & stellar tides (Schlichting & Chang 2011).
+        let r_orb = self.semi_major_axis_au.min(self.pos.length());
+        if r_orb < 0.25 || self.eq_temp_k > 460.0 {
+            return 0.0;
+        }
+        let thermal_keep = (((460.0 - self.eq_temp_k) / 140.0).clamp(0.0, 1.0))
+            * (((r_orb - 0.25) / 0.20).clamp(0.0, 1.0));
         // During gas-rich Epochs II-III, any growing giant >= 15 M_earth carries a luminous
         // PDS 70c-style circumplanetary accretion disk; post-gas, massive giants >= 45 M_earth retain icy rings.
-        if gas_fraction > 0.10 && m >= 15.0 {
-            ((m / 80.0).clamp(0.30, 1.0)) as f32
+        let raw = if gas_fraction > 0.10 && m >= 15.0 {
+            (m / 80.0).clamp(0.30, 1.0)
         } else if m >= 45.0 {
-            let ring_prob = ((self.seed * 17.31).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+            let ring_prob = ((self.seed * 17.31).sin() * 0.5 + 0.5).clamp(0.0, 1.0) as f64;
             if m > 85.0 || ring_prob > 0.45 {
                 (0.40 + 0.60 * ring_prob).clamp(0.40, 1.0)
             } else {
@@ -271,7 +289,8 @@ impl Body {
             }
         } else {
             0.0
-        }
+        };
+        (raw * thermal_keep) as f32
     }
 }
 
@@ -286,6 +305,28 @@ pub enum ImpactRegime {
     HitAndRun = 2,
     /// Energetic erosive / catastrophic disruption ejecting a wide incandescent debris cloud.
     ErosiveShatter = 3,
+}
+
+impl ImpactRegime {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Accretion => "Accretion Impact",
+            Self::ObliqueGiant => "Giant Impact",
+            Self::HitAndRun => "Hit & Run",
+            Self::ErosiveShatter => "Erosive Shatter",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ImpactSnapshot {
+    pub semi_major_axis_au: f64,
+    pub age_t: f32,
+    pub intensity: f32,
+    pub regime: &'static str,
+    pub ice_fraction: f32,
+    pub survivor_id: u32,
+    pub seed: f32,
 }
 
 /// Co-orbiting astrophysical giant-impact plume & GPU ejecta burst specification.
@@ -384,6 +425,7 @@ pub struct SystemTelemetry {
     pub selected_body: Option<PlanetSnapshot>,
     pub chart_bodies: Vec<PlanetSnapshot>,
     pub belts: Vec<BeltSnapshot>,
+    pub impacts: Vec<ImpactSnapshot>,
 }
 
 pub struct Simulation {
@@ -496,10 +538,10 @@ impl Simulation {
         let ln_min = r_in_seed.ln();
         let ln_max = r_out_seed.ln();
 
-        // 1. Seed 124 low-mass belt planetesimals (0.0004 - 0.0023 M_earth, below Hill pebble onset!)
+        // 1. Seed 126 low-mass belt planetesimals (0.0004 - 0.0023 M_earth, below Hill pebble onset!)
         // These stay authentic minor bodies that get sculpted into Main Asteroid & Kuiper Belts
         // instead of unphysically bloating into 65 dwarf planets.
-        let n_planetesimals = 124_usize;
+        let n_planetesimals = 126_usize;
         for i in 0..n_planetesimals {
             let u = (i as f64 + rng.random::<f64>()) / n_planetesimals as f64;
             let r = (ln_min + u * (ln_max - ln_min)).exp();
@@ -560,10 +602,10 @@ impl Simulation {
             });
         }
 
-        // 2. Seed 10 inner silicate streaming-instability planetesimal seeds inside the snow line
+        // 2. Seed 8 inner silicate streaming-instability planetesimal seeds inside the snow line
         //    (Izidoro et al. 2022 inner silicate-ring concentration). Every seed starts at sub-Lunar scale
         //    (0.0036 - 0.0095 M_earth, << 0.12 M_earth planet threshold) so ZERO planets exist at t = 0!
-        let n_terrestrial = 10_usize;
+        let n_terrestrial = 8_usize;
         let r_ter_min = (self.disk.r_in * 2.8).max(0.24 * m_star.powf(0.85));
         let r_ter_max = (r_snow * 0.85).max(r_ter_min * 2.8);
         let r_ring_peak = (0.31 * r_snow).clamp(r_ter_min * 1.4, r_ter_max * 0.72);
@@ -650,9 +692,10 @@ impl Simulation {
             let local_sp = self.disk.sample_sigma_p(r);
 
             // Sub-Lunar streaming-instability planetesimal peaking near the water snow-line pileup
-            let snow_peak = (-0.5 * ((r / (r_snow * 1.65)).ln() / 0.80).powi(2)).exp();
-            let ring_solid_me = 2.0 * PI * r * r * local_sp * 0.00060;
-            let mass_me = (ring_solid_me * (0.45 + 0.75 * snow_peak)).clamp(0.0040, 0.0108);
+            // with broad icy outer-disk support so 10-20 AU Uranus/Neptune cores emerge naturally
+            let snow_peak = (-0.5 * ((r / (r_snow * 1.65)).ln() / 1.15).powi(2)).exp();
+            let ring_solid_me = 2.0 * PI * r * r * local_sp * 0.00062;
+            let mass_me = (ring_solid_me * (0.50 + 0.72 * snow_peak)).clamp(0.0064, 0.0108);
 
             let _ = self.disk.withdraw_pebbles(r, r * 0.22, mass_me);
 
@@ -1296,12 +1339,16 @@ impl Simulation {
                     let peb_rate = 0.0225 * dry_sticking * rate_3d;
 
                     // B. Kokubo & Ida (1998) Safronov-focused oligarchic planetesimal accretion inside
-                    //    the snow line, bounded by exact Lissauer (1987) local feeding-zone isolation mass!
-                    //    Grows Mars-scale rocky embryos (~0.14-0.28 M_earth) gradually over ~1.4-3.5 Myr,
-                    //    which then assemble 4-6 Earth/Venus/Mars worlds via Epoch IV giant impacts.
-                    let m_iso_olig = (2.0 * PI * 11.0 * r * r * sigma_p).powf(1.5)
-                        * (EARTH_MASS_IN_SOLAR / (3.0 * m_star)).sqrt();
-                    let m_iso_olig = m_iso_olig.clamp(0.022, 0.28);
+                    //    the snow line, bounded by exact Lissauer (1987) local feeding-zone isolation mass
+                    //    modulated by the Izidoro et al. (2022) inner silicate ring profile (so Mercury &
+                    //    Mars zones stay lighter while Venus/Earth zone grows larger embryos!).
+                    let r_ring_peak = (0.33 * self.snow_line).clamp(0.35 * m_star, 1.35 * m_star);
+                    let d_ring = ((r / r_ring_peak).ln() / 0.55).abs();
+                    let ring_taper = 0.28 + 0.92 * (-0.5 * d_ring * d_ring).exp();
+                    let m_iso_olig = (2.0 * PI * 11.5 * r * r * sigma_p).powf(1.5)
+                        * (EARTH_MASS_IN_SOLAR / (3.0 * m_star)).sqrt()
+                        * ring_taper;
+                    let m_iso_olig = m_iso_olig.clamp(0.022, 0.36);
                     let olig_rate = if t_mid > SNOW_LINE_TEMP_K * 0.85 && m_solid < m_iso_olig {
                         let r_phys_au = 4.26e-5 * m_solid.cbrt();
                         let safronov = 54.0
@@ -2098,6 +2145,25 @@ impl Simulation {
         self.bodies.iter().find(|b| b.alive && b.id == id)
     }
 
+    /// Scale-adaptive visual radius of the central star (AU):
+    /// Majestic 0.13-0.21 AU in wide observatory views, smoothly shrinking when zooming into
+    /// the inner system or whenever a Hot Jupiter / close-in planet orbits inside < 0.5 AU so
+    /// NO planet ever overlaps or clips the stellar photosphere!
+    pub fn star_visual_radius(&self, cam_dist: f64) -> f64 {
+        let base =
+            (0.12 + 0.052 * self.config.star_mass_solar.powf(0.45) + 0.022 * self.gas_fraction)
+                .clamp(0.09, 0.21);
+        let zoom_cap = (cam_dist * 0.042).clamp(0.016, 0.25);
+        let mut r_closest_major = 2.0_f64;
+        for b in &self.bodies {
+            if b.alive && b.total_mass_me() >= 0.12 {
+                r_closest_major = r_closest_major.min(b.pos.length().max(0.035));
+            }
+        }
+        let orbit_cap = (r_closest_major * 0.36).clamp(0.014, 0.25);
+        base.min(zoom_cap).min(orbit_cap).max(0.014)
+    }
+
     pub fn snapshot(&self) -> SystemTelemetry {
         let epoch = self.current_epoch();
         let m_star = self.config.star_mass_solar;
@@ -2205,6 +2271,25 @@ impl Simulation {
             .map(|&idx| self.bodies[idx].semi_major_axis_au)
             .collect();
         let belts = self.detect_belts(&major_a);
+        let impacts: Vec<ImpactSnapshot> = self
+            .impact_events
+            .iter()
+            .map(|ev| {
+                let a_au = self
+                    .body_by_id(ev.survivor_id)
+                    .map(|b| b.semi_major_axis_au)
+                    .unwrap_or_else(|| ev.pos.length().max(self.disk.r_in));
+                ImpactSnapshot {
+                    semi_major_axis_au: a_au,
+                    age_t: ev.age_t.clamp(0.0, 1.0),
+                    intensity: ev.intensity,
+                    regime: ev.regime.label(),
+                    ice_fraction: ev.ice_fraction,
+                    survivor_id: ev.survivor_id,
+                    seed: ev.seed,
+                }
+            })
+            .collect();
 
         SystemTelemetry {
             scenario: self.config.scenario,
@@ -2238,6 +2323,7 @@ impl Simulation {
             selected_body,
             chart_bodies,
             belts,
+            impacts,
         }
     }
 
@@ -2818,6 +2904,35 @@ mod tests {
         assert!(
             !snap.belts.is_empty(),
             "SolarAnalog should retain at least one detected Asteroid or Kuiper Belt"
+        );
+    }
+
+    #[test]
+    fn close_in_hot_jupiter_clears_star_and_suppresses_icy_rings() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::HotJupiter));
+        sim.gas_fraction = 0.0;
+        sim.bodies.truncate(1);
+        let b = &mut sim.bodies[0];
+        b.pos = DVec3::new(0.068, 0.0, 0.0);
+        b.vel = DVec3::new(0.0, 0.0, -(1.1 / 0.068_f64).sqrt());
+        b.iron_me = 4.0;
+        b.silicate_me = 8.0;
+        b.water_me = 4.0;
+        b.gas_me = 300.0;
+        b.semi_major_axis_au = 0.068;
+        b.eq_temp_k = 1320.0;
+        b.temperature_k = 1320.0;
+
+        let ring_s = b.has_rings(0.0);
+        assert_eq!(
+            ring_s, 0.0,
+            "scorching 0.068 AU Hot Jupiter must NOT carry icy Saturn rings"
+        );
+        let star_r = sim.star_visual_radius(28.0);
+        let planet_r = sim.bodies[0].display_radius_au(star_r, ring_s > 0.05);
+        assert!(
+            star_r + planet_r < 0.068 * 0.85,
+            "Hot Jupiter display sphere must clear star cleanly: star_r={star_r:.4}, planet_r={planet_r:.4}, r=0.068"
         );
     }
 }

@@ -44,6 +44,7 @@ pub struct Camera {
     pub fov_y: f32,
     pub auto_orbit: bool,
     autopilot_phase: f32,
+    focus_lock: f32,
 }
 
 impl Camera {
@@ -62,6 +63,7 @@ impl Camera {
             fov_y: 42.0_f32.to_radians(),
             auto_orbit: true,
             autopilot_phase: 0.0,
+            focus_lock: 0.0,
         };
         cam.apply_preset(CameraPreset::ObliqueDisk);
         cam.yaw = cam.target_yaw;
@@ -130,27 +132,32 @@ impl Camera {
     pub fn zoom(&mut self, wheel_delta: f32) {
         self.auto_orbit = false;
         let factor = (1.0 + wheel_delta * 0.0012).clamp(0.72, 1.38);
-        self.target_distance = (self.target_distance * factor).clamp(0.45, 115.0);
+        self.target_distance = (self.target_distance * factor).clamp(0.055, 115.0);
     }
 
     pub fn focus_body(&mut self, body_pos: Vec3, body_vis_radius: f32) {
         self.auto_orbit = false;
         self.target_focus = body_pos;
-        let ideal_dist = (body_vis_radius * 10.5).clamp(0.75, 6.5);
-        if self.target_distance > ideal_dist * 2.1 {
+        self.focus_lock = 0.0;
+        let ideal_dist = (body_vis_radius * 6.0).clamp(0.08, 4.8);
+        if self.target_distance > ideal_dist * 1.9 || self.target_distance < ideal_dist * 0.35 {
             self.target_distance = ideal_dist;
         }
     }
 
     pub fn clear_focus(&mut self) {
         self.target_focus = Vec3::ZERO;
+        self.focus_lock = 0.0;
     }
 
     pub fn update(&mut self, dt_sec: f32, followed_pos: Option<Vec3>) {
+        let is_following = followed_pos.is_some();
         if let Some(pos) = followed_pos {
             self.target_focus = pos;
+            self.focus_lock = (self.focus_lock + dt_sec * 3.0).min(1.0);
         } else {
             self.target_focus = Vec3::ZERO;
+            self.focus_lock = 0.0;
         }
 
         if self.auto_orbit {
@@ -171,7 +178,15 @@ impl Camera {
         self.yaw += (self.target_yaw - self.yaw) * k;
         self.pitch += (self.target_pitch - self.pitch) * k;
         self.distance += (self.target_distance - self.distance) * k;
-        self.target += (self.target_focus - self.target) * (1.0 - (-dt_sec * 11.0).exp());
+        if is_following {
+            // Smoothly transition into a rock-steady zero-lag lock so fast close-in Hot Jupiters
+            // stay dead-center without camera jitter!
+            let base_track = 1.0 - (-dt_sec * 12.0).exp();
+            let track_k = base_track + (1.0 - base_track) * (self.focus_lock * self.focus_lock);
+            self.target += (self.target_focus - self.target) * track_k;
+        } else {
+            self.target += (self.target_focus - self.target) * (1.0 - (-dt_sec * 10.0).exp());
+        }
 
         if self.yaw > PI * 4.0 {
             self.yaw -= PI * 4.0;
@@ -200,7 +215,10 @@ impl Camera {
     }
 
     pub fn proj_matrix(&self) -> Mat4 {
-        Mat4::perspective_rh(self.fov_y, self.aspect, 0.03, 450.0)
+        // Scale-adaptive near clip plane prevents clipping planets when zoomed into 0.06 AU Hot Jupiters
+        // while keeping deep-space depth precision intact at 115 AU!
+        let near = (self.distance * 0.015).clamp(0.001, 0.04);
+        Mat4::perspective_rh(self.fov_y, self.aspect, near, 480.0)
     }
 
     pub fn view_proj_matrix(&self) -> Mat4 {
@@ -216,7 +234,14 @@ impl Camera {
     }
 
     /// Ray-pick the closest clickable planet/embryo under normalized screen coordinates `(ndc_x, ndc_y)` in `[-1, 1]`.
-    pub fn pick_body(&self, ndc_x: f32, ndc_y: f32, bodies: &[Body]) -> Option<u32> {
+    pub fn pick_body(
+        &self,
+        ndc_x: f32,
+        ndc_y: f32,
+        bodies: &[Body],
+        star_vis_rad: f64,
+        gas_fraction: f64,
+    ) -> Option<u32> {
         let vp = self.view_proj_matrix();
         let mut best_id = None;
         let mut best_score = f32::INFINITY;
@@ -227,7 +252,7 @@ impl Camera {
             }
             let pos = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
             let clip = vp * Vec4::new(pos.x, pos.y, pos.z, 1.0);
-            if clip.w <= 0.05 {
+            if clip.w <= 0.002 {
                 continue;
             }
             let sx = clip.x / clip.w;
@@ -236,7 +261,8 @@ impl Camera {
             let dy = sy - ndc_y;
             let screen_dist = (dx * dx + dy * dy).sqrt();
 
-            let vis_r = b.visual_radius() as f32;
+            let has_r = b.has_rings(gas_fraction) > 0.05;
+            let vis_r = b.display_radius_au(star_vis_rad, has_r) as f32;
             let proj_r = (vis_r / clip.w) * 1.65;
             let hit_r = proj_r.max(0.044);
 
@@ -278,7 +304,13 @@ mod tests {
                 1.0,
             );
         assert!(clip.w > 0.0);
-        let picked = cam.pick_body(clip.x / clip.w, clip.y / clip.w, &sim.bodies);
+        let picked = cam.pick_body(
+            clip.x / clip.w,
+            clip.y / clip.w,
+            &sim.bodies,
+            sim.star_visual_radius(cam.distance as f64),
+            sim.gas_fraction,
+        );
         assert!(
             picked.is_some(),
             "clicking directly on a visible body should pick a body"

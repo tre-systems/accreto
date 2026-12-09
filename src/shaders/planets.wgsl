@@ -445,20 +445,25 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                         shadow = smoothstep(0.88, 1.12, perp);
                     }
 
-                    // 1. Cold icy Cassini-division Saturnian rings (Epoch IV-V)
-                    let bands = 0.52 + 0.48 * sin(r_ring * 42.0 + seed * 15.0) * cos(r_ring * 19.0);
-                    let cassini = 1.0 - 0.84 * exp(-pow((r_ring - 1.88) / 0.058, 2.0));
-                    let encke = 1.0 - 0.55 * exp(-pow((r_ring - 2.24) / 0.025, 2.0));
-                    let icy_fade = smoothstep(1.30, 1.42, r_ring) * smoothstep(2.45, 2.28, r_ring);
+                    // 1. Cold icy Cassini-division Saturnian rings (Epoch IV-V): C-ring, bright B-ring,
+                    //    Cassini Division (1.88 r), textured A-ring & Encke Gap (2.24 r)
+                    let bands = 0.56 + 0.44 * sin(r_ring * 48.0 + seed * 15.0) * cos(r_ring * 21.0);
+                    let micro_r = 0.84 + 0.16 * sin(r_ring * 135.0 + seed * 31.0);
+                    let c_ring = mix(0.32, 1.0, smoothstep(1.42, 1.54, r_ring));
+                    let cassini = 1.0 - 0.88 * exp(-pow((r_ring - 1.88) / 0.056, 2.0));
+                    let encke = 1.0 - 0.62 * exp(-pow((r_ring - 2.24) / 0.022, 2.0));
+                    let icy_fade = smoothstep(1.26, 1.38, r_ring) * smoothstep(2.45, 2.28, r_ring);
                     let cos_ring = dot(normalize(center), -rd);
-                    let ring_scatter = 0.58 + 0.72 * hg_phase(cos_ring, 0.45);
+                    let ring_scatter = 0.58 + 0.76 * hg_phase(cos_ring, 0.46);
+                    let b_ring_warm = smoothstep(1.50, 1.82, r_ring) * smoothstep(2.02, 1.84, r_ring);
+                    let base_tint = mix(vec3<f32>(0.78, 0.72, 0.64), vec3<f32>(0.94, 0.84, 0.66), b_ring_warm);
                     let icy_tint = select(
-                        vec3<f32>(0.86, 0.76, 0.60),
-                        vec3<f32>(0.58, 0.82, 0.98),
+                        base_tint,
+                        vec3<f32>(0.58, 0.84, 1.00),
                         kind > 6.5 && kind < 7.5,
                     );
-                    let icy_alpha = clamp(bands * cassini * encke * icy_fade * ring_s * 0.72, 0.0, 0.82);
-                    let icy_col = icy_tint * ring_scatter * (0.12 + 0.96 * shadow);
+                    let icy_alpha = clamp(bands * micro_r * c_ring * cassini * encke * icy_fade * ring_s * 0.78, 0.0, 0.86);
+                    let icy_col = icy_tint * ring_scatter * (0.10 + 0.98 * shadow);
 
                     // 2. Warm luminous spiral PDS 70c circumplanetary accretion sub-disk (Epoch II-III!)
                     let r_ang = atan2(rp.z, rp.x);
@@ -512,94 +517,215 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         var has_sunset = 0.0;
 
         if (kind > 7.5) {
-            // === GAS GIANT (kind 8): Zonal Jupiter/Saturn cloud bands & turbulent vortices ===
+            // === GAS GIANT (kind 8): Juno/Cassini banded Jupiter, golden Saturn & JWST Hot Jupiters ===
             let lat = n_local.y;
-            let turb = fbm3_oct(n_local * 4.4 + seed_off, octs) * 0.22;
-            let fine = fbm3_oct(vec3<f32>(n_local.x * 3.0, (lat + turb) * 9.5, n_local.z * 3.0) + seed_off, octs);
-            let band_w = sin((lat + turb * 0.65) * 19.0 + seed * 9.0) * 0.5 + 0.5;
-            let belt_a = mix(vec3<f32>(0.88, 0.78, 0.62), vec3<f32>(0.72, 0.48, 0.30), band_w);
-            let belt_b = mix(vec3<f32>(0.58, 0.32, 0.20), vec3<f32>(0.94, 0.86, 0.72), fine);
-            albedo = mix(belt_a, belt_b, 0.42);
-            if (temp_k > 850.0) {
-                let hot_t = clamp((temp_k - 850.0) / 1100.0, 0.0, 1.0);
-                albedo = mix(albedo, vec3<f32>(0.36, 0.24, 0.42), hot_t * 0.58);
-                emissive += vec3<f32>(1.65, 0.48, 0.12) * hot_t * 0.68;
+            let lon = atan2(n_local.z, n_local.x);
+            let saturn_like = seed > 0.55 && temp_k < 380.0;
+            // Domain-warped zonal shear jets & Kelvin-Helmholtz eddies along belt boundaries
+            let warp = fbm3_oct(vec3<f32>(n_local.x * 3.8, lat * 6.5, n_local.z * 3.8) + seed_off, octs);
+            let eddy = fbm3_oct(
+                vec3<f32>(n_local.x * 7.5 + warp * 1.4, (lat + warp * 0.14) * 14.0, n_local.z * 7.5) + seed_off,
+                max(octs - 1, 2),
+            );
+            let jet_lat = lat + (warp - 0.5) * select(0.19, 0.09, saturn_like);
+            let band_primary = sin(jet_lat * select(21.0, 17.0, saturn_like) + seed * 11.0) * 0.5 + 0.5;
+            let band_fine = sin(jet_lat * 44.0 + eddy * 2.4 + seed * 5.0) * 0.5 + 0.5;
+
+            if (saturn_like) {
+                // Silky butterscotch-champagne Saturnian cloud bands + darker polar hexagon hood
+                let s_a = mix(vec3<f32>(0.94, 0.86, 0.68), vec3<f32>(0.76, 0.64, 0.44), band_primary);
+                let s_b = mix(vec3<f32>(0.68, 0.55, 0.38), vec3<f32>(0.97, 0.91, 0.76), band_fine);
+                albedo = mix(s_a, s_b, 0.34);
+                let pole_hood = smoothstep(0.72, 0.95, abs(lat));
+                albedo = mix(albedo, vec3<f32>(0.42, 0.46, 0.50), pole_hood * 0.42);
+                atmo_col = vec3<f32>(0.96, 0.84, 0.58);
+            } else {
+                // Rich Jupiter ammonia zones, terracotta/rust belts, festoons & Juno slate-blue polar cyclones!
+                let j_zone = mix(vec3<f32>(0.94, 0.87, 0.74), vec3<f32>(0.68, 0.38, 0.21), band_primary);
+                let j_belt = mix(vec3<f32>(0.46, 0.24, 0.15), vec3<f32>(0.96, 0.89, 0.77), band_fine * 0.55 + eddy * 0.45);
+                albedo = mix(j_zone, j_belt, 0.44);
+
+                // Anticyclonic Great Storm Oval (subtle dark outer collar + warm swirling terracotta eye)
+                let oval_lat = select(-0.34, 0.30, seed > 0.28);
+                let oval_lon = fract(seed * 4.7) * 6.2831853 - 3.1415926;
+                var dlon = lon - oval_lon;
+                if (dlon > 3.1415926) { dlon -= 6.2831853; }
+                if (dlon < -3.1415926) { dlon += 6.2831853; }
+                let ov_r2 = pow((lat - oval_lat) / 0.115, 2.0) + pow(dlon / 0.29, 2.0);
+                if (ov_r2 < 2.2) {
+                    let ov_core = exp(-ov_r2 * 1.9);
+                    let ov_collar = exp(-pow(sqrt(ov_r2) - 1.02, 2.0) * 14.0);
+                    albedo = mix(albedo, vec3<f32>(0.95, 0.88, 0.76), ov_collar * 0.48);
+                    albedo = mix(albedo, vec3<f32>(0.82, 0.32, 0.16), ov_core * 0.82);
+                }
+
+                // Juno-style slate-blue polar cyclone regions
+                let juno_pole = smoothstep(0.76, 0.96, abs(lat) + (eddy - 0.5) * 0.08);
+                albedo = mix(albedo, vec3<f32>(0.30, 0.38, 0.52), juno_pole * 0.52);
+                atmo_col = vec3<f32>(0.94, 0.76, 0.52);
+            }
+
+            // Sudarsky Class IV-V Scorching Hot Jupiter: dark alkali/TiO cloud deck + glowing thermal nightside rifts!
+            if (temp_k > 820.0) {
+                let hot_t = clamp((temp_k - 820.0) / 950.0, 0.0, 1.0);
+                let dark_alkali = mix(vec3<f32>(0.14, 0.11, 0.22), vec3<f32>(0.34, 0.22, 0.32), band_fine);
+                albedo = mix(albedo, dark_alkali, hot_t * 0.74);
+                let cloud_rifts = smoothstep(0.35, 0.78, 1.0 - band_primary * 0.65 + (eddy - 0.5) * 0.55);
+                let thermal_col = mix(vec3<f32>(1.55, 0.28, 0.05), vec3<f32>(2.45, 0.92, 0.24), hot_t * cloud_rifts);
+                emissive += thermal_col * hot_t * (0.28 + 0.92 * cloud_rifts);
+                atmo_col = mix(atmo_col, vec3<f32>(0.88, 0.48, 0.98), hot_t * 0.65);
             }
             let kh_glow = clamp((excess_k - 320.0) / 1500.0, 0.0, 1.0);
-            emissive += vec3<f32>(1.35, 0.54, 0.16) * kh_glow * (0.28 + 0.48 * (1.0 - band_w));
-            atmo_col = vec3<f32>(0.94, 0.76, 0.50);
-            atmo_strength = 0.44;
-            has_sunset = 0.55;
+            emissive += vec3<f32>(1.35, 0.54, 0.16) * kh_glow * (0.28 + 0.48 * (1.0 - band_primary));
+            atmo_strength = 0.48;
+            has_sunset = 0.62;
         } else if (kind > 6.5) {
-            // === ICE GIANT (kind 7): Deep sapphire/cyan methane bands ===
+            // === ICE GIANT (kind 7): Deep turbulent Neptune (methane cirrus + dark spot) vs pale Uranus ===
             let lat = n_local.y;
-            let turb = fbm3_oct(n_local * 3.6 + seed_off, octs) * 0.15;
-            let bands = sin((lat + turb) * 12.0 + seed * 6.0) * 0.5 + 0.5;
-            albedo = mix(vec3<f32>(0.10, 0.32, 0.72), vec3<f32>(0.40, 0.78, 0.96), 0.30 + 0.54 * bands);
-            atmo_col = vec3<f32>(0.42, 0.84, 1.0);
-            atmo_strength = 0.68;
-            spec_strength = 0.14;
-            has_sunset = 0.4;
+            let lon = atan2(n_local.z, n_local.x);
+            let neptune_like = seed > 0.45;
+            let turb = fbm3_oct(n_local * 4.0 + seed_off, octs);
+            let bands = sin((lat + (turb - 0.5) * 0.18) * select(9.0, 14.0, neptune_like) + seed * 6.0) * 0.5 + 0.5;
+            if (neptune_like) {
+                albedo = mix(vec3<f32>(0.07, 0.22, 0.68), vec3<f32>(0.24, 0.54, 0.94), 0.24 + 0.62 * bands);
+                // High-altitude bright white methane cirrus streaks
+                let cirrus = smoothstep(0.68, 0.86, fbm3_oct(vec3<f32>(n_local.x * 4.5, lat * 18.0, n_local.z * 4.5) + seed_off * 1.7, max(octs - 1, 2)));
+                albedo = mix(albedo, vec3<f32>(0.88, 0.95, 1.0), cirrus * 0.52);
+                // Great Dark Spot oval
+                let spot_r2 = pow((lat + 0.24) / 0.12, 2.0) + pow((lon - 0.6) / 0.28, 2.0);
+                albedo = mix(albedo, vec3<f32>(0.04, 0.11, 0.42), exp(-spot_r2 * 2.4) * 0.55);
+                atmo_col = vec3<f32>(0.36, 0.76, 1.0);
+            } else {
+                // Serene pale aquamarine Uranus with soft polar hood
+                albedo = mix(vec3<f32>(0.36, 0.76, 0.84), vec3<f32>(0.68, 0.92, 0.95), 0.35 + 0.50 * bands);
+                let hood = smoothstep(0.55, 0.92, abs(lat));
+                albedo = mix(albedo, vec3<f32>(0.78, 0.95, 0.97), hood * 0.42);
+                atmo_col = vec3<f32>(0.52, 0.92, 1.0);
+            }
+            atmo_strength = 0.72;
+            spec_strength = 0.16;
+            has_sunset = 0.42;
         } else if (kind > 5.5) {
-            // === SUB-NEPTUNE (kind 6): Hazy cerulean-indigo H2/He mini-Neptune ===
+            // === SUB-NEPTUNE (kind 6): Hazy cerulean-indigo H2/He mini-Neptune with high cloud decks ===
             let lat = n_local.y;
-            let haze = fbm3_oct(n_local * 4.2 + seed_off, octs);
-            let bands = sin((lat + haze * 0.2) * 10.0 + seed * 5.0) * 0.5 + 0.5;
-            albedo = mix(vec3<f32>(0.18, 0.30, 0.58), vec3<f32>(0.48, 0.66, 0.88), bands * 0.65 + haze * 0.35);
-            atmo_col = vec3<f32>(0.50, 0.74, 1.0);
-            atmo_strength = 0.76;
-            spec_strength = 0.10;
-            has_sunset = 0.65;
+            let haze = fbm3_oct(n_local * 4.4 + seed_off, octs);
+            let bands = sin((lat + (haze - 0.5) * 0.24) * 11.0 + seed * 5.0) * 0.5 + 0.5;
+            albedo = mix(vec3<f32>(0.15, 0.28, 0.58), vec3<f32>(0.50, 0.72, 0.92), bands * 0.62 + haze * 0.38);
+            let mist = smoothstep(0.62, 0.85, haze);
+            albedo = mix(albedo, vec3<f32>(0.80, 0.90, 0.98), mist * 0.32);
+            atmo_col = vec3<f32>(0.48, 0.76, 1.0);
+            atmo_strength = 0.80;
+            spec_strength = 0.12;
+            has_sunset = 0.68;
         } else if (kind > 3.5 && kind < 4.5) {
-            // === OCEAN WORLD (kind 4): Deep sapphire seas, continents, cloud shadows & twilight rim ===
-            let cont = fbm3_oct(n_local * 3.6 + seed_off, octs);
-            let cloud_p = rotate_y(n_local, time * 0.05) * 5.2 + seed_off * 1.3;
+            // === OCEAN WORLD (kind 4): Apollo Blue Marble — turquoise coastal shelves, biomes, swirling clouds ===
+            let cont = fbm3_oct(n_local * 3.5 + seed_off, octs);
+            let relief = fbm3_oct(n_local * 9.5 - seed_off * 1.1, max(octs - 1, 2));
+            let cloud_warp = fbm3_oct(n_local * 3.0 + vec3<f32>(time * 0.02, 0.0, 0.0), max(octs - 1, 2));
+            let cloud_p = rotate_y(n_local, time * 0.045) * 4.8 + vec3<f32>(cloud_warp * 0.9, 0.0, cloud_warp * 0.6) + seed_off * 1.3;
             let clouds = fbm3_oct(cloud_p, octs);
-            let cloud_sh = fbm3_oct(cloud_p - light_dir * 0.06, max(octs - 1, 2));
+            let cloud_sh = fbm3_oct(cloud_p - light_dir * 0.055, max(octs - 1, 2));
+
             let sea_level = clamp(0.54 - water_f * 0.45, 0.34, 0.56);
-            let is_ocean = smoothstep(sea_level + 0.04, sea_level - 0.04, cont);
-            let ocean_col = vec3<f32>(0.04, 0.20, 0.54);
-            let land_col = mix(vec3<f32>(0.16, 0.36, 0.18), vec3<f32>(0.54, 0.42, 0.28), smoothstep(sea_level, 0.82, cont));
+            let is_ocean = smoothstep(sea_level + 0.032, sea_level - 0.032, cont);
+            let shallow_shelf = smoothstep(sea_level - 0.085, sea_level - 0.01, cont) * is_ocean;
+            let ocean_col = mix(vec3<f32>(0.03, 0.16, 0.48), vec3<f32>(0.08, 0.44, 0.68), shallow_shelf);
+
+            // Multi-biome continents: emerald coastal lowlands -> arid ochre interior -> snowy peaks
+            let aridity = smoothstep(0.18, 0.55, 1.0 - abs(n_local.y)) * smoothstep(sea_level + 0.05, sea_level + 0.20, cont);
+            let forest = mix(vec3<f32>(0.11, 0.34, 0.16), vec3<f32>(0.22, 0.42, 0.20), relief);
+            let desert = vec3<f32>(0.62, 0.48, 0.31);
+            var land_col = mix(forest, desert, aridity * 0.72);
+            let peaks = smoothstep(sea_level + 0.24, sea_level + 0.38, cont + (relief - 0.5) * 0.16);
+            land_col = mix(land_col, vec3<f32>(0.86, 0.89, 0.94), peaks * 0.75);
             albedo = mix(land_col, ocean_col, is_ocean);
-            let ice_cap = smoothstep(0.72, 0.86, abs(n_local.y) + (cont - 0.5) * 0.14);
-            albedo = mix(albedo, vec3<f32>(0.90, 0.94, 0.98), ice_cap);
-            // Subtle cloud drop-shadow on surface before compositing sunlit clouds
-            let sh_mask = smoothstep(0.54, 0.76, cloud_sh) * 0.32;
+
+            // Crisp polar ice caps
+            let ice_cap = smoothstep(0.73, 0.86, abs(n_local.y) + (cont - 0.5) * 0.14);
+            albedo = mix(albedo, vec3<f32>(0.92, 0.96, 1.0), ice_cap);
+
+            // Subtle terrain bump on land when viewed up close
+            if (ang_rad > 0.018 && is_ocean < 0.5) {
+                let tx = fbm3_oct((n_local + vec3<f32>(0.03, 0.0, 0.0)) * 7.5 + seed_off, 2) - relief;
+                let ty = fbm3_oct((n_local + vec3<f32>(0.0, 0.03, 0.0)) * 7.5 + seed_off, 2) - relief;
+                n = normalize(n + vec3<f32>(tx, ty, 0.0) * 0.26 * (1.0 - is_ocean));
+            }
+
+            // Cloud drop-shadow on surface before compositing bright sunlit cloud decks
+            let sh_mask = smoothstep(0.54, 0.76, cloud_sh) * 0.34;
             albedo *= (1.0 - sh_mask);
-            let cloud_mask = smoothstep(0.52, 0.76, clouds) * 0.68;
-            albedo = mix(albedo, vec3<f32>(0.95, 0.97, 1.0), cloud_mask);
-            spec_strength = mix(0.06, 0.52, is_ocean * (1.0 - cloud_mask));
-            atmo_col = vec3<f32>(0.32, 0.68, 1.0);
-            atmo_strength = 0.88;
+            let cloud_mask = smoothstep(0.50, 0.75, clouds) * 0.78;
+            albedo = mix(albedo, vec3<f32>(0.97, 0.98, 1.0), cloud_mask);
+            spec_strength = mix(0.05, 0.62, is_ocean * (1.0 - cloud_mask));
+            atmo_col = vec3<f32>(0.28, 0.66, 1.0);
+            atmo_strength = 0.92;
             has_sunset = 1.0;
         } else if (kind > 1.5 && kind < 2.5) {
-            // === MOLTEN MAGMA WORLD (kind 2): Obsidian basalt crust + incandescent tectonic lava rivers ===
+            // === MOLTEN MAGMA WORLD (kind 2): Obsidian basalt plates + incandescent tectonic lava rivers ===
             let crust = fbm3_oct(n_local * 5.2 + seed_off, octs);
             let cracks = 1.0 - abs(fbm3_oct(n_local * 8.6 + seed_off * 2.1, octs) * 2.0 - 1.0);
-            let lava = pow(clamp(cracks, 0.0, 1.0), 4.2) + smoothstep(0.64, 0.85, crust) * 0.45;
-            let heat_fac = clamp((max(temp_k, excess_k) - 1000.0) / 1600.0, 0.35, 1.6);
-            albedo = vec3<f32>(0.05, 0.04, 0.04);
-            let magma_col = mix(vec3<f32>(1.5, 0.20, 0.02), vec3<f32>(3.3, 1.95, 0.62), clamp(lava * heat_fac, 0.0, 1.0));
-            emissive = magma_col * clamp(lava * 1.65 * heat_fac, 0.0, 3.2);
-            atmo_col = vec3<f32>(1.0, 0.38, 0.12);
-            atmo_strength = 0.38 * min(heat_fac, 1.0);
+            let fine_cracks = 1.0 - abs(fbm3_oct(n_local * 16.5 - seed_off, max(octs - 1, 2)) * 2.0 - 1.0);
+            let lava = pow(clamp(cracks, 0.0, 1.0), 4.2) + pow(clamp(fine_cracks, 0.0, 1.0), 6.0) * 0.55 + smoothstep(0.66, 0.86, crust) * 0.42;
+            let heat_fac = clamp((max(temp_k, excess_k) - 1000.0) / 1600.0, 0.38, 1.65);
+            albedo = vec3<f32>(0.045, 0.038, 0.040);
+            let magma_col = mix(vec3<f32>(1.55, 0.18, 0.02), vec3<f32>(3.45, 2.05, 0.68), clamp(lava * heat_fac, 0.0, 1.0));
+            emissive = magma_col * clamp(lava * 1.70 * heat_fac, 0.0, 3.3);
+            atmo_col = vec3<f32>(1.0, 0.36, 0.10);
+            atmo_strength = 0.44 * min(heat_fac, 1.0);
         } else {
-            // === TERRESTRIAL / SUPER-EARTH / ICY WORLD / CLOSE-UP EMBRYO ===
+            // === TERRESTRIAL / SUPER-EARTH: Differentiated Mercury, Venus, Mars & Europa/Pluto ice worlds ===
             let terrain = fbm3_oct(n_local * 4.8 + seed_off, octs);
-            let detail = fbm3_oct(n_local * 11.2 - seed_off * 1.4, max(octs - 1, 2));
-            // Subtle finite-difference tangent bump relief when viewed up close!
-            if (ang_rad > 0.015) {
-                let tx = fbm3_oct((n_local + vec3<f32>(0.04, 0.0, 0.0)) * 6.0 + seed_off, 2) - terrain;
-                let ty = fbm3_oct((n_local + vec3<f32>(0.0, 0.04, 0.0)) * 6.0 + seed_off, 2) - terrain;
-                n = normalize(n + vec3<f32>(tx, ty, 0.0) * 0.35);
+            let detail = fbm3_oct(n_local * 11.4 - seed_off * 1.4, max(octs - 1, 2));
+            let is_icy = water_f > 0.25;
+            let is_venus = !is_icy && temp_k > 335.0 && temp_k < 820.0 && iron_f < 0.35 && (kind > 2.5);
+            let is_mercury = !is_icy && !is_venus && (iron_f > 0.35 || temp_k > 440.0);
+
+            if (is_venus) {
+                // Thick swirling golden-cream sulfuric acid cloud chevrons (Akatsuki Venus look!)
+                let lat = n_local.y;
+                let swirl = fbm3_oct(vec3<f32>(n_local.x * 3.4, lat * 5.2, n_local.z * 3.4) + seed_off + vec3<f32>(time * 0.03, 0.0, 0.0), octs);
+                let chev = sin((lat * 9.0 + swirl * 3.6) + seed * 8.0) * 0.5 + 0.5;
+                albedo = mix(vec3<f32>(0.76, 0.54, 0.26), vec3<f32>(0.97, 0.87, 0.60), 0.32 + 0.56 * chev);
+                atmo_col = vec3<f32>(1.0, 0.82, 0.42);
+                atmo_strength = 0.78;
+                has_sunset = 0.85;
+            } else {
+                // Crisp finite-difference tangent bump relief for cratered rock & fractured ice!
+                if (ang_rad > 0.014) {
+                    let tx = fbm3_oct((n_local + vec3<f32>(0.035, 0.0, 0.0)) * 7.2 + seed_off, 2) - terrain;
+                    let ty = fbm3_oct((n_local + vec3<f32>(0.0, 0.035, 0.0)) * 7.2 + seed_off, 2) - terrain;
+                    n = normalize(n + vec3<f32>(tx, ty, 0.0) * 0.42);
+                }
+                if (is_icy) {
+                    // Europa/Pluto fractured glacial crust with reddish-brown tholin lineae cracks
+                    let lineae = pow(1.0 - abs(fbm3_oct(n_local * 9.2 + seed_off, max(octs - 1, 2)) * 2.0 - 1.0), 5.0);
+                    let ice_base = mix(vec3<f32>(0.54, 0.68, 0.82), vec3<f32>(0.90, 0.94, 0.99), smoothstep(0.30, 0.74, terrain * 0.65 + detail * 0.35));
+                    albedo = mix(ice_base, vec3<f32>(0.58, 0.36, 0.26), lineae * 0.58);
+                    spec_strength = 0.24;
+                    atmo_col = vec3<f32>(0.56, 0.80, 1.0);
+                    atmo_strength = 0.24;
+                } else if (is_mercury) {
+                    // Cratered iron-grey Mercurian/Lunar regolith with bright ejecta highlands
+                    let craters = smoothstep(0.24, 0.78, detail);
+                    let rego = mix(vec3<f32>(0.24, 0.22, 0.22), vec3<f32>(0.64, 0.60, 0.56), smoothstep(0.28, 0.76, terrain));
+                    albedo = rego * (0.72 + 0.42 * craters);
+                    spec_strength = 0.06;
+                } else {
+                    // Martian iron-oxide highlands, dark basaltic basins, subtle polar frost caps & dusty haze
+                    let craters = smoothstep(0.26, 0.74, detail);
+                    let basalt = vec3<f32>(0.26, 0.16, 0.13);
+                    let rust = vec3<f32>(0.78, 0.40, 0.22);
+                    let dust = vec3<f32>(0.88, 0.60, 0.38);
+                    albedo = mix(basalt, mix(rust, dust, smoothstep(0.50, 0.82, terrain)), smoothstep(0.30, 0.72, terrain)) * (0.78 + 0.34 * craters);
+                    if (temp_k < 270.0) {
+                        let polar_frost = smoothstep(0.80, 0.92, abs(n_local.y) + (terrain - 0.5) * 0.10);
+                        albedo = mix(albedo, vec3<f32>(0.92, 0.91, 0.93), polar_frost * 0.75);
+                    }
+                    atmo_col = vec3<f32>(0.92, 0.56, 0.38);
+                    atmo_strength = 0.28;
+                    has_sunset = 0.45;
+                }
             }
-            let craters = smoothstep(0.26, 0.74, detail);
-            let basalt = vec3<f32>(0.22, 0.19, 0.18);
-            let ochre = vec3<f32>(0.72, 0.44, 0.28);
-            let rocky = mix(basalt, ochre, smoothstep(0.32, 0.74, terrain)) * (0.76 + 0.36 * craters);
-            let metallic = mix(rocky, vec3<f32>(0.50, 0.48, 0.52), clamp(iron_f * 0.85, 0.0, 0.45));
-            let ice_crust = mix(vec3<f32>(0.42, 0.56, 0.74), vec3<f32>(0.84, 0.91, 0.98), smoothstep(0.34, 0.72, terrain * 0.7 + detail * 0.3));
-            albedo = mix(metallic, ice_crust, clamp(water_f * 1.45, 0.0, 0.92));
 
             if (excess_k > 280.0) {
                 let glow = clamp((excess_k - 280.0) / 1100.0, 0.0, 1.0);
@@ -615,24 +741,46 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 }
             }
             if (kind > 4.5 && kind < 5.5) {
-                atmo_col = vec3<f32>(0.52, 0.78, 1.0);
-                atmo_strength = 0.54;
-                has_sunset = 0.75;
+                atmo_col = mix(atmo_col, vec3<f32>(0.50, 0.78, 1.0), 0.7);
+                atmo_strength = max(atmo_strength, 0.58);
+                has_sunset = max(has_sunset, 0.78);
+            }
+        }
+
+        // Analytic Cassini ring shadow cast onto the planet's sunlit hemisphere!
+        var ring_shadow_on_planet = 1.0;
+        if (ring_s > 0.05) {
+            let ring_n_sh = normalize(rotate_x(vec3<f32>(0.0, 1.0, 0.0), tilt + 0.24));
+            let d_l = dot(light_dir, ring_n_sh);
+            if (abs(d_l) > 1.0e-4) {
+                let tl = -dot(hit_p - center, ring_n_sh) / d_l;
+                if (tl > 0.0) {
+                    let r_hit = length((hit_p - center) + light_dir * tl) / max(rad, 1.0e-5);
+                    let r_out_sh = mix(2.45, 3.05, smoothstep(0.10, 0.36, gas));
+                    if (r_hit > 1.26 && r_hit < r_out_sh) {
+                        let b_sh = 0.56 + 0.44 * sin(r_hit * 48.0 + seed * 15.0) * cos(r_hit * 21.0);
+                        let c_sh = 1.0 - 0.88 * exp(-pow((r_hit - 1.88) / 0.056, 2.0));
+                        let f_sh = smoothstep(1.26, 1.38, r_hit) * smoothstep(r_out_sh, r_out_sh - 0.16, r_hit);
+                        ring_shadow_on_planet = 1.0 - clamp(b_sh * c_sh * f_sh * ring_s * 0.74, 0.0, 0.78);
+                    }
+                }
             }
         }
 
         let ndotl = dot(n, light_dir);
-        let diffuse = smoothstep(-0.08, 0.95, ndotl);
+        let diffuse = smoothstep(-0.08, 0.95, ndotl) * ring_shadow_on_planet;
+        // Soft atmospheric limb darkening on deep gas/ice giants
+        let limb_dark = select(1.0, mix(0.68, 1.0, pow(ndotv, 0.35)), kind > 6.5);
         // Embedded planets receive warm/cool nebular bounce light so they NEVER drop to dead black!
         let r_body = length(center);
         let bounce_tint = mix(vec3<f32>(0.95, 0.58, 0.28), vec3<f32>(0.34, 0.58, 0.95), smoothstep(scene.time_and_disk.w * 0.7, scene.time_and_disk.w * 1.4, r_body));
-        let ambient_vec = vec3<f32>(0.045) + bounce_tint * (0.14 * gas);
+        let ambient_vec = vec3<f32>(0.042) + bounce_tint * (0.14 * gas);
 
         let half_v = normalize(light_dir + view_dir);
-        let spec = pow(max(dot(n, half_v), 0.0), 46.0) * spec_strength * max(ndotl, 0.0);
+        let spec = pow(max(dot(n, half_v), 0.0), 52.0) * spec_strength * max(ndotl, 0.0) * ring_shadow_on_planet;
         let star_tint = mix(vec3<f32>(1.0), scene.star_color_rad.rgb, 0.42);
 
-        var sphere_col = albedo * (ambient_vec + star_tint * diffuse * 1.28) + star_tint * spec + emissive;
+        var sphere_col = albedo * limb_dark * (ambient_vec + star_tint * diffuse * 1.32) + star_tint * spec + emissive;
         let day_rim = 0.20 + 0.80 * smoothstep(-0.22, 0.65, ndotl);
         sphere_col += atmo_col * fresnel * atmo_strength * day_rim;
 

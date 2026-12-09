@@ -710,7 +710,7 @@ fn main() {
     let t0 = Instant::now();
     let probe_mode = std::env::args().any(|a| a == "--probe");
     let timeline_only = std::env::args().any(|a| a == "--timeline");
-    println!("ACCRETO v0.4.1 — LONG-DURATION POPULATION SYNTHESIS & OBSERVATIONAL BENCHMARK");
+    println!("ACCRETO v0.4.2 — LONG-DURATION POPULATION SYNTHESIS & OBSERVATIONAL BENCHMARK");
     println!(
         "Mode: {} | Running parallel native f64 release simulations...\n",
         if timeline_only {

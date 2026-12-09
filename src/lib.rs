@@ -295,7 +295,16 @@ impl AccretoApp {
     }
 
     pub fn pick_at_ndc(&mut self, ndc_x: f32, ndc_y: f32) -> u32 {
-        if let Some(id) = self.camera.pick_body(ndc_x, ndc_y, &self.sim.bodies) {
+        let star_r = self
+            .sim
+            .star_visual_radius(self.camera.eye_position().length() as f64);
+        if let Some(id) = self.camera.pick_body(
+            ndc_x,
+            ndc_y,
+            &self.sim.bodies,
+            star_r,
+            self.sim.gas_fraction,
+        ) {
             self.select_body(id);
             id
         } else {
@@ -307,7 +316,9 @@ impl AccretoApp {
     pub fn select_body(&mut self, id: u32) {
         if let Some(b) = self.sim.body_by_id(id) {
             let pos = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
-            let rad = b.visual_radius() as f32;
+            let star_r = self.sim.star_visual_radius((pos.length() * 2.5) as f64);
+            let has_r = b.has_rings(self.sim.gas_fraction) > 0.05;
+            let rad = b.display_radius_au(star_r, has_r) as f32;
             self.sim.selected_body_id = Some(id);
             self.camera.focus_body(pos, rad);
         }

@@ -829,15 +829,21 @@ impl Renderer {
                 .total_cmp(&sim.bodies[a].total_mass_me())
         });
 
+        let eye = camera.eye_position();
+        let star_vis_rad_f64 = sim.star_visual_radius(eye.length() as f64);
+        let star_vis_rad = star_vis_rad_f64 as f32;
+
         let mut grav_bodies = [GpuGravBody::zeroed(); MAX_GRAV_BODIES];
         let grav_count = self.by_mass_scratch.len().min(MAX_GRAV_BODIES);
         for (slot, &idx) in self.by_mass_scratch.iter().take(grav_count).enumerate() {
             let b = &sim.bodies[idx];
             let r = b.pos.length().max(0.05);
             let rh = hill_radius_au(r, b.total_mass_me(), sim.config.star_mass_solar) as f32;
-            // Trojan-preserving capture & softening radii (strictly <= 0.20 * R_H!)
-            let r_cap = (rh * 0.18).min(b.visual_radius() as f32 * 0.45).max(0.006);
-            let soft = (rh * 0.15).max(0.008);
+            let ring_s = b.has_rings(sim.gas_fraction);
+            let disp_r = b.display_radius_au(star_vis_rad_f64, ring_s > 0.05) as f32;
+            // Trojan-preserving capture & softening radii (strictly <= 0.20 * R_H, extra smooth near close-in giants!)
+            let r_cap = (rh * 0.18).min(disp_r * 0.45).max(0.005);
+            let soft = (rh * 0.25).max(0.014);
             grav_bodies[slot] = GpuGravBody {
                 pos_mass: [
                     b.pos.x as f32,
@@ -978,17 +984,12 @@ impl Renderer {
         queue.write_buffer(&self.compute_uniform_buf, 0, bytemuck::bytes_of(&compute_u));
 
         // 2. Scene uniforms
-        let eye = camera.eye_position();
         let (right, up, forward) = camera.basis_vectors();
         let vp = camera.view_proj_matrix();
         let inv_vp = vp.inverse();
 
         let star_temp = star_effective_temp_k(sim.config.star_mass_solar, sim.age_myr);
         let star_rgb = blackbody_rgb(star_temp);
-        let star_vis_rad = (0.12
-            + 0.055 * (sim.config.star_mass_solar as f32).powf(0.45)
-            + 0.025 * (sim.gas_fraction as f32))
-            .clamp(0.09, 0.24);
 
         let scene_u = SceneUniforms {
             view_proj: vp.to_cols_array_2d(),
@@ -1040,6 +1041,8 @@ impl Renderer {
             let pos = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
             let total = b.total_mass_me().max(1e-9);
             let kind = b.classify();
+            let ring_s = b.has_rings(sim.gas_fraction);
+            let disp_rad = b.display_radius_au(star_vis_rad_f64, ring_s > 0.05) as f32;
             let selected = if sim.selected_body_id == Some(b.id) {
                 1.0
             } else {
@@ -1048,7 +1051,7 @@ impl Renderer {
             self.planet_scratch.push((
                 (pos - eye).length_squared(),
                 GpuPlanet {
-                    pos_rad: [pos.x, pos.y, pos.z, b.visual_radius() as f32],
+                    pos_rad: [pos.x, pos.y, pos.z, disp_rad],
                     comp: [
                         (b.iron_me / total) as f32,
                         (b.silicate_me / total) as f32,
@@ -1061,12 +1064,7 @@ impl Renderer {
                         b.spin_angle as f32,
                         b.axial_tilt,
                     ],
-                    props: [
-                        kind.as_u32() as f32,
-                        b.seed,
-                        b.has_rings(sim.gas_fraction),
-                        selected,
-                    ],
+                    props: [kind.as_u32() as f32, b.seed, ring_s, selected],
                 },
             ));
         }
@@ -1077,10 +1075,11 @@ impl Renderer {
             let vel_dir =
                 Vec3::new(ev.vel.x as f32, ev.vel.y as f32, ev.vel.z as f32).normalize_or_zero();
             let regime_seed = (ev.regime as u32 as f32) + ev.seed.clamp(0.0, 0.98) * 0.5;
+            let plume_rad = ev.radius_au.min((pos.length() * 0.36).max(0.018));
             self.planet_scratch.push((
                 (pos - eye).length_squared() * 0.985,
                 GpuPlanet {
-                    pos_rad: [pos.x, pos.y, pos.z, ev.radius_au],
+                    pos_rad: [pos.x, pos.y, pos.z, plume_rad],
                     comp: [
                         ev.impact_axis.x as f32,
                         ev.impact_axis.y as f32,

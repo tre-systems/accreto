@@ -134,11 +134,11 @@ impl SimConfig {
             ScenarioId::GrandTack => Self {
                 scenario,
                 star_mass_solar: 1.0,
-                disk_mass_mmsn: 1.50,
-                metallicity: 1.35,
-                disk_lifetime_myr: 5.2,
-                migration_strength: 1.45,
-                alpha_visc: 5.5e-4,
+                disk_mass_mmsn: 1.60,
+                metallicity: 1.45,
+                disk_lifetime_myr: 4.8,
+                migration_strength: 0.72,
+                alpha_visc: 3.2e-4,
                 seed: 2026_0606,
             },
         }
