@@ -123,14 +123,15 @@ pub fn planet_radius_earth(
     let f_env = (gas / total).clamp(0.0, 0.99);
     // Relative bolometric flux (Earth ~ 255 K equilibrium -> T^4 scaling)
     let f_rel = (eq_temp_k.max(40.0) / 255.0).powi(4).clamp(1e-3, 1e4);
-    let age_gyr = (age_myr / 1000.0).clamp(0.005, 5.0);
+    // Lopez & Fortney (2014) Eq. 4 thermal contraction applies cleanly from 100 Myr to 5 Gyr
+    let age_gyr = (age_myr / 1000.0).clamp(0.10, 5.0);
 
     // 2. Lopez & Fortney (2014) sub-Neptune / ice-giant envelope thickness
     let dr_env = 2.06
         * total.powf(-0.21)
         * (f_env / 0.05).powf(0.59)
         * f_rel.powf(0.044)
-        * (age_gyr / 5.0).powf(-0.14);
+        * (age_gyr / 5.0).powf(-0.11);
     let r_sub = (r_core + dr_env).min(13.5);
 
     // 3. Electron-degeneracy giant-planet plateau (~11.2 R_earth at 1 M_J) + Hot Jupiter inflation

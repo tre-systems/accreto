@@ -262,6 +262,10 @@
               <label for="toggle-clock">Clock</label>
               <input id="toggle-clock" type="checkbox" class="switch" role="switch" />
             </div>
+            <div class="control compact">
+              <label for="toggle-lineup">Lineup</label>
+              <input id="toggle-lineup" type="checkbox" class="switch" role="switch" checked />
+            </div>
           </div>
         </div>
 
@@ -325,6 +329,10 @@
           <span><i class="swatch seg-gas"></i>H/He <b id="comp-gas-lbl">0%</b></span>
         </div>
       </div>
+      <div id="insp-moons-wrap" class="insp-moons" hidden>
+        <span class="insp-moons-label">Moons</span>
+        <span id="insp-moons-list" class="insp-moons-list"></span>
+      </div>
       <p class="insp-hint">Following · Esc to release</p>
     </aside>
 
@@ -382,11 +390,37 @@
         <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Camera viewpoints</dd></div>
         <div><dt><kbd>A</kbd></dt><dd>Toggle Autopilot</dd></div>
         <div><dt><kbd>O</kbd> / <kbd>S</kbd> / <kbd>H</kbd> / <kbd>G</kbd></dt><dd>Orbits / Snow / HZ / Gas</dd></div>
-        <div><dt><kbd>M</kbd> / <kbd>T</kbd></dt><dd>Mass Plot / Clock</dd></div>
+        <div><dt><kbd>M</kbd> / <kbd>T</kbd> / <kbd>L</kbd></dt><dd>Mass Plot / Clock / Lineup</dd></div>
         <div><dt><kbd>R</kbd> / <kbd>Shift+R</kbd></dt><dd>Reset view / Restart</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>Close panel / selection</dd></div>
       </dl>
     </div>
+
+    <!-- Bottom Log-Scale Solar System Lineup (star, planets, rings, moons, asteroid & Kuiper belts) -->
+    <aside
+      id="system-lineup"
+      class="lineup-bar"
+      aria-label="Solar system lineup on a logarithmic distance scale"
+    >
+      <div class="lineup-canvas-frame">
+        <canvas
+          id="lineup-canvas"
+          tabindex="0"
+          role="img"
+          aria-label="Logarithmic solar system planetary lineup showing host star, planets, rings, moons, and asteroid belts. Click a planet or use Left and Right arrow keys then Enter to follow."
+        ></canvas>
+      </div>
+      <div id="lineup-tooltip" class="lineup-tooltip" role="tooltip" hidden></div>
+      <button
+        id="lineup-close"
+        type="button"
+        class="lineup-hide-btn"
+        aria-label="Hide system lineup"
+        title="Hide system lineup (L)"
+      >
+        ✕
+      </button>
+    </aside>
 
     <script type="module" src="./app.js"></script>
   </body>

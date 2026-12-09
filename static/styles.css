@@ -734,7 +734,8 @@ body {
   opacity: 0.4;
 }
 
-/* Bottom-left Planet Inspector (nudges cleanly past open controls drawer on desktop!) */
+/* Bottom-left Planet Inspector (nudges cleanly past open controls drawer on desktop
+   and lifts gracefully above the bottom Solar System Lineup strip!) */
 #inspector-card {
   position: fixed;
   left: calc(14px + env(safe-area-inset-left));
@@ -745,7 +746,36 @@ body {
   flex-direction: column;
   gap: 9px;
   z-index: 160;
-  transition: left 0.18s ease;
+  transition: left 0.18s ease, bottom 0.2s ease;
+}
+
+body.lineup-open #inspector-card {
+  bottom: calc(116px + env(safe-area-inset-bottom));
+}
+
+body.lineup-open #controls-body {
+  max-height: calc(100dvh - 178px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+
+.insp-moons {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+}
+
+.insp-moons-label {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-dim);
+}
+
+.insp-moons-list {
+  color: var(--ink-strong);
+  line-height: 1.35;
 }
 
 @media (min-width: 720px) {
@@ -910,6 +940,128 @@ body {
   gap: 6px;
   padding: 10px 12px;
   z-index: 155;
+  transition: bottom 0.2s ease;
+}
+
+body.lineup-open #chart-card {
+  bottom: calc(116px + env(safe-area-inset-bottom));
+}
+
+/* Bottom Log-Scale Solar System Lineup Strip (compact <12% viewport height) */
+#system-lineup {
+  position: fixed;
+  left: calc(14px + env(safe-area-inset-left));
+  right: calc(14px + env(safe-area-inset-right));
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  height: 92px;
+  z-index: 145;
+  border-radius: 16px;
+  background: rgba(5, 8, 18, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  user-select: none;
+  -webkit-user-select: none;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+#system-lineup:has(#lineup-canvas:focus-visible) {
+  border-color: rgba(122, 162, 247, 0.72);
+  box-shadow: 0 0 0 2px rgba(122, 162, 247, 0.45), 0 10px 34px rgba(0, 0, 0, 0.54);
+}
+
+.lineup-canvas-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 15px;
+  overflow: hidden;
+}
+
+#lineup-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: default;
+  outline: none;
+}
+
+#lineup-canvas.is-hovering {
+  cursor: pointer;
+}
+
+.lineup-tooltip {
+  position: absolute;
+  bottom: calc(100% + 9px);
+  left: 0;
+  transform: translateX(-50%);
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--glass-bg-strong);
+  border: 1px solid rgba(122, 162, 247, 0.45);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--ink-strong);
+  font-size: 11.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.62);
+  z-index: 165;
+}
+
+.lineup-tooltip .tt-title {
+  font-weight: 700;
+  color: #fff;
+}
+
+.lineup-tooltip .tt-meta {
+  color: var(--ink);
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lineup-tooltip .tt-moons {
+  display: block;
+  font-size: 10.5px;
+  color: var(--cyan);
+  margin-top: 1px;
+}
+
+.lineup-hide-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 12, 26, 0.62);
+  color: var(--ink-dim);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.16s ease, color 0.14s ease, border-color 0.14s ease;
+  z-index: 5;
+}
+
+#system-lineup:hover .lineup-hide-btn,
+#system-lineup:focus-within .lineup-hide-btn,
+.lineup-hide-btn:focus-visible {
+  opacity: 0.9;
+}
+
+.lineup-hide-btn:hover,
+.lineup-hide-btn:focus-visible {
+  opacity: 1;
+  color: #fff;
+  border-color: var(--accent);
+  outline: none;
 }
 
 .chart-title {
@@ -1036,10 +1188,31 @@ kbd {
 }
 
 /* Mobile narrow screens: stack inspector/chart safely without overlap */
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   #epoch-stamp {
     font-size: 11px;
     padding: 6px 10px;
+  }
+
+  #system-lineup {
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    height: 76px;
+    border-radius: 13px;
+  }
+
+  .lineup-canvas-frame {
+    border-radius: 12px;
+  }
+
+  .lineup-hide-btn {
+    opacity: 0.65;
+  }
+
+  body.lineup-open #inspector-card,
+  body.lineup-open #chart-card {
+    bottom: calc(92px + env(safe-area-inset-bottom));
   }
 
   #chart-card {
@@ -1063,6 +1236,9 @@ kbd {
   #controls,
   #controls.chrome-hidden.collapsed:not(:has(:focus-visible)),
   #inspector-card,
+  #chart-card,
+  #system-lineup,
+  .lineup-hide-btn,
   #status-toast,
   .loading,
   .switch,

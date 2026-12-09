@@ -14,9 +14,9 @@ Accreto evolves a young star and its protoplanetary nebula from dust and millime
 - **Conservative 128-Bin 1D `DiskGrid`:** Implicit Thomas-tridiagonal viscous gas diffusion (Lynden-Bell & Pringle), Owen–Clarke–Ercolano inside-out EUV/FUV photoevaporation, optical-depth-blended Chiang–Goldreich + Bitsch thermodynamics, four live condensation fronts (silicates, H₂O snow line, CO₂, CO), and Kopparapu habitable zone bounds.
 - **Birnstiel Pebble Drift & Automatic Kanagawa Traps:** Finite-difference midplane pressure gradient η(*r*) with fragmentation/drift Stokes numbers — gap-opening giants automatically flip η < 0 along their outer gap rim to create bright ALMA dust rings.
 - **Core Accretion & Emergent Migration:** Ormel–Liu 2D/3D pebble capture up to Bitsch *M*<sub>iso</sub>, Ikoma Kelvin–Helmholtz contraction, Tanigawa–Tanaka gap-limited runaway gas capture, and live inner-vs-outer gap Lindblad torques plus a universal magnetospheric cavity trap (yielding Hot Jupiters and Grand Tack outward reversals without scenario-specific hacks).
-- **Giant Impacts & XUV Radius Valley:** Four-regime Hill-bounded (`≤ 0.25 R_H`) Leinhardt–Stewart collisions (accretion, oblique Moon-forming synestia, hit-and-run mantle stripping, and erosive shatter) forging animated fissured magma oceans, co-orbiting 3D volumetric blackbody vapor plumes, and Keplerian-sheared debris arcs, plus continuous Zeng + Lopez–Fortney radii and Owen–Wu PMS-saturated XUV photoevaporation.
+- **Giant Impacts, Moons, Belts & XUV Radius Valley:** Four-regime Hill-bounded Leinhardt–Stewart collisions (accretion, oblique Moon-forming synestia forging rocky moons, hit-and-run mantle stripping, and erosive shatter), Canup–Ward circumplanetary giant moons (tidally stripped on Hot Jupiters), Asteroid & Kuiper Belt clustering, Chambers–Wetherill post-gas Hill stirring, continuous Zeng + Lopez–Fortney radii, and Owen–Wu PMS-saturated XUV photoevaporation.
 - **WebGPU HDR Rendering:** 20,000–100,000 (default 60,000) compute-shader dust tracers with workgroup-cached top-32 planet gravity, Ω<sub>K</sub>/St Stokes drag with radial/vertical turbulence, and multi-impact Keplerian-sheared ejecta; half-resolution Beer–Lambert volumetric gas scattering co-rotating on the orbital clock; raycast planets with magma fissures and circumplanetary sub-disks that cool into icy rings; 3-level progressive Karis bloom and AgX filmic tone mapping.
-- **Zero-Clutter Interface:** Full-bleed cosmos on load at serene `0.30×` orbital pace (~1.3 s per Earth orbit; adjustable `0.05×–10×`) with gentle Autopilot drift, pointer-reveal corner `⚙` settings drawer, draggable handle, anchored `?` explanations, optional Mass–Distance plot and epoch clock, and click-to-inspect planet telemetry with seamless merger follow-cam handoff.
+- **Log-Scale Solar System Lineup & Minimalist Interface:** Full-bleed cosmos at serene `0.30×` orbital pace (`0.05×–10×`), bottom logarithmic planetary lineup showing the glowing host star limb, day/night-lit banded & ringed worlds, emergent moons, Asteroid/Kuiper belts, and live AU distances (toggleable via `L`), pointer-reveal corner `⚙` settings drawer, optional Mass–Distance plot and epoch clock, and click-to-inspect telemetry with seamless merger follow-cam handoff.
 
 ## Architecture
 
@@ -32,8 +32,11 @@ Accreto evolves a young star and its protoplanetary nebula from dust and millime
 Prerequisites: Rust (`rustup target add wasm32-unknown-unknown`), `wasm-pack`, Node.js 22+.
 
 ```bash
-# Run all 25 physics, conservation, DiskGrid, camera, and strict core-WebGPU WGSL tests
+# Run all 28 physics, conservation, DiskGrid, moons/belts, camera, and strict core-WebGPU WGSL tests
 npm test
+
+# Run the multi-seed 40-100 Myr observational population-synthesis benchmark
+cargo run --release --example population_benchmark
 
 # Type-check wasm32 target, run strict Clippy, and check JS syntax
 npm run check && npm run lint && npm run lint:js

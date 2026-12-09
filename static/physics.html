@@ -573,10 +573,11 @@
           </svg>
           <figcaption>
             <strong>Figure 3 — Core accretion &amp; gap opening.</strong> Left: a core near the snow
-            line crosses 6.5&nbsp;M⊕ early and undergoes runaway gas capture; an outer core grows
-            slower and freezes out as an ice giant; low-metallicity disks stay below threshold. Right:
-            higher viscosity <var>α</var> keeps gaps shallower (allowing faster inward migration),
-            whereas lower <var>α</var> carves deep gaps that enable resonant outward tacks.
+            line crosses ~10.2&nbsp;M⊕ early and undergoes runaway gas capture to Jupiter mass; an outer
+            core grows slower and freezes out as an ice giant; low-metallicity disks stay below
+            threshold. Right: higher viscosity <var>α</var> keeps gaps shallower (allowing faster
+            inward migration), whereas lower <var>α</var> carves deep gaps that enable resonant
+            outward tacks.
           </figcaption>
         </figure>
       </section>
@@ -598,9 +599,10 @@
           scenario runs the exact same live Lindblad-balance formula over <code>DiskGrid</code>:
         </p>
         <div class="eq">
-          <var>Γ</var><sub>asym</sub> = −4.6&nbsp;<var>g</var><sub>out</sub> + 2.3&nbsp;<var>g</var><sub>in</sub> + <var>Γ</var><sub>mag</sub>(<var>r</var>)
+          <var>Γ</var><sub>asym</sub> = −3.6&nbsp;<var>g</var><sub>out</sub> + 2.3&nbsp;<var>w</var><sub>in</sub>&nbsp;<var>g</var><sub>in</sub> + <var>Γ</var><sub>mag</sub>(<var>r</var>)
           <span class="where">
-            <var>g</var><sub>in</sub>, <var>g</var><sub>out</sub> = live gas-gap averages across [−4.6&nbsp;<var>H</var>, −1.5&nbsp;<var>H</var>] and [+1.5&nbsp;<var>H</var>, +4.6&nbsp;<var>H</var>] ·
+            <var>g</var><sub>in</sub>, <var>g</var><sub>out</sub> = live gas-gap averages across the symmetric 3:2 resonant Lindblad windows ([0.68&nbsp;<var>r</var>, 0.88&nbsp;<var>r</var>] and [1.14&nbsp;<var>r</var>, 1.44&nbsp;<var>r</var>]) ·
+            <var>w</var><sub>in</sub> = inner-disk mass weight ·
             <var>Γ</var><sub>mag</sub> = universal positive corotation trap at the stellar magnetospheric cavity <var>r</var><sub>mag</sub> <a href="#r17">[17]</a>
           </span>
         </div>
@@ -1080,17 +1082,17 @@
               <tr>
                 <td><strong>Core &amp; gas accretion</strong></td>
                 <td><span class="badge badge-param">Calibrated</span></td>
-                <td>6 unbiased snow-line SI seeds + 196 embryos; Ormel–Liu 2D/3D pebble capture (0.04× drift &amp; 0.012× capture scaling) up to Bitsch <var>M</var><sub>iso</sub>, Ikoma KH cooling, and gap-limited Tanigawa–Tanaka / viscous runaway.</td>
+                <td>3-tier streaming-instability seeding (116 Asteroid/Kuiper belt planetesimals below the 0.022&nbsp;M⊕ Hill barrier, 18 Izidoro-ring rocky oligarchs, 5 outer icy cores); Ormel–Liu 2D/3D pebble capture (0.04× drift &amp; 0.015× capture) up to Bitsch <var>M</var><sub>iso</sub>, Lee–Chiang envelopes, 10.2&nbsp;M⊕ Ikoma KH onset, and gap-edge Tanigawa–Tanaka / viscous runaway.</td>
               </tr>
               <tr>
                 <td><strong>Migration &amp; Grand Tack</strong></td>
                 <td><span class="badge badge-param">Calibrated</span></td>
-                <td>Live inner-vs-outer gap Lindblad asymmetry + universal magnetospheric cavity trap; zero scenario-specific branches, adiabatically bounded for dual clocks.</td>
+                <td>Star-mass-normalized Paardekooper Type&nbsp;I, viscous Type&nbsp;II, inner-disk-weighted symmetric 3:2 Lindblad asymmetry, and universal 1.5&nbsp;<var>r</var><sub>mag</sub> magnetospheric parking; zero scenario-specific branches.</td>
               </tr>
               <tr>
-                <td><strong>Giant impacts &amp; XUV</strong></td>
+                <td><strong>Giant impacts, moons &amp; XUV</strong></td>
                 <td><span class="badge badge-param">Calibrated</span></td>
-                <td>4-regime Hill-bounded Leinhardt–Stewart collisions (accretion, oblique synestia, hit-and-run mantle stripping, erosive shatter); Owen–Wu PMS-saturated XUV escape.</td>
+                <td>4-regime Hill-bounded Leinhardt–Stewart collisions (accretion, oblique synestia forging rocky moons, hit-and-run mantle stripping, erosive shatter), Canup–Ward circumplanetary giant moons (tidally stripped on Hot Jupiters), Chambers–Wetherill post-gas Hill stirring, and Owen–Wu PMS-saturated XUV escape.</td>
               </tr>
               <tr>
                 <td><strong>Dual-clock speed ratio</strong></td>

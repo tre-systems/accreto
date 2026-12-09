@@ -1,6 +1,6 @@
 [package]
 name = "accreto"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 authors = ["Total Reality Engineering"]
 description = "Real-time 3D solar system formation simulation in Rust, WebAssembly, and WebGPU — conservative 1D protoplanetary disk, pebble accretion, core accretion, ALMA gaps, emergent migration, and giant impacts."

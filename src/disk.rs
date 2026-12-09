@@ -160,14 +160,14 @@ impl DiskGrid {
         grid.update_thermodynamics(m_star, 0.0, metallicity);
 
         // Initialize conservative pebble surface density: solar Z_0 = 0.015 * metallicity,
-        // with Hayashi water-ice condensation jump (2.2x) outside the 170 K water snow line!
+        // with Hayashi water-ice condensation jump outside the 170 K water snow line!
         let z_base = 0.015 * metallicity.clamp(0.15, 4.0);
         let mut peb_mass = 0.0;
         for k in 0..GRID_BINS {
             let ice_boost = if grid.temp_k[k] <= SNOW_LINE_TEMP_K {
                 1.35
             } else {
-                0.62
+                0.78
             };
             grid.sigma_p[k] = grid.sigma_g[k] * z_base * ice_boost;
             peb_mass += grid.sigma_p[k] * grid.area[k];
@@ -278,8 +278,8 @@ impl DiskGrid {
         if avail <= 1e-9 {
             return 0.0;
         }
-        // Cap single-step withdrawal to 45% of local annulus so background grid stays smooth
-        let taken = requested_me.min(avail * 0.45);
+        // Cap single-step withdrawal to 55% of local annulus so background grid stays smooth
+        let taken = requested_me.min(avail * 0.55);
         let frac = taken / avail;
         for k in k0..=k1 {
             self.sigma_g[k] *= 1.0 - frac;
@@ -592,7 +592,9 @@ impl DiskGrid {
             } else {
                 10.0
             };
-            let st_frag = (v_frag_ms * v_frag_ms) / (3.0 * self.alpha_gap * c_s_ms * c_s_ms);
+            // Midplane fragmentation uses true midplane turbulence alpha_visc (not enhanced gap alpha_gap!),
+            // yielding physical dry silicate St ~ 0.005-0.012 and sticky icy pebble St ~ 0.04-0.15!
+            let st_frag = (v_frag_ms * v_frag_ms) / (3.0 * self.alpha_visc * c_s_ms * c_s_ms);
             let dust_to_gas = if self.sigma_g_eff[k] > 1e-6 {
                 (self.sigma_p[k] / self.sigma_g_eff[k]).clamp(1e-4, 0.25)
             } else {
