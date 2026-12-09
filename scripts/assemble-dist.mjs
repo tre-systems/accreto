@@ -49,10 +49,8 @@ renameSync(join(distPkg, 'accreto_bg.wasm'), join(distPkg, wasmName));
 
 const glueRawPath = join(distPkg, 'accreto.js');
 let glueJs = readFileSync(glueRawPath, 'utf8');
-if (glueJs.includes("'accreto_bg.wasm'")) {
-  glueJs = glueJs.replaceAll("'accreto_bg.wasm'", `'${wasmName}'`);
-  writeFileSync(glueRawPath, glueJs, 'utf8');
-}
+glueJs = replaceChecked(glueJs, "'accreto_bg.wasm'", `'${wasmName}'`, 'dist/pkg/accreto.js');
+writeFileSync(glueRawPath, glueJs, 'utf8');
 const glueHash = hashFile(glueRawPath);
 const glueName = `accreto.${glueHash}.js`;
 renameSync(glueRawPath, join(distPkg, glueName));
@@ -71,10 +69,21 @@ const cssHash = hashFile(cssRawPath);
 const cssName = `styles.${cssHash}.css`;
 renameSync(cssRawPath, join(outDir, cssName));
 
-// 2. Rewrite index.html with true hashed asset paths
+// 2. Rewrite index.html with true hashed asset paths + parallel WASM/glue preload hints
 const indexPath = join(outDir, 'index.html');
 let indexHtml = readFileSync(indexPath, 'utf8');
-indexHtml = replaceChecked(indexHtml, 'href="./styles.css"', `href="./${cssName}"`, 'dist/index.html');
+const preloadTags = [
+  `    <link rel="modulepreload" href="./${appName}" />`,
+  `    <link rel="modulepreload" href="./pkg/${glueName}" />`,
+  `    <link rel="preload" href="./pkg/${wasmName}" as="fetch" crossorigin />`,
+  `    <link rel="stylesheet" href="./${cssName}" />`,
+].join('\n');
+indexHtml = replaceChecked(
+  indexHtml,
+  '    <link rel="stylesheet" href="./styles.css" />',
+  preloadTags,
+  'dist/index.html',
+);
 indexHtml = replaceChecked(indexHtml, 'src="./app.js"', `src="./${appName}"`, 'dist/index.html');
 writeFileSync(indexPath, indexHtml, 'utf8');
 

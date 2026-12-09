@@ -53,8 +53,8 @@ pub fn main_sequence_luminosity(star_mass_solar: f64) -> f64 {
 /// Effective luminosity including pre-main-sequence Hayashi contraction & accretion luminosity.
 pub fn effective_luminosity(star_mass_solar: f64, age_myr: f64, gas_fraction: f64) -> f64 {
     let l_ms = main_sequence_luminosity(star_mass_solar);
-    // Lower-mass stars stay on the Hayashi track slightly longer.
-    let tau_hayashi = (1.6 / star_mass_solar.clamp(0.2, 2.0).powf(0.6)).clamp(0.9, 4.0);
+    // Lower-mass stars stay on the Hayashi track much longer (up to ~10-12 Myr for ultra-cool dwarfs).
+    let tau_hayashi = (1.6 / star_mass_solar.clamp(0.10, 2.0).powf(0.75)).clamp(0.9, 10.5);
     let hayashi_boost = 1.0 + 1.25 * (-age_myr / tau_hayashi).exp() + 0.35 * gas_fraction;
     l_ms * hayashi_boost
 }
@@ -71,15 +71,10 @@ pub fn star_effective_temp_k(star_mass_solar: f64, age_myr: f64) -> f64 {
     (t_ms * hayashi_cool).clamp(2550.0, 11000.0)
 }
 
-/// Universal inner magnetospheric truncation radius in AU (scales as M_star^(1/3)).
-/// Allows ultra-cool TRAPPIST-1 dwarfs (< 0.20 M_sun) to truncate down to ~0.018-0.024 AU
-/// while preserving exact solar-to-M-dwarf scaling for >= 0.20 M_sun.
+/// Universal smooth inner magnetospheric truncation radius in AU (no discontinuity across 0.20 M_sun).
+/// Gives ~0.019 AU at 0.12 M_sun (TRAPPIST-1), ~0.033 AU at 0.35 M_sun, and 0.055 AU at 1.0 M_sun.
 pub fn magnetospheric_cavity_au(star_mass_solar: f64) -> f64 {
-    if star_mass_solar < 0.20 {
-        (0.042 * star_mass_solar.clamp(0.09, 0.20).cbrt()).clamp(0.018, 0.032)
-    } else {
-        (0.055 * star_mass_solar.clamp(0.15, 2.5).cbrt()).clamp(0.036, 0.085)
-    }
+    (0.055 * star_mass_solar.clamp(0.09, 2.5).powf(0.50)).clamp(0.017, 0.085)
 }
 
 /// Kopparapu et al. (2014) T_eff-dependent liquid-water Habitable Zone (inner Runaway Greenhouse,
@@ -140,15 +135,20 @@ pub fn planet_radius_earth(
         * (age_gyr / 5.0).powf(-0.11);
     let r_sub = (r_core + dr_env).min(13.5);
 
-    // 3. Electron-degeneracy giant-planet plateau (~11.2 R_earth at 1 M_J) + Hot Jupiter inflation
+    // 3. Electron-degeneracy giant-planet plateau (~11.1 R_earth at 1 M_J, compressing above ~2.5 M_J; Fortney et al. 2007)
     let jup_scale = (total / EARTH_MASSES_PER_JUPITER).clamp(0.08, 12.0);
+    let degen_mass_factor = if jup_scale <= 2.5 {
+        jup_scale.powf(0.04)
+    } else {
+        2.5_f64.powf(0.04) * (jup_scale / 2.5).powf(-0.045)
+    };
     let hot_inflation = if eq_temp_k > 1000.0 {
         1.0 + 0.34 * ((eq_temp_k - 1000.0) / 1000.0).clamp(0.0, 1.5).powf(0.75)
     } else {
         1.0
     };
     let young_puff = 1.0 + 0.14 * (-age_myr / 25.0).exp();
-    let r_giant = (10.9 * jup_scale.powf(0.05) * hot_inflation * young_puff).clamp(8.0, 17.5);
+    let r_giant = (10.9 * degen_mass_factor * hot_inflation * young_puff).clamp(8.0, 17.5);
 
     // Smooth C-infinity blend centered around M = 35 M_earth & gas_frac > 0.30 (eliminates 45 M_e cliff!)
     let w_mass = 0.5 + 0.5 * ((total.ln() - 35.0_f64.ln()) / 0.55).tanh();
@@ -233,7 +233,7 @@ pub fn compute_orbital_elements(
 
     let bound = energy < -1e-9 && ecc < 0.995;
     let semi_major_axis_au = if bound {
-        (-mu / (2.0 * energy)).clamp(0.012, 500.0)
+        (-mu / (2.0 * energy)).clamp(0.008, 500.0)
     } else {
         r
     };
@@ -347,7 +347,14 @@ mod tests {
         let mut m = 0.001_f64;
         while m <= 500.0 {
             let next_m = m * 1.08;
-            let re = planet_radius_earth(0.31 * next_m, 0.68 * next_m, 0.01 * next_m, 0.0, 260.0, 10.0);
+            let re = planet_radius_earth(
+                0.31 * next_m,
+                0.68 * next_m,
+                0.01 * next_m,
+                0.0,
+                260.0,
+                10.0,
+            );
             let cur = visual_radius_au(next_m, re);
             let rel_jump = (cur - prev).abs() / prev.max(1e-6);
             assert!(
@@ -355,7 +362,10 @@ mod tests {
                 "visual_radius_au jumped {:.1}% from m={m:.4} ({prev:.4}) to m={next_m:.4} ({cur:.4})",
                 rel_jump * 100.0
             );
-            assert!(cur >= prev - 1e-9, "visual_radius_au must be non-decreasing");
+            assert!(
+                cur >= prev - 1e-9,
+                "visual_radius_au must be non-decreasing"
+            );
             prev = cur;
             m = next_m;
         }

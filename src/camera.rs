@@ -46,6 +46,7 @@ pub struct Camera {
     autopilot_phase: f32,
     focus_lock: f32,
     min_distance: f32,
+    pre_focus_distance: Option<f32>,
 }
 
 impl Camera {
@@ -66,6 +67,7 @@ impl Camera {
             autopilot_phase: 0.0,
             focus_lock: 0.0,
             min_distance: 1.65,
+            pre_focus_distance: None,
         };
         cam.apply_preset(CameraPreset::ObliqueDisk);
         cam.yaw = cam.target_yaw;
@@ -90,33 +92,41 @@ impl Camera {
     }
 
     pub fn apply_preset(&mut self, preset: CameraPreset) {
+        self.apply_preset_for_star(preset, 1.0);
+    }
+
+    pub fn apply_preset_for_star(&mut self, preset: CameraPreset, star_mass_solar: f64) {
+        let m_star = (star_mass_solar as f32).clamp(0.10, 2.0);
+        let m_scale = m_star.powf(0.65).clamp(0.24, 1.35);
+        self.pre_focus_distance = None;
+        self.min_distance = (1.65 * m_star.sqrt()).clamp(0.45, 2.2);
         match preset {
             CameraPreset::ObliqueDisk => {
-                // Pulled back so the entire ~28 AU protoplanetary disk frames cleanly against obsidian space
+                // Pulled back so the entire protoplanetary disk frames cleanly against obsidian space
                 self.target_yaw = 0.58;
                 self.target_pitch = 0.46;
-                self.target_distance = 29.5;
+                self.target_distance = (29.5 * m_scale).clamp(6.8, 36.0);
                 self.target_focus = Vec3::ZERO;
             }
             CameraPreset::TopDown => {
                 self.target_pitch = FRAC_PI_2 - 0.04;
-                self.target_distance = 38.0;
+                self.target_distance = (38.0 * m_scale).clamp(8.5, 46.0);
                 self.target_focus = Vec3::ZERO;
             }
             CameraPreset::InnerSystem => {
                 self.target_pitch = 0.48;
-                self.target_distance = 5.2;
+                self.target_distance = (5.2 * m_star.powf(0.85)).clamp(0.85, 7.2);
                 self.target_focus = Vec3::ZERO;
             }
             CameraPreset::EdgeOn => {
                 // Showcases the JWST/Hubble dark equatorial dust lane bisecting flared bowls!
                 self.target_pitch = 0.06;
-                self.target_distance = 22.0;
+                self.target_distance = (22.0 * m_scale).clamp(5.2, 28.0);
                 self.target_focus = Vec3::ZERO;
             }
             CameraPreset::OuterGiants => {
                 self.target_pitch = 0.64;
-                self.target_distance = 58.0;
+                self.target_distance = (58.0 * m_scale).clamp(14.0, 68.0);
                 self.target_focus = Vec3::ZERO;
             }
         }
@@ -132,7 +142,7 @@ impl Camera {
     }
 
     pub fn set_min_distance(&mut self, min_dist: f32) {
-        self.min_distance = min_dist.clamp(0.18, 12.0);
+        self.min_distance = min_dist.clamp(0.028, 12.0);
         self.target_distance = self.target_distance.clamp(self.min_distance, 115.0);
     }
 
@@ -148,12 +158,15 @@ impl Camera {
 
     pub fn focus_body(&mut self, body_pos: Vec3, body_vis_radius: f32, has_rings: bool) {
         self.auto_orbit = false;
+        if self.pre_focus_distance.is_none() {
+            self.pre_focus_distance = Some(self.target_distance);
+        }
         self.target_focus = body_pos;
         self.focus_lock = 0.0;
         let min_d = if has_rings {
-            (body_vis_radius * 5.8).clamp(0.28, 2.2)
+            (body_vis_radius * 5.6).clamp(0.055, 2.2)
         } else {
-            (body_vis_radius * 4.2).clamp(0.18, 1.5)
+            (body_vis_radius * 3.8).clamp(0.028, 1.5)
         };
         self.min_distance = min_d;
         let ideal_dist = if has_rings {
@@ -169,6 +182,16 @@ impl Camera {
     pub fn clear_focus(&mut self) {
         self.target_focus = Vec3::ZERO;
         self.focus_lock = 0.0;
+        if let Some(prev) = self.pre_focus_distance.take() {
+            self.target_distance = prev.clamp(self.min_distance, 115.0);
+        }
+    }
+
+    pub fn pull_out_to(&mut self, min_target_dist: f32) {
+        self.auto_orbit = false;
+        if self.target_distance < min_target_dist {
+            self.target_distance = min_target_dist.clamp(self.min_distance, 115.0);
+        }
     }
 
     pub fn update(&mut self, dt_sec: f32, followed_pos: Option<Vec3>) {
@@ -380,6 +403,34 @@ mod tests {
             cam.distance >= ring_min - 0.01,
             "focused camera penetrated ringed giant zoom floor: {} < {ring_min}",
             cam.distance
+        );
+    }
+
+    #[test]
+    fn camera_trappist_framing_and_closeup_floor_and_restore() {
+        let mut cam = Camera::new(16.0 / 9.0);
+        cam.apply_preset_for_star(CameraPreset::InnerSystem, 0.12);
+        cam.update(4.0, None);
+        assert!(
+            cam.distance < 1.2 && cam.distance > 0.7,
+            "TRAPPIST-1 InnerSystem should frame compactly around 0.85-1.1 AU, got {}",
+            cam.distance
+        );
+
+        let before = cam.target_distance;
+        // Close-up of tiny 0.011 AU TRAPPIST-1 world should allow zooming well below old 0.18 AU floor
+        cam.focus_body(Vec3::new(0.08, 0.0, 0.0), 0.011, false);
+        assert!(
+            cam.min_distance() < 0.06 && cam.min_distance() >= 0.028,
+            "compact rocky focus min_distance should be ~0.042 AU, got {}",
+            cam.min_distance()
+        );
+        // Clearing focus smoothly restores pre-focus system distance
+        cam.clear_focus();
+        assert!(
+            (cam.target_distance - before).abs() < 0.05,
+            "clear_focus should restore pre-focus distance {before}, got {}",
+            cam.target_distance
         );
     }
 }

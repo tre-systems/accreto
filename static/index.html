@@ -33,7 +33,7 @@
     />
     <meta name="twitter:image" content="https://accreto.tre.systems/og-card.png" />
 
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#05070d" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="./styles.css" />
@@ -73,8 +73,16 @@
       <pre id="error-details" hidden></pre>
     </section>
 
-    <!-- Ephemeral top-center confirmation toast (keyboard toggles / scenario reset) -->
-    <div id="status-toast" role="status" aria-live="polite" hidden></div>
+    <!-- Ephemeral top-center confirmation toast (mounted permanently for reliable aria-live) -->
+    <div id="status-toast" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="lineup-live" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+    <!-- Ephemeral Cosmic Encounter status pill (only visible during active Rogue Planet or Star Flyby) -->
+    <div id="encounter-pill" class="glass-card encounter-pill" role="status" aria-live="polite" hidden>
+      <span id="encounter-dot" class="epoch-dot" aria-hidden="true"></span>
+      <span id="encounter-text" class="tabular">Encounter active</span>
+      <button id="encounter-follow-btn" type="button" class="mini-pill" hidden>Follow</button>
+    </div>
 
     <!-- Optional top-right epoch clock stamp (OFF by default; toggled via Clock switch) -->
     <aside id="epoch-stamp" class="glass-card" aria-label="Simulation age and epoch" hidden>
@@ -134,8 +142,8 @@
             id="restart-btn"
             type="button"
             class="icon-btn"
-            aria-label="Restart scenario"
-            title="Restart scenario (Shift+R)"
+            aria-label="Restart with new seed"
+            title="New seed restart (Shift+R)"
           >
             ↻
           </button>
@@ -193,50 +201,53 @@
           </div>
         </div>
 
-        <!-- Nebula & Star Physics Group -->
-        <div class="control-group" role="group" aria-labelledby="physics-group-label">
-          <div class="group-head">
+        <!-- Collapsible Nebula & Star Physics Group (keeps default drawer crisp & calm) -->
+        <details class="control-group control-details" id="physics-details">
+          <summary class="group-head">
             <span class="group-label" id="physics-group-label">Nebula &amp; Star</span>
-            <button id="apply-reseed-btn" type="button" class="reseed-pill" hidden>
-              Apply &amp; Reseed ↻
-            </button>
+            <span class="details-meta">
+              <span id="physics-dirty-dot" class="dirty-dot" hidden aria-hidden="true"></span>
+              <span class="details-caret" aria-hidden="true">▾</span>
+            </span>
+          </summary>
+          <div class="details-body">
+            <div class="details-actions" id="apply-reseed-wrap" hidden>
+              <button id="apply-reseed-btn" type="button" class="reseed-pill">
+                Apply (Same Seed) ↻
+              </button>
+            </div>
+            <div class="control">
+              <label for="star-mass-slider">Star Mass</label>
+              <input id="star-mass-slider" type="range" min="0.10" max="2.00" step="0.02" value="1.00" />
+              <span id="star-mass-readout" class="readout">1.00 M☉</span>
+            </div>
+            <div class="control">
+              <label for="disk-mass-slider">Disk Mass</label>
+              <input id="disk-mass-slider" type="range" min="0.30" max="3.00" step="0.05" value="1.25" />
+              <span id="disk-mass-readout" class="readout">1.25×</span>
+            </div>
+            <div class="control">
+              <label for="metallicity-slider">Metallicity</label>
+              <input id="metallicity-slider" type="range" min="0.25" max="3.00" step="0.05" value="1.15" />
+              <span id="metallicity-readout" class="readout">1.15 Z☉</span>
+            </div>
+            <div class="control">
+              <label for="lifetime-slider">Lifetime</label>
+              <input id="lifetime-slider" type="range" min="1.5" max="10.0" step="0.1" value="4.8" />
+              <span id="lifetime-readout" class="readout">4.8 Myr</span>
+            </div>
+            <div class="control">
+              <label for="migration-slider">Migration</label>
+              <input id="migration-slider" type="range" min="0.00" max="2.50" step="0.05" value="0.55" />
+              <span id="migration-readout" class="readout">0.55×</span>
+            </div>
           </div>
-          <div class="control">
-            <label for="star-mass-slider">Star Mass</label>
-            <input id="star-mass-slider" type="range" min="0.10" max="2.00" step="0.02" value="1.00" />
-            <span id="star-mass-readout" class="readout">1.00 M☉</span>
-          </div>
-          <div class="control">
-            <label for="disk-mass-slider">Disk Mass</label>
-            <input id="disk-mass-slider" type="range" min="0.30" max="3.00" step="0.05" value="1.25" />
-            <span id="disk-mass-readout" class="readout">1.25×</span>
-          </div>
-          <div class="control">
-            <label for="metallicity-slider">Metallicity</label>
-            <input id="metallicity-slider" type="range" min="0.25" max="3.00" step="0.05" value="1.15" />
-            <span id="metallicity-readout" class="readout">1.15 Z☉</span>
-          </div>
-          <div class="control">
-            <label for="lifetime-slider">Lifetime</label>
-            <input id="lifetime-slider" type="range" min="1.5" max="10.0" step="0.1" value="4.8" />
-            <span id="lifetime-readout" class="readout">4.8 Myr</span>
-          </div>
-          <div class="control">
-            <label for="migration-slider">Migration</label>
-            <input id="migration-slider" type="range" min="0.00" max="2.50" step="0.05" value="0.55" />
-            <span id="migration-readout" class="readout">0.55×</span>
-          </div>
-          <div class="control">
-            <label for="particles-slider">Dust</label>
-            <input id="particles-slider" type="range" min="20000" max="100000" step="5000" value="60000" />
-            <span id="particles-readout" class="readout">60k</span>
-          </div>
-        </div>
+        </details>
 
-        <!-- Overlays & Diagnostics Group (2-up switch grid) -->
+        <!-- Overlays & Diagnostics Group (2-up switch grid + GPU Dust density) -->
         <div class="control-group" role="group" aria-labelledby="overlays-group-label">
           <div class="group-head">
-            <span class="group-label" id="overlays-group-label">Overlays &amp; Diagnostics</span>
+            <span class="group-label" id="overlays-group-label">Overlays &amp; Graphics</span>
           </div>
           <div class="switch-grid">
             <div class="control compact">
@@ -263,14 +274,15 @@
               <label for="toggle-clock">Clock</label>
               <input id="toggle-clock" type="checkbox" class="switch" role="switch" />
             </div>
-            <div class="control compact">
-              <label for="toggle-lineup">Lineup</label>
+            <div class="control compact full-span">
+              <label for="toggle-lineup">Bottom Lineup Strip</label>
               <input id="toggle-lineup" type="checkbox" class="switch" role="switch" checked />
             </div>
-            <div class="control compact">
-              <label for="toggle-solar-ref">Solar Ref</label>
-              <input id="toggle-solar-ref" type="checkbox" class="switch" role="switch" />
-            </div>
+          </div>
+          <div class="control">
+            <label for="particles-slider">Dust</label>
+            <input id="particles-slider" type="range" min="20000" max="100000" step="5000" value="60000" />
+            <span id="particles-readout" class="readout">60k</span>
           </div>
         </div>
 
@@ -278,6 +290,16 @@
         <div class="control-group" role="group" aria-labelledby="events-group-label">
           <div class="group-head">
             <span class="group-label" id="events-group-label">Cosmic Events</span>
+            <button
+              id="events-info-btn"
+              type="button"
+              class="info"
+              aria-expanded="false"
+              aria-label="About Cosmic Events"
+              data-info="Inject an unbound ~1.2 M♃ rogue giant intruder or trigger a passing 0.45–0.75 M☉ field star flyby to perturb orbits and carve tidal arms."
+            >
+              ?
+            </button>
           </div>
           <div class="event-row">
             <button id="btn-rogue-planet" type="button" class="event-pill">
@@ -369,10 +391,15 @@
         </div>
       </div>
       <div id="insp-moons-wrap" class="insp-moons" hidden>
-        <span class="insp-moons-label">Moons</span>
+        <div class="insp-moons-head">
+          <span class="insp-moons-label">Moons</span>
+          <button id="insp-moons-3d-btn" type="button" class="mini-pill" hidden>
+            View 3D Moons (0.10×)
+          </button>
+        </div>
         <span id="insp-moons-list" class="insp-moons-list"></span>
       </div>
-      <p class="insp-hint">Following · Esc to release</p>
+      <p id="insp-hint" class="insp-hint">Following · Esc to release</p>
     </aside>
 
     <!-- On-demand Bottom-Right Mass–Distance Diagnostic Plot (OFF by default) -->
@@ -449,7 +476,6 @@
           aria-label="Logarithmic solar system planetary lineup showing host star, planets, rings, moons, and asteroid belts. Click a planet or use Left and Right arrow keys then Enter to follow."
         ></canvas>
       </div>
-      <div id="lineup-tooltip" class="lineup-tooltip" role="tooltip" hidden></div>
       <button
         id="lineup-ref-btn"
         type="button"
@@ -470,6 +496,9 @@
         ✕
       </button>
     </aside>
+
+    <!-- Hoisted Lineup Tooltip (top-level fixed outside #system-lineup stacking context!) -->
+    <div id="lineup-tooltip" class="lineup-tooltip" role="tooltip" hidden></div>
 
     <script type="module" src="./app.js"></script>
   </body>

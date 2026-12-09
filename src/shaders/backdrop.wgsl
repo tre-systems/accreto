@@ -108,7 +108,7 @@ fn star_layer_oct(uv: vec2<f32>, scale: f32, density_cut: f32, boost: f32) -> ve
     let d = length(f - offset);
     let radius = mix(0.025, 0.095, pow(rnd.y, 3.0));
     let core = exp(-(d * d) / max(radius * radius * 0.25, 1e-5));
-    let halo = exp(-d * 18.0) * 0.16;
+    let halo = exp(-d * 18.0) * 0.16 * smoothstep(0.19, 0.08, d);
     let mag = pow(rnd.z, 3.6) * boost;
 
     // Realistic stellar O/B/A/G/K/M spectral tint

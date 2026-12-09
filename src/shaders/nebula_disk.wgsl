@@ -58,11 +58,9 @@ fn ign(pixel: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
 }
 
-fn sample_disk(r_au: f32) -> vec4<f32> {
-    let r_in = scene.flags.y;
-    let r_out = scene.flags.z;
+fn sample_disk_pre(r_au: f32, r_in: f32, r_out: f32, ln_r_in: f32, inv_ln_span_127: f32) -> vec4<f32> {
     let rc = clamp(r_au, r_in, r_out);
-    let u = (log(rc) - log(r_in)) / max(log(r_out) - log(r_in), 1e-4) * 127.0;
+    let u = (log(rc) - ln_r_in) * inv_ln_span_127;
     let i0 = min(u32(floor(u)), 126u);
     let frac = u - f32(i0);
     return mix(disk_bins[i0], disk_bins[i0 + 1u], frac);
@@ -156,6 +154,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var transmittance = 1.0;
 
     // 1. Raymarch flared 3D protoplanetary disk (48 steps + IGN dither, Beer-Lambert energy conservation!)
+    let r_in_disk = max(scene.flags.y, 0.015);
+    let r_out_disk = max(scene.flags.z, r_in_disk + 1.0);
+    let ln_r_in = log(r_in_disk);
+    let inv_ln_span_127 = 127.0 / max(log(r_out_disk) - ln_r_in, 1e-4);
+
     let bounds = intersect_cylinder_slab(ro, rd, r_disk_max, 3.1);
     if (bounds.y > bounds.x) {
         let steps = 48;
@@ -164,8 +167,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let jitter = ign(in.pos.xy) * dt;
         let view_face = abs(rd.y); // 0 = edge-on dark dust lane, 1 = top-down
 
-        // Epoch IV inside-out EUV/FUV photoevaporative inner clearing cavity
-        let r_clear = mix(max(scene.flags.y * 2.2, 0.22), 7.5, pow(clamp((0.26 - gas) / 0.26, 0.0, 1.0), 1.65));
+        // Scale inner cavity & photoevaporative clearing cleanly with r_in and r_snow (fixes TRAPPIST-1 HZ hole!)
+        let r_clear = mix(max(r_in_disk * 1.4, 0.045), max(r_snow * 2.4, 0.8), pow(clamp((0.26 - gas) / 0.26, 0.0, 1.0), 1.65));
 
         for (var i = 0; i < steps; i = i + 1) {
             let t = bounds.x + (f32(i) + 0.5) * dt + jitter;
@@ -178,16 +181,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 continue;
             }
 
-            // Flared scale height H(r)
+            // Flared scale height H(r) with energy-conserving vertical thickness filter (eliminates inner moiré!)
             let h = 0.056 * pow(r, 1.22);
-            let y_norm = p.y / h;
+            let h_eff = max(h, dt * 0.32 * view_face);
+            let y_norm = p.y / h_eff;
             if (abs(y_norm) > 3.1) {
                 continue;
             }
-            let vert = exp(-0.5 * y_norm * y_norm);
+            let vert = exp(-0.5 * y_norm * y_norm) * (h / h_eff);
 
-            // Sample precomputed live 1D DiskGrid bin (sigma_eff_norm, pressure_rim, eta, gap_factor)
-            let bin = sample_disk(r);
+            // Sample precomputed live 1D DiskGrid bin (zero inner-loop log(r_in)/log(r_out) recomputes!)
+            let bin = sample_disk_pre(r, r_in_disk, r_out_disk, ln_r_in, inv_ln_span_127);
             let sigma_eff = bin.x;
             let pressure_rim = bin.y;
             let gap = bin.w;
@@ -195,11 +199,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 continue;
             }
 
-            // Crisp outer framing envelope + softened inner sublimation rim (no harsh white oval!)
-            let inner_edge = smoothstep(r_clear * 0.85, r_clear * 2.25 + 0.26, r);
-            let outer_edge = exp(-pow(r / (r_disk_max * 0.54), 1.50))
+            // Exact zero-density inner edge at r == r_clear (no cookie-cutter cliff!) + wider ALMA outer contrast
+            let inner_edge = smoothstep(r_clear, r_clear * 2.3 + 0.08 * max(r_snow, 0.2), r);
+            let outer_edge = exp(-pow(r / (r_disk_max * 0.62), 1.50))
                 * smoothstep(r_disk_max, r_disk_max * 0.72, r);
-            let radial_base = inner_edge * outer_edge * pow(sigma_eff + 0.02, 0.62) * pow(r + 0.45, -0.56);
+            let radial_base = inner_edge * outer_edge * pow(sigma_eff + 0.004, 0.62) * pow(r + 0.45, -0.56);
 
             // Sharp ALMA dark gaps & pressure-bump rims
             let deep_gap = pow(gap, 1.75);
@@ -242,17 +246,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let surface_lit = smoothstep(0.18, 1.32, abs(y_norm));
             let dust_lane = mix(mix(0.05, 1.0, surface_lit), mix(0.54, 1.0, surface_lit), view_face);
 
-            // Hue-preserving ALMA blackbody-amber -> champagne frost -> velvet-sapphire palette!
-            let inner_hot = smoothstep(1.25, 0.28, r);
+            // Hue-preserving ALMA blackbody-amber -> champagne frost -> sapphire outer ice (scaled to r_snow for M-dwarfs!)
+            let inner_hot = smoothstep(max(r_snow * 0.42, 0.14), max(r_snow * 0.10, 0.04), r);
             let snow_t = smoothstep(r_snow * 0.70, r_snow * 1.42, r);
-            let frost_band = exp(-pow((r - r_snow * 1.02) / max(r_snow * 0.36, 0.35), 2.0));
-            let outer_t = smoothstep(r_snow * 1.30, r_disk_max * 0.74, r);
+            let frost_band = exp(-pow((r - r_snow * 1.02) / max(r_snow * 0.36, 0.12), 2.0));
+            let outer_t = smoothstep(r_snow * 1.30, r_disk_max * 0.78, r);
 
             let hot_rim   = vec3<f32>(1.78, 1.06, 0.38);
             let silicate  = vec3<f32>(1.08, 0.42, 0.12);
             let champagne = vec3<f32>(0.82, 0.70, 0.54);
-            let frost_mid = vec3<f32>(0.30, 0.56, 1.06);
-            let outer_ice = vec3<f32>(0.068, 0.142, 0.34);
+            let frost_mid = vec3<f32>(0.34, 0.60, 1.12);
+            let outer_ice = vec3<f32>(0.11, 0.22, 0.46);
 
             var disk_col = mix(silicate, frost_mid, snow_t);
             disk_col = mix(disk_col, champagne, frost_band * 0.36);

@@ -1,7 +1,7 @@
 //! Headless multi-seed, long-duration population-synthesis & observational benchmark for Accreto.
 //!
-//! Runs ensembles of 50–100 Myr simulations across all 6 scenarios, an unbiased 120-star
-//! randomized exoplanet population (FGK + M-dwarf), and speed-invariance / deep-time checks,
+//! Runs ensembles of 40–100 Myr simulations across all 7 scenarios (42 runs), an unbiased 60-star
+//! randomized exoplanet population (40 FGK + 20 M-dwarf = 102 total runs), and speed-invariance / deep-time checks,
 //! then compares emergent statistics quantitatively against real Solar System and exoplanet
 //! observations (Kepler/CKS Fulton Radius Valley, Weiss Peas-in-a-Pod, Fischer & Valenti
 //! giant-metallicity correlation, Fulton et al. CLS giant-orbit distribution, Dressing &
@@ -710,7 +710,7 @@ fn main() {
     let t0 = Instant::now();
     let probe_mode = std::env::args().any(|a| a == "--probe");
     let timeline_only = std::env::args().any(|a| a == "--timeline");
-    println!("ACCRETO v0.5.0 — LONG-DURATION POPULATION SYNTHESIS & OBSERVATIONAL BENCHMARK");
+    println!("ACCRETO v0.6.0 — LONG-DURATION POPULATION SYNTHESIS & OBSERVATIONAL BENCHMARK");
     println!(
         "Mode: {} | Running parallel native f64 release simulations...\n",
         if timeline_only {
@@ -723,7 +723,7 @@ fn main() {
     );
 
     // =========================================================================
-    // EXPERIMENT 0: Formation-Onset Chronology (0.00 -> 10.0 Myr across all 6 scenarios)
+    // EXPERIMENT 0: Formation-Onset Chronology (0.00 -> 10.0 Myr across all 7 scenarios)
     // =========================================================================
     let scenarios = [
         ScenarioId::SolarAnalog,
@@ -787,7 +787,7 @@ fn main() {
     println!();
 
     // =========================================================================
-    // EXPERIMENT 1: All 6 Scenarios x N Seeds to 40-50 Myr
+    // EXPERIMENT 1: All 7 Scenarios x N Seeds to 40 Myr
     // =========================================================================
     let n_seeds = if timeline_only {
         1_usize

@@ -29,6 +29,7 @@ pub struct AccretoApp {
     visual: VisualSettings,
     speed_mult: f64,
     paused: bool,
+    surface_err_streak: u32,
 }
 
 #[wasm_bindgen]
@@ -59,6 +60,7 @@ impl AccretoApp {
             visual: VisualSettings::default(),
             speed_mult: 0.3,
             paused: false,
+            surface_err_streak: 0,
         })
     }
 
@@ -104,12 +106,13 @@ impl AccretoApp {
             .and_then(|id| self.sim.body_by_id(id));
         let (followed_pos, min_cam_dist) = if let Some(b) = followed {
             let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
-                || b.synestia_ring_strength(self.sim.age_myr) > 0.05;
+                || b.synestia_ring_strength(self.sim.age_myr, self.sim.config.star_mass_solar)
+                    > 0.05;
             let disp_r = b.display_radius_au(star_r_f64, has_r) as f32;
             let min_d = if has_r {
-                (disp_r * 5.8).clamp(0.28, 2.2)
+                (disp_r * 5.6).clamp(0.055, 2.2)
             } else {
-                (disp_r * 4.2).clamp(0.18, 1.5)
+                (disp_r * 3.8).clamp(0.028, 1.5)
             };
             (
                 Some(Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32)),
@@ -117,8 +120,8 @@ impl AccretoApp {
             )
         } else {
             let star_min = (1.65 * (self.sim.config.star_mass_solar as f32).sqrt())
-                .clamp(0.65, 2.2)
-                .max(star_r_f64 as f32 * 8.0);
+                .clamp(0.45, 2.2)
+                .max(star_r_f64 as f32 * 7.0);
             (None, star_min)
         };
         self.camera.set_min_distance(min_cam_dist);
@@ -126,18 +129,35 @@ impl AccretoApp {
 
         let mut needs_reconfigure = false;
         let output = match self.graphics.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+            wgpu::CurrentSurfaceTexture::Success(frame) => {
+                self.surface_err_streak = 0;
+                frame
+            }
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                self.surface_err_streak = 0;
                 needs_reconfigure = true;
                 frame
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.graphics.reconfigure();
+                self.surface_err_streak = self.surface_err_streak.saturating_add(1);
+                if self.surface_err_streak <= 6 {
+                    self.graphics.reconfigure();
+                } else {
+                    console_log!(
+                        "Accreto: persistent swapchain loss ({} frames)",
+                        self.surface_err_streak
+                    );
+                }
                 return;
             }
-            wgpu::CurrentSurfaceTexture::Timeout
-            | wgpu::CurrentSurfaceTexture::Occluded
-            | wgpu::CurrentSurfaceTexture::Validation => return,
+            wgpu::CurrentSurfaceTexture::Validation => {
+                self.surface_err_streak = self.surface_err_streak.saturating_add(1);
+                if self.surface_err_streak == 1 {
+                    console_log!("Accreto: WebGPU surface validation error while acquiring frame");
+                }
+                return;
+            }
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return,
         };
 
         let view = output
@@ -211,14 +231,7 @@ impl AccretoApp {
             self.renderer.particle_count(),
         );
         self.camera.clear_focus();
-        if matches!(
-            scenario,
-            ScenarioId::CompactSuperEarths | ScenarioId::TrappistResonant
-        ) {
-            self.camera.apply_preset(CameraPreset::InnerSystem);
-        } else {
-            self.camera.apply_preset(CameraPreset::ObliqueDisk);
-        }
+        self.apply_default_scenario_view();
         Ok(self.config_json())
     }
 
@@ -241,15 +254,27 @@ impl AccretoApp {
             self.renderer.particle_count(),
         );
         self.camera.clear_focus();
-        if matches!(
-            scenario,
+        self.apply_default_scenario_view();
+        Ok(self.config_json())
+    }
+
+    fn apply_default_scenario_view(&mut self) {
+        let preset = if matches!(
+            self.sim.config.scenario,
             ScenarioId::CompactSuperEarths | ScenarioId::TrappistResonant
         ) {
-            self.camera.apply_preset(CameraPreset::InnerSystem);
+            CameraPreset::InnerSystem
         } else {
-            self.camera.apply_preset(CameraPreset::ObliqueDisk);
-        }
-        Ok(self.config_json())
+            CameraPreset::ObliqueDisk
+        };
+        self.camera
+            .apply_preset_for_star(preset, self.sim.config.star_mass_solar);
+    }
+
+    pub fn reset_view(&mut self) {
+        self.sim.selected_body_id = None;
+        self.camera.clear_focus();
+        self.apply_default_scenario_view();
     }
 
     pub fn current_seed(&self) -> String {
@@ -257,11 +282,27 @@ impl AccretoApp {
     }
 
     pub fn inject_rogue_planet(&mut self) -> u32 {
-        self.sim.inject_rogue_planet()
+        let id = self.sim.inject_rogue_planet();
+        self.renderer.mark_dirty();
+        let pull_dist =
+            (18.0 * (self.sim.config.star_mass_solar as f32).powf(0.5)).clamp(7.5, 22.0);
+        if self.sim.selected_body_id.is_none() {
+            self.camera.pull_out_to(pull_dist);
+        }
+        id
     }
 
     pub fn trigger_star_flyby(&mut self) -> bool {
-        self.sim.trigger_star_flyby()
+        let launched = self.sim.trigger_star_flyby();
+        if launched {
+            self.renderer.mark_dirty();
+            self.sim.selected_body_id = None;
+            self.camera.clear_focus();
+            let pull_dist =
+                (28.0 * (self.sim.config.star_mass_solar as f32).powf(0.5)).clamp(12.0, 32.0);
+            self.camera.pull_out_to(pull_dist);
+        }
+        launched
     }
 
     pub fn restart(&mut self) {
@@ -277,9 +318,23 @@ impl AccretoApp {
         self.camera.clear_focus();
     }
 
+    pub fn apply_config_keep_seed(&mut self) -> String {
+        let cfg = self.sim.config.clone();
+        self.sim.reset(cfg);
+        self.renderer.reseed_particles(
+            &self.graphics.device,
+            &self.graphics.queue,
+            &self.sim,
+            self.renderer.particle_count(),
+        );
+        self.camera.clear_focus();
+        self.config_json()
+    }
+
     pub fn set_star_mass(&mut self, mass_solar: f64) {
         self.sim.config.star_mass_solar = mass_solar.clamp(0.10, 2.0);
         self.sim.refresh_stellar_bounds();
+        self.renderer.mark_dirty();
     }
 
     pub fn set_disk_mass(&mut self, mmsn: f64) {
@@ -343,7 +398,8 @@ impl AccretoApp {
         if let Some(preset) = CameraPreset::from_str_id(preset_id) {
             self.sim.selected_body_id = None;
             self.camera.clear_focus();
-            self.camera.apply_preset(preset);
+            self.camera
+                .apply_preset_for_star(preset, self.sim.config.star_mass_solar);
         }
     }
 
@@ -385,7 +441,8 @@ impl AccretoApp {
             let pos = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
             let star_r = self.sim.star_visual_radius((pos.length() * 2.5) as f64);
             let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
-                || b.synestia_ring_strength(self.sim.age_myr) > 0.05;
+                || b.synestia_ring_strength(self.sim.age_myr, self.sim.config.star_mass_solar)
+                    > 0.05;
             let rad = b.display_radius_au(star_r, has_r) as f32;
             self.sim.selected_body_id = Some(id);
             self.camera.focus_body(pos, rad, has_r);

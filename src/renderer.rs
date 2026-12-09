@@ -10,7 +10,7 @@
 //!    a) Obsidian starfield backdrop (`backdrop.wgsl`)
 //!    b) Premultiplied upsample of half-res volumetric disk (`post.wgsl:fs_nebula_upsample`)
 //!    c) Additive Galacto diamond-core 3-vertex triangle particle swarm (`particles.wgsl`)
-//!    d) Optional 3D scientific overlays: tapered 220° orbital wakes, Snow Line, HZ, reticle (`overlays.wgsl`)
+//!    d) Optional 3D scientific overlays: tapered 225° orbital wakes, Snow Line, HZ, reticle (`overlays.wgsl`)
 //!    e) Premultiplied back-to-front sorted protostar, planets, embryo glints, PDS 70c sub-disks / rings,
 //!    and volumetric HDR giant-impact shockwave flashes (`planets.wgsl`)
 //! 4. Post-process (`postprocess.rs`): 3-level Karis progressive bloom + AgX filmic tonemap + IGN dither.
@@ -34,9 +34,15 @@ const MAX_IMPACT_BURSTS: usize = 4;
 const MAX_OVERLAY_VERTS: usize = 24_576;
 const MAX_PLANET_SLOTS: usize = MAX_GPU_BODIES + 2 + 16 + 64 + 12; // bodies + central/flyby stars + impact plumes + 3D moons + XUV tails
 
-pub const DEFAULT_PARTICLE_COUNT: u32 = 60_000;
+pub const DEFAULT_PARTICLE_COUNT: u32 = 60_032; // Exact multiple of WORKGROUP_SIZE (64)
 pub const MIN_PARTICLE_COUNT: u32 = 16_384;
 pub const MAX_PARTICLE_COUNT: u32 = 131_072;
+
+#[inline]
+pub fn align_particle_count(raw: u32) -> u32 {
+    let clamped = raw.clamp(MIN_PARTICLE_COUNT, MAX_PARTICLE_COUNT);
+    (clamped / WORKGROUP_SIZE) * WORKGROUP_SIZE
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -202,6 +208,7 @@ pub struct Renderer {
     elapsed_sec: f32,
     moon_phase_sec: f32,
     ejecta_cursor: u32,
+    compute_dirty: bool,
 }
 
 impl Renderer {
@@ -214,7 +221,7 @@ impl Renderer {
         sim: &Simulation,
         particle_count: u32,
     ) -> Self {
-        let p_count = particle_count.clamp(MIN_PARTICLE_COUNT, MAX_PARTICLE_COUNT);
+        let p_count = align_particle_count(particle_count);
 
         let scene_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Scene Uniform Buffer"),
@@ -742,7 +749,12 @@ impl Renderer {
             elapsed_sec: 0.0,
             moon_phase_sec: 0.0,
             ejecta_cursor: 0,
+            compute_dirty: true,
         }
+    }
+
+    pub fn mark_dirty(&mut self) {
+        self.compute_dirty = true;
     }
 
     pub fn particle_count(&self) -> u32 {
@@ -757,8 +769,10 @@ impl Renderer {
         sim: &Simulation,
         new_count: u32,
     ) {
-        let count = new_count.clamp(MIN_PARTICLE_COUNT, MAX_PARTICLE_COUNT);
+        let count = align_particle_count(new_count);
         let initial = seed_disk_particles(sim, count);
+        self.compute_dirty = true;
+        self.ejecta_cursor = 0;
         if count == self.particle_count {
             queue.write_buffer(&self.particle_buf, 0, bytemuck::cast_slice(&initial));
             return;
@@ -770,7 +784,6 @@ impl Renderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         self.particle_count = count;
-        self.ejecta_cursor = 0;
         self.compute_bg = make_compute_bg(
             device,
             &self.compute_layout,
@@ -846,60 +859,6 @@ impl Renderer {
         let star_vis_rad_f64 = sim.star_visual_radius(eye.length() as f64);
         let star_vis_rad = star_vis_rad_f64 as f32;
 
-        let mut grav_bodies = [GpuGravBody::zeroed(); MAX_GRAV_BODIES];
-        let mut grav_count = self.by_mass_scratch.len().min(MAX_GRAV_BODIES);
-        for (slot, &idx) in self.by_mass_scratch.iter().take(grav_count).enumerate() {
-            let b = &sim.bodies[idx];
-            let r = b.pos.length().max(0.05);
-            let rh = hill_radius_au(r, b.total_mass_me(), sim.config.star_mass_solar) as f32;
-            let ring_s = b.has_rings(sim.gas_fraction);
-            let disp_r = b.display_radius_au(star_vis_rad_f64, ring_s > 0.05) as f32;
-            // Trojan-preserving capture & softening radii (strictly <= 0.20 * R_H, extra smooth near close-in giants!)
-            let r_cap = (rh * 0.18).min(disp_r * 0.45).max(0.005);
-            let soft = (rh * 0.25).max(0.014);
-            grav_bodies[slot] = GpuGravBody {
-                pos_mass: [
-                    b.pos.x as f32,
-                    b.pos.y as f32,
-                    b.pos.z as f32,
-                    b.total_mass_solar() as f32,
-                ],
-                radii: [r_cap, rh.max(0.015), b.total_mass_me() as f32, soft * soft],
-            };
-        }
-        // Include an active Passing Star Flyby in GPU gravity so the 60k dust disk sweeps into real tidal arms!
-        if sim.flyby_star.active {
-            let slot = if grav_count < MAX_GRAV_BODIES {
-                let s = grav_count;
-                grav_count += 1;
-                s
-            } else {
-                MAX_GRAV_BODIES - 1
-            };
-            let fp = sim.flyby_star.pos;
-            let soft = 0.42_f32;
-            grav_bodies[slot] = GpuGravBody {
-                pos_mass: [
-                    fp.x as f32,
-                    fp.y as f32,
-                    fp.z as f32,
-                    sim.flyby_star.mass_solar as f32,
-                ],
-                radii: [
-                    0.06,
-                    2.5,
-                    (sim.flyby_star.mass_solar / 3.003e-6) as f32,
-                    soft * soft,
-                ],
-            };
-        }
-        queue.write_buffer(&self.grav_body_buf, 0, bytemuck::cast_slice(&grav_bodies));
-        queue.write_buffer(
-            &self.disk_bins_buf,
-            0,
-            bytemuck::cast_slice(&sim.disk.gpu_bins),
-        );
-
         // Precompute giant azimuths & wake weights on CPU (hoists atan2 & log out of raymarch loop!)
         let mut wakes = [GpuGiantWake::zeroed(); MAX_GIANT_WAKES];
         let mut wake_count = 0usize;
@@ -921,7 +880,6 @@ impl Renderer {
             };
             wake_count += 1;
         }
-        queue.write_buffer(&self.giant_wake_buf, 0, bytemuck::cast_slice(&wakes));
 
         // Up to 4 simultaneous disjoint workgroup-aligned anisotropic ejecta bursts (zero warp divergence!)
         let mut bursts = [GpuImpactBurst::zeroed(); MAX_IMPACT_BURSTS];
@@ -978,49 +936,117 @@ impl Renderer {
         let star_lum =
             effective_luminosity(sim.config.star_mass_solar, sim.age_myr, sim.gas_fraction) as f32;
 
-        // Stellar/cavity-aware fused GPU compute substeps: runs just 1-2 substeps at 0.30x (2x faster!)
-        // while still protecting ultra-close inner dust at 10x speed!
-        let dt_gpu_safe = (0.28 * (sim.disk.r_in as f32).powf(1.5)
-            / (sim.config.star_mass_solar as f32).max(0.1).sqrt())
-        .clamp(0.024, 0.085);
-        let gpu_substeps = if paused {
-            1
-        } else {
-            ((dt_orb_code / dt_gpu_safe).ceil() as u32).clamp(1, 16)
-        };
-
-        let compute_u = SimComputeUniforms {
-            dt_and_star: [
-                if paused { 0.0 } else { dt_orb_code },
-                if paused { 0.0 } else { dt_myr },
-                sim.config.star_mass_solar as f32,
-                sim.gas_fraction as f32,
-            ],
-            disk_and_lum: [
-                sim.snow_line as f32,
-                sim.disk.r_in as f32,
-                sim.disk.r_out as f32,
-                star_lum,
-            ],
-            counts: [
-                self.particle_count,
-                grav_count as u32,
-                gpu_substeps,
-                self.frame_index,
-            ],
-            burst_meta: [
-                burst_count as u32,
-                if paused {
-                    0.0_f32.to_bits()
+        // Skip redundant compute-buffer & disk-bin GPU uploads when paused and unchanged!
+        let need_compute_upload = !paused || burst_count != 0 || self.compute_dirty;
+        if need_compute_upload {
+            let mut grav_bodies = [GpuGravBody::zeroed(); MAX_GRAV_BODIES];
+            let mut grav_count = 0usize;
+            for &idx in &self.by_mass_scratch {
+                if grav_count >= MAX_GRAV_BODIES {
+                    break;
+                }
+                let b = &sim.bodies[idx];
+                // Filter negligible < 0.05 M_earth embryos out of 60k-particle compute loop (3-10x faster in Epochs I-II!)
+                if b.total_mass_me() < 0.05 && !b.is_rogue {
+                    continue;
+                }
+                let r = b.pos.length().max(0.05);
+                let rh = hill_radius_au(r, b.total_mass_me(), sim.config.star_mass_solar) as f32;
+                let ring_s = b.has_rings(sim.gas_fraction);
+                let disp_r = b.display_radius_au(star_vis_rad_f64, ring_s > 0.05) as f32;
+                // Trojan-preserving capture & softening radii (strictly <= 0.20 * R_H, extra smooth near close-in giants!)
+                let r_cap = (rh * 0.18).min(disp_r * 0.45).max(0.005);
+                let soft = (rh * 0.25).max(0.014);
+                grav_bodies[grav_count] = GpuGravBody {
+                    pos_mass: [
+                        b.pos.x as f32,
+                        b.pos.y as f32,
+                        b.pos.z as f32,
+                        b.total_mass_solar() as f32,
+                    ],
+                    radii: [r_cap, rh.max(0.015), b.total_mass_me() as f32, soft * soft],
+                };
+                grav_count += 1;
+            }
+            // Include an active Passing Star Flyby in GPU gravity so the 60k dust disk sweeps into real tidal arms!
+            if sim.flyby_star.active {
+                let slot = if grav_count < MAX_GRAV_BODIES {
+                    let s = grav_count;
+                    grav_count += 1;
+                    s
                 } else {
-                    real_dt_sec.to_bits()
-                },
+                    MAX_GRAV_BODIES - 1
+                };
+                let fp = sim.flyby_star.pos;
+                let soft = 0.42_f32;
+                grav_bodies[slot] = GpuGravBody {
+                    pos_mass: [
+                        fp.x as f32,
+                        fp.y as f32,
+                        fp.z as f32,
+                        sim.flyby_star.mass_solar as f32,
+                    ],
+                    radii: [
+                        0.06,
+                        2.5,
+                        (sim.flyby_star.mass_solar / 3.003e-6) as f32,
+                        soft * soft,
+                    ],
+                };
+            }
+            queue.write_buffer(&self.grav_body_buf, 0, bytemuck::cast_slice(&grav_bodies));
+            queue.write_buffer(
+                &self.disk_bins_buf,
                 0,
-                0,
-            ],
-            bursts,
-        };
-        queue.write_buffer(&self.compute_uniform_buf, 0, bytemuck::bytes_of(&compute_u));
+                bytemuck::cast_slice(&sim.disk.gpu_bins),
+            );
+            queue.write_buffer(&self.giant_wake_buf, 0, bytemuck::cast_slice(&wakes));
+
+            // Stellar/cavity-aware fused GPU compute substeps: runs just 1-2 substeps at 0.30x (2x faster!)
+            // while still protecting ultra-close inner dust at 10x speed!
+            let dt_gpu_safe = (0.28 * (sim.disk.r_in as f32).powf(1.5)
+                / (sim.config.star_mass_solar as f32).max(0.1).sqrt())
+            .clamp(0.024, 0.085);
+            let gpu_substeps = if paused {
+                1
+            } else {
+                ((dt_orb_code / dt_gpu_safe).ceil() as u32).clamp(1, 16)
+            };
+
+            let compute_u = SimComputeUniforms {
+                dt_and_star: [
+                    if paused { 0.0 } else { dt_orb_code },
+                    if paused { 0.0 } else { dt_myr },
+                    sim.config.star_mass_solar as f32,
+                    sim.gas_fraction as f32,
+                ],
+                disk_and_lum: [
+                    sim.snow_line as f32,
+                    sim.disk.r_in as f32,
+                    sim.disk.r_out as f32,
+                    star_lum,
+                ],
+                counts: [
+                    self.particle_count,
+                    grav_count as u32,
+                    gpu_substeps,
+                    self.frame_index,
+                ],
+                burst_meta: [
+                    burst_count as u32,
+                    if paused {
+                        0.0_f32.to_bits()
+                    } else {
+                        real_dt_sec.to_bits()
+                    },
+                    0,
+                    0,
+                ],
+                bursts,
+            };
+            queue.write_buffer(&self.compute_uniform_buf, 0, bytemuck::bytes_of(&compute_u));
+            self.compute_dirty = false;
+        }
 
         // 2. Scene uniforms
         let (right, up, forward) = camera.basis_vectors();
@@ -1082,14 +1108,19 @@ impl Renderer {
                 sim.flyby_star.pos.z as f32,
             );
             let fly_rgb = blackbody_rgb(sim.flyby_star.temp_k);
-            let fly_rad = (0.11 + 0.045 * (sim.flyby_star.mass_solar as f32).powf(0.45))
-                .clamp(0.08, 0.17);
+            let fly_rad =
+                (0.11 + 0.045 * (sim.flyby_star.mass_solar as f32).powf(0.45)).clamp(0.08, 0.17);
             self.planet_scratch.push((
                 (fp - eye).length_squared(),
                 GpuPlanet {
                     pos_rad: [fp.x, fp.y, fp.z, fly_rad],
                     comp: [fly_rgb[0], fly_rgb[1], fly_rgb[2], 1.0],
-                    thermal_spin: [sim.flyby_star.temp_k as f32, 0.0, self.elapsed_sec * 0.25, 0.0],
+                    thermal_spin: [
+                        sim.flyby_star.temp_k as f32,
+                        0.0,
+                        self.elapsed_sec * 0.25,
+                        0.0,
+                    ],
                     props: [9.0, 0.73, 0.0, 1.0],
                 },
             ));
@@ -1105,7 +1136,7 @@ impl Renderer {
             let kind = b.classify();
             let ring_s = b.has_rings(sim.gas_fraction);
             let syn_s = if ring_s <= 0.05 {
-                b.synestia_ring_strength(sim.age_myr)
+                b.synestia_ring_strength(sim.age_myr, sim.config.star_mass_solar)
             } else {
                 0.0
             };
@@ -1141,30 +1172,47 @@ impl Renderer {
                 },
             ));
 
-            // 3D Keplerian Orbiting Moons (kind = 11.0) — rendered ONLY in slow motion (<= 0.18x) or paused!
-            if moon_vis > 0.01 && !b.moons.is_empty() && moon_slots_used < 64 {
+            // 3D Keplerian Orbiting Moons (kind = 11.0) — rendered ONLY in slow motion (< 0.18x) or paused!
+            // CPU-culled when moons on distant non-selected planets project sub-pixel (< 0.00055 rad).
+            let body_dist = (pos - eye).length().max(0.05);
+            let moon_proj = (disp_rad * 0.24) / body_dist;
+            if moon_vis > 0.01
+                && !b.moons.is_empty()
+                && moon_slots_used < 64
+                && (is_selected || moon_proj >= 0.00055)
+            {
                 let r_orb_body = pos.length().max(0.05);
-                let rh = hill_radius_au(
-                    r_orb_body as f64,
-                    total,
-                    sim.config.star_mass_solar,
-                ) as f32;
-                let max_moon_r = ((r_orb_body - star_vis_rad) * 0.45)
-                    .min((rh * 0.62).max(disp_rad * 4.8));
-                let tilt_plane = b.axial_tilt + 0.24;
+                let rh =
+                    hill_radius_au(r_orb_body as f64, total, sim.config.star_mass_solar) as f32;
+                let max_moon_r =
+                    ((r_orb_body - star_vis_rad) * 0.45).min((rh * 0.62).max(disp_rad * 5.6));
+                let tilt_plane = b.axial_tilt;
                 let ct = tilt_plane.cos();
                 let st = tilt_plane.sin();
-                // Orthonormal basis in host's tilted equatorial/ring plane: u_eq = +X, v_eq = rotate_x(+Z, tilt_plane)
+                // Orthonormal basis in host's true equatorial/ring plane: u_eq = +X, v_eq = rotate_x(+Z, tilt_plane)
                 let u_eq = Vec3::X;
                 let v_eq = Vec3::new(0.0, -st, ct);
+                let m_count = b.moons.len().min(4);
+                let base_mult = if has_any_ring { 3.25 } else { 2.05 };
+                let r_inner = (disp_rad * base_mult)
+                    .min(max_moon_r * 0.72)
+                    .max(disp_rad * 1.60);
+                let r_span_ideal = disp_rad * (0.78 * m_count.saturating_sub(1) as f32 + 0.22);
+                let r_outer = (r_inner + r_span_ideal).min(max_moon_r).max(r_inner);
 
                 for (m_idx, moon) in b.moons.iter().take(4).enumerate() {
                     if moon_slots_used >= 64 {
                         break;
                     }
-                    let base_mult = if has_any_ring { 2.75 } else { 2.05 };
-                    let raw_r = disp_rad * (base_mult + 0.78 * m_idx as f32 + 0.22 * moon.seed);
-                    let m_orb_r = raw_r.min(max_moon_r).max(disp_rad * 1.60);
+                    let frac = if m_count <= 1 {
+                        0.0
+                    } else {
+                        m_idx as f32 / (m_count - 1) as f32
+                    };
+                    let m_orb_r = (r_inner
+                        + (r_outer - r_inner) * frac
+                        + disp_rad * 0.14 * (moon.seed - 0.5))
+                        .clamp(disp_rad * 1.60, max_moon_r.max(disp_rad * 1.60));
                     // Calm, watchable Keplerian cadence (~18-55s per orbit at 0.10x, never strobing!)
                     let omega = (0.34 / (1.0 + 0.68 * m_idx as f32)) * (0.88 + 0.24 * moon.seed);
                     let theta = self.moon_phase_sec * omega + moon.seed * TAU;
@@ -1193,17 +1241,18 @@ impl Renderer {
             }
 
             // Close-In XUV Atmospheric Photoevaporation Cometary Tail (kind = 12.0)!
+            // Sorted slightly in front of host planet so shader clips rays cleanly against planet front hemisphere!
             if b.xuv_tail_strength > 0.12 && tail_slots_used < 12 {
                 let r_body = pos.length().max(0.03);
                 let anti_star = pos / r_body;
-                let vel_dir = Vec3::new(b.vel.x as f32, b.vel.y as f32, b.vel.z as f32)
-                    .normalize_or_zero();
+                let vel_dir =
+                    Vec3::new(b.vel.x as f32, b.vel.y as f32, b.vel.z as f32).normalize_or_zero();
                 let tail_len = (disp_rad * (4.4 + 3.6 * b.xuv_tail_strength))
                     .min((r_body * 0.85).max(disp_rad * 3.0))
                     .max(disp_rad * 2.6);
-                let sort_p = pos + anti_star * (tail_len * 0.25);
+                let tail_sort_key = (body_dist - disp_rad * 0.15).max(0.0).powi(2);
                 self.planet_scratch.push((
-                    (sort_p - eye).length_squared() * 1.004,
+                    tail_sort_key,
                     GpuPlanet {
                         pos_rad: [pos.x, pos.y, pos.z, disp_rad],
                         comp: [anti_star.x, anti_star.y, anti_star.z, tail_len],
@@ -1222,8 +1271,10 @@ impl Renderer {
                 Vec3::new(ev.vel.x as f32, ev.vel.y as f32, ev.vel.z as f32).normalize_or_zero();
             let regime_seed = (ev.regime as u32 as f32) + ev.seed.clamp(0.0, 0.98) * 0.5;
             let plume_rad = ev.radius_au.min((pos.length() * 0.36).max(0.018));
+            let plume_dist = (pos - eye).length();
+            let plume_sort_key = (plume_dist - plume_rad * 0.45).max(0.0).powi(2);
             self.planet_scratch.push((
-                (pos - eye).length_squared() * 0.985,
+                plume_sort_key,
                 GpuPlanet {
                     pos_rad: [pos.x, pos.y, pos.z, plume_rad],
                     comp: [
@@ -1239,7 +1290,9 @@ impl Renderer {
         }
 
         self.planet_scratch.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, gp) in self.planet_scratch.iter().take(MAX_PLANET_SLOTS) {
+        // If slots ever exceed MAX_PLANET_SLOTS, drop the farthest entries so closest/selected worlds never vanish!
+        let skip = self.planet_scratch.len().saturating_sub(MAX_PLANET_SLOTS);
+        for (_, gp) in self.planet_scratch.iter().skip(skip) {
             self.planet_upload.push(*gp);
         }
         queue.write_buffer(
@@ -1425,7 +1478,7 @@ impl Renderer {
             }
         }
 
-        // 3. Tapered 220° trailing Keplerian orbital wakes (elegant direction cue, zero CAD clutter!)
+        // 3. Tapered 225° trailing Keplerian orbital wakes (elegant direction cue, zero CAD clutter!)
         if visual.show_orbits {
             self.orbit_indices_scratch.clear();
             for (i, b) in sim.bodies.iter().enumerate() {
@@ -1505,7 +1558,7 @@ impl Renderer {
             let center = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
             let star_vis_rad_f64 = sim.star_visual_radius(camera.eye_position().length() as f64);
             let has_r = b.has_rings(sim.gas_fraction) > 0.05
-                || b.synestia_ring_strength(sim.age_myr) > 0.05;
+                || b.synestia_ring_strength(sim.age_myr, sim.config.star_mass_solar) > 0.05;
             let disp_rad = b.display_radius_au(star_vis_rad_f64, has_r) as f32;
             let ring_mult = if has_r { 3.15 } else { 2.15 };
             let r_ret = (disp_rad * ring_mult).max(0.025);
@@ -1544,16 +1597,29 @@ impl Renderer {
                     sim.config.star_mass_solar,
                 ) as f32;
                 let max_moon_r = ((r_orb_body - star_vis_rad_f64 as f32) * 0.45)
-                    .min((rh * 0.62).max(disp_rad * 4.8));
-                let tilt_plane = b.axial_tilt + 0.24;
+                    .min((rh * 0.62).max(disp_rad * 5.6));
+                let tilt_plane = b.axial_tilt;
                 let u_eq = Vec3::X;
                 let v_eq = Vec3::new(0.0, -tilt_plane.sin(), tilt_plane.cos());
                 let moon_col = Vec4::new(0.62, 0.84, 1.15, 0.22 * moon_vis);
                 let m_segs = 48;
+                let m_count = b.moons.len().min(4);
+                let base_mult = if has_r { 3.25 } else { 2.05 };
+                let r_inner = (disp_rad * base_mult)
+                    .min(max_moon_r * 0.72)
+                    .max(disp_rad * 1.60);
+                let r_span_ideal = disp_rad * (0.78 * m_count.saturating_sub(1) as f32 + 0.22);
+                let r_outer = (r_inner + r_span_ideal).min(max_moon_r).max(r_inner);
                 for (m_idx, moon) in b.moons.iter().take(4).enumerate() {
-                    let base_mult = if has_r { 2.75 } else { 2.05 };
-                    let raw_r = disp_rad * (base_mult + 0.78 * m_idx as f32 + 0.22 * moon.seed);
-                    let m_orb_r = raw_r.min(max_moon_r).max(disp_rad * 1.60);
+                    let frac = if m_count <= 1 {
+                        0.0
+                    } else {
+                        m_idx as f32 / (m_count - 1) as f32
+                    };
+                    let m_orb_r = (r_inner
+                        + (r_outer - r_inner) * frac
+                        + disp_rad * 0.14 * (moon.seed - 0.5))
+                        .clamp(disp_rad * 1.60, max_moon_r.max(disp_rad * 1.60));
                     for s in 0..m_segs {
                         let a0 = (s as f32 / m_segs as f32) * TAU;
                         let a1 = ((s + 1) as f32 / m_segs as f32) * TAU;
@@ -1678,4 +1744,29 @@ fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scenarios::{ScenarioId, SimConfig};
+
+    #[test]
+    fn particle_count_is_workgroup_aligned_and_seeded_particles_are_finite() {
+        assert_eq!(DEFAULT_PARTICLE_COUNT % WORKGROUP_SIZE, 0);
+        for raw in [1000, 16_384, 50_000, 60_000, 99_999, 200_000] {
+            let aligned = align_particle_count(raw);
+            assert_eq!(aligned % WORKGROUP_SIZE, 0);
+            assert!((MIN_PARTICLE_COUNT..=MAX_PARTICLE_COUNT).contains(&aligned));
+        }
+        let sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        let count = align_particle_count(20_000);
+        let particles = seed_disk_particles(&sim, count);
+        assert_eq!(particles.len(), count as usize);
+        for p in &particles {
+            assert!(p.pos_temp.iter().all(|v| v.is_finite()));
+            assert!(p.vel_size.iter().all(|v| v.is_finite()));
+            assert!(p.props.iter().all(|v| v.is_finite()));
+        }
+    }
 }

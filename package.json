@@ -1,7 +1,7 @@
 {
   "name": "accreto",
   "type": "module",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Real-time 3D solar system formation simulation in Rust, WebAssembly, and WebGPU",
   "scripts": {
     "build:wasm": "wasm-pack build --target web --release --out-dir pkg --out-name accreto",
@@ -12,7 +12,7 @@
     "test": "cargo test --release",
     "check": "cargo check --target wasm32-unknown-unknown",
     "lint": "cargo clippy --all-targets -- -D warnings",
-    "lint:js": "node --check static/app.js && node --check scripts/assemble-dist.mjs && node --check scripts/serve-static.mjs",
+    "lint:js": "node scripts/lint-js.mjs",
     "format": "cargo fmt",
     "clean": "cargo clean && rm -rf pkg dist",
     "deploy:dry-run": "npm run build && wrangler deploy --dry-run",

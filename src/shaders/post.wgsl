@@ -1,8 +1,8 @@
 // HDR post-processing pipeline:
 // 1. Half-res volumetric nebula premultiplied upsample onto HDR scene (`fs_nebula_upsample`)
 // 2. 4-tap Karis-averaged box downsample & high-threshold bright-pass (`fs_bright`) — zero fireflies!
-// 3. Separable 9-tap Gaussian blur (`fs_blur_h`, `fs_blur_v`) across 3 progressive mip scales (1/2, 1/4, 1/8)
-// 4. Multi-scale bloom combine + color-preserving AgX filmic tonemapping + 1/255 IGN dithering (`fs_composite`)
+// 3. Separable 5-tap bilinear-folded Gaussian blur (`fs_blur_h`, `fs_blur_v`) across 3 progressive mip scales (1/2, 1/4, 1/8)
+// 4. Multi-scale bloom combine + color-preserving AgX Punchy filmic tonemapping + IGN dithering (`fs_composite`)
 
 struct PostParams {
     // x = texel_w, y = texel_h, z = bloom_strength, w = encode_srgb (1.0 or 0.0)
@@ -85,23 +85,19 @@ fn fs_downsample(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>((c0 + c1 + c2 + c3) * 0.25, 1.0);
 }
 
-// Tight Galacto-style 9-tap separable Gaussian (1..4 texel stride per pyramid level)
+// Mathematically identical 5-tap bilinear-folded Gaussian blur (44% fewer texture fetches than 9-tap!)
 fn gaussian_blur(uv: vec2<f32>, dir: vec2<f32>) -> vec3<f32> {
     let w0 = 0.22702703;
-    let w1 = 0.19459459;
-    let w2 = 0.12162162;
-    let w3 = 0.05405405;
-    let w4 = 0.01621622;
+    let w12 = 0.31621622;
+    let w34 = 0.07027027;
+    let o12 = 1.38461538;
+    let o34 = 3.23076923;
 
     var sum = textureSample(tex_in, samp, uv).rgb * w0;
-    sum += textureSample(tex_in, samp, uv + dir * 1.0).rgb * w1;
-    sum += textureSample(tex_in, samp, uv - dir * 1.0).rgb * w1;
-    sum += textureSample(tex_in, samp, uv + dir * 2.0).rgb * w2;
-    sum += textureSample(tex_in, samp, uv - dir * 2.0).rgb * w2;
-    sum += textureSample(tex_in, samp, uv + dir * 3.0).rgb * w3;
-    sum += textureSample(tex_in, samp, uv - dir * 3.0).rgb * w3;
-    sum += textureSample(tex_in, samp, uv + dir * 4.0).rgb * w4;
-    sum += textureSample(tex_in, samp, uv - dir * 4.0).rgb * w4;
+    sum += textureSample(tex_in, samp, uv + dir * o12).rgb * w12;
+    sum += textureSample(tex_in, samp, uv - dir * o12).rgb * w12;
+    sum += textureSample(tex_in, samp, uv + dir * o34).rgb * w34;
+    sum += textureSample(tex_in, samp, uv - dir * o34).rgb * w34;
     return sum;
 }
 
@@ -147,6 +143,10 @@ fn agx_tonemap(val: vec3<f32>) -> vec3<f32> {
     v = (v - min_ev) / (max_ev - min_ev);
     v = agx_default_contrast(v);
     v = agx_mat_inv * v;
+    // Troy Sobotka's AgX Punchy look: preserves deep Cassini shadow contrast & fiery Hot Jupiter crimson!
+    let lum = dot(v, vec3<f32>(0.2126, 0.7152, 0.0722));
+    v = pow(max(v, vec3<f32>(0.0)), vec3<f32>(1.22));
+    v = max(vec3<f32>(lum) + (v - vec3<f32>(lum)) * 1.24, vec3<f32>(0.0));
     return clamp(pow(max(v, vec3<f32>(0.0)), vec3<f32>(2.2)), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
@@ -178,12 +178,13 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
 
     col = agx_tonemap(col * 1.15);
 
+    // Scale IGN dither cleanly to sRGB vs linear hardware-sRGB output (avoids 13x dark-space amplification!)
+    let dither_amp = select(1.0 / 3000.0, 1.0 / 255.0, post.params.w > 0.5);
     if (post.params.w > 0.5) {
         col = linear_to_srgb(col);
     }
 
-    // 1/255 Interleaved Gradient Noise dither eliminates 8-bit dark-nebula banding!
-    col = clamp(col + (ign(in.pos.xy) - 0.5) / 255.0, vec3<f32>(0.0), vec3<f32>(1.0));
+    col = clamp(col + (ign(in.pos.xy) - 0.5) * dither_amp, vec3<f32>(0.0), vec3<f32>(1.0));
 
     return vec4<f32>(col, 1.0);
 }

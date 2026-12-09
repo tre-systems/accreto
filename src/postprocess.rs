@@ -71,6 +71,7 @@ pub struct PostProcess {
 
     surface_is_srgb: bool,
     size: (u32, u32),
+    last_bloom_strength: f32,
     targets: Targets,
 }
 
@@ -311,6 +312,7 @@ impl PostProcess {
             composite_pipeline,
             surface_is_srgb,
             size,
+            last_bloom_strength: 0.38,
             targets,
         };
         this.upload_level_uniforms(queue, 0.38);
@@ -484,6 +486,7 @@ impl PostProcess {
             size,
         );
         self.size = size;
+        self.last_bloom_strength = bloom_strength;
         let mut old = std::mem::replace(&mut self.targets, new_targets);
         old.destroy_textures();
         self.upload_level_uniforms(queue, bloom_strength);
@@ -506,22 +509,25 @@ impl PostProcess {
 
     /// Execute the 3-level Karis progressive bloom pyramid and final AgX composite to the swapchain.
     pub fn execute(
-        &self,
+        &mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         swapchain_view: &wgpu::TextureView,
         bloom_strength: f32,
     ) {
-        let srgb = if self.surface_is_srgb { 0.0 } else { 1.0 };
-        let u_comp = PostUniform {
-            params: [
-                1.0 / self.size.0.max(1) as f32,
-                1.0 / self.size.1.max(1) as f32,
-                bloom_strength,
-                srgb,
-            ],
-        };
-        queue.write_buffer(&self.u_composite, 0, bytemuck::bytes_of(&u_comp));
+        if (bloom_strength - self.last_bloom_strength).abs() > 1e-5 {
+            self.last_bloom_strength = bloom_strength;
+            let srgb = if self.surface_is_srgb { 0.0 } else { 1.0 };
+            let u_comp = PostUniform {
+                params: [
+                    1.0 / self.size.0.max(1) as f32,
+                    1.0 / self.size.1.max(1) as f32,
+                    bloom_strength,
+                    srgb,
+                ],
+            };
+            queue.write_buffer(&self.u_composite, 0, bytemuck::bytes_of(&u_comp));
+        }
 
         let run_pass = |enc: &mut wgpu::CommandEncoder,
                         label: &str,
@@ -534,7 +540,7 @@ impl PostProcess {
                     view: target,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,
@@ -628,7 +634,7 @@ impl PostProcess {
                     view: swapchain_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,

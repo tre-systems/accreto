@@ -82,13 +82,13 @@ fn vs_main(
     let is_ejecta = comp > 1.5;
     let world_size = p.vel_size.w * select(0.55, 1.38, is_ejecta);
     let min_world = clip_center.w * 0.0020;
-    // Cap max screen-space sprite size so close-up planetary portraits never have giant blobby dust sprites!
-    let max_world = clip_center.w * select(0.0068, 0.014, is_ejecta);
-    let size = clamp(max(world_size, min_world), min_world, max_world);
+    // Tight close-up sprite cap (~9 px dust / crisp 3 px core) so planetary portraits never get blobby bokeh!
+    let max_world = clip_center.w * select(0.0034, 0.014, is_ejecta);
+    var size = clamp(max(world_size, min_world), min_world, max_world);
     let area_comp = clamp(world_size / size, 0.34, 1.0);
-    let near_lens_fade = select(smoothstep(0.08, 0.38, clip_center.w), 1.0, is_ejecta);
+    let near_lens_fade = select(smoothstep(0.18, 0.85, clip_center.w), 1.0, is_ejecta);
 
-    // Subtle velocity-aligned micro-streaking for blazing hot impact ejecta sparks!
+    // Subtle velocity-aligned micro-streaking for blazing hot impact ejecta sparks (capped in screen space!)
     var basis_r = scene.camera_right.xyz;
     var basis_u = scene.camera_up.xyz;
     var sx = 1.0;
@@ -104,6 +104,7 @@ fn vs_main(
             basis_u = -scene.camera_right.xyz * dir2.y + scene.camera_up.xyz * dir2.x;
             sx = 1.0 + 1.55 * clamp(heat - 0.42, 0.0, 1.0);
             sy = 0.82;
+            size = min(size, clip_center.w * 0.018 / sx);
         }
     }
 
@@ -148,8 +149,8 @@ fn vs_main(
         let view_edge = 1.0 - abs(scene.camera_forward.y);
         let h_p = 0.056 * pow(r_star, 1.22);
         let y_mid = exp(-0.5 * pow(world_pos.y / max(h_p, 0.02), 2.0));
-        let behind_center = smoothstep(-0.35, 0.55, dot(world_pos / r_star, scene.camera_forward.xyz));
-        lane_atten = exp(-gas * view_edge * view_edge * 2.35 * y_mid * (0.35 + 0.65 * behind_center));
+        // Attenuate the ENTIRE self-shadowed midplane (including front rim!) for crisp JWST HH 30 dark lanes
+        lane_atten = exp(-gas * view_edge * view_edge * 3.8 * y_mid);
     }
 
     let density_balance = mix(0.28, 0.17, gas);

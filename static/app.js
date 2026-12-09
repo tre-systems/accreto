@@ -28,15 +28,15 @@ const INFO = {
   'scenario-select':
     'Initial protoplanetary disk and host star parameters. Every scenario runs the exact same emergent physics — switching it reseeds the nebula.',
   'speed-slider':
-    'Simulation speed multiplier (0.05×–10×, default 0.30×). At 0.30×, planets glide smoothly at ~0.8 yr/s (~1.3 s per Earth orbit) while the disk evolves calmly (~0.055 Myr/s). Slide left for slow-motion impact inspection or right to fast-forward.',
+    'Simulation speed multiplier (0.05×–10×, default 0.30×). At 0.30×, planets glide smoothly at ~0.8 yr/s (~1.3 s per Earth orbit) while the disk evolves calmly (~0.055 Myr/s). Slow below 0.18× (or pause) to inspect 3D orbiting moons.',
   'autopilot-toggle':
     'Gently orbits and breathes the camera so the formation plays like a living film. Dragging, pinching, or scrolling hands control straight back.',
   'view-select':
     'Smooth camera viewpoints across the disk, inner terrestrial zone, edge-on dust lane, and outer ice giants.',
   'star-mass-slider':
-    'Central protostar mass (0.20–2.00 M☉). Higher mass increases luminosity, pushing the water snow line and Kopparapu habitable zone outward.',
+    'Central protostar mass (0.10–2.00 M☉). Higher mass increases luminosity, pushing the water snow line and Kopparapu habitable zone outward.',
   'disk-mass-slider':
-    'Initial protoplanetary gas and solid disk budget relative to the Minimum Mass Solar Nebula (0.3–3.0× MMSN). Click Apply & Reseed to restart with the new nebula.',
+    'Initial protoplanetary gas and solid disk budget relative to the Minimum Mass Solar Nebula (0.3–3.0× MMSN). Click Apply (Same Seed) to restart with the new nebula.',
   'metallicity-slider':
     'Heavy-element abundance Z/Z☉ (0.25–3.0×). Higher metallicity multiplies the pebble supply, driving faster core growth and gas-giant formation.',
   'lifetime-slider':
@@ -45,22 +45,6 @@ const INFO = {
     'Strength of emergent Paardekooper & Kanagawa disk-planet torques (0–2.5×). Drives inward migration, magnetospheric parking, and resonant outward tacks.',
   'particles-slider':
     'Number of GPU-simulated dust and planetesimal tracer particles (20k–100k). Applied on release so dragging stays smooth.',
-  'toggle-nebula':
-    'Volumetric Beer–Lambert protoplanetary gas & dust disk with Henyey–Greenstein forward scattering and dark midplane absorption.',
-  'toggle-snow':
-    'Live 170 K water snow line ring where water freezes into icy pebbles and core growth accelerates.',
-  'toggle-hz':
-    'Kopparapu et al. (2014) conservative liquid-water habitable zone annulus scaled to the live stellar luminosity.',
-  'toggle-orbits':
-    'Tapered Keplerian orbital wake arcs behind major planets.',
-  'toggle-chart':
-    'Live log-log scatter plot of planetary mass (M⊕) versus semi-major axis (AU). Click any plotted world to focus and inspect it.',
-  'toggle-clock':
-    'Optional corner stamp showing the current formation epoch, elapsed Myr, and remaining protoplanetary gas fraction.',
-  'toggle-lineup':
-    'Bottom logarithmic-scale portrait of the live solar system — showing the host star, planets, rings, emergent moons, and asteroid/Kuiper belts with real AU distances. Click any world to follow it.',
-  'toggle-solar-ref':
-    'Overlay translucent ghost markers of our real Solar System (Mercury through Neptune) onto the bottom log-scale lineup for instant scale comparison.',
 };
 
 const SOLAR_SYSTEM_REF = [
@@ -192,34 +176,132 @@ function hash01(seed) {
  * Asteroid/Kuiper belts, photorealistic day/night-lit planets with bands/rings/lava/clouds,
  * emergent moons, and live AU distance labels.
  */
-function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
+function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   const ctx = canvasEl.getContext('2d');
   let hitTargets = []; // planets + belts for hover & click
-  let planetTargets = []; // planets only for keyboard arrow cycling
+  let planetTargets = []; // planets only, strictly left-to-right for keyboard arrow cycling
   let hoveredTarget = null;
   let lastTel = null;
   let kbdIdx = -1;
   let showSolarRef = false;
+  let exportingPoster = false;
+  let lastTooltipKey = '';
 
-  const drawRingHalf = (c, x, y, rx, ry, tilt, isFront, isIce, seed) => {
+  // Cached CSS metrics via ResizeObserver (avoids layout thrashing inside draw() / pointermove!)
+  let cachedW = Math.max(260, Math.round(window.innerWidth - 28));
+  let cachedH = 92;
+  let cachedLeft = 14;
+  let cachedTop = window.innerHeight - 104;
+  const syncLineupMetrics = () => {
+    const r = canvasEl.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      cachedW = Math.max(260, Math.min(3840, Math.round(r.width)));
+      cachedH = Math.max(68, Math.min(120, Math.round(r.height)));
+      cachedLeft = r.left;
+      cachedTop = r.top;
+    }
+  };
+  syncLineupMetrics();
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      syncLineupMetrics();
+      if (lastTel) draw(lastTel);
+    });
+    ro.observe(canvasEl);
+  }
+
+  // Offscreen static backdrop cache (nebula wash + micro-starfield + host stellar limb)
+  let bgCanvas = null;
+  let bgCacheKey = '';
+  const ensureBackdropCache = (W, H, dpr, compact, padL, cy, starPal) => {
+    const key = `${W}x${H}@${dpr}:${compact ? 1 : 0}:${starPal.mid}`;
+    if (bgCanvas && bgCacheKey === key) return bgCanvas;
+    bgCacheKey = key;
+    if (!bgCanvas) bgCanvas = document.createElement('canvas');
+    bgCanvas.width = Math.round(W * dpr);
+    bgCanvas.height = Math.round(H * dpr);
+    const bc = bgCanvas.getContext('2d');
+    if (!bc) return null;
+    bc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    bc.clearRect(0, 0, W, H);
+
+    const bgGrad = bc.createLinearGradient(0, 0, W, 0);
+    bgGrad.addColorStop(0.0, starPal.wash);
+    bgGrad.addColorStop(0.18, 'rgba(62, 34, 62, 0.16)');
+    bgGrad.addColorStop(0.55, 'rgba(20, 26, 62, 0.18)');
+    bgGrad.addColorStop(1.0, 'rgba(12, 32, 74, 0.24)');
+    bc.fillStyle = bgGrad;
+    bc.fillRect(0, 0, W, H);
+
+    const starCount = Math.min(90, Math.floor(W / 14));
+    for (let i = 0; i < starCount; i++) {
+      const sx = padL * 0.7 + hash01(i * 3.17 + 1.1) * (W - padL * 0.7);
+      const sy = 5 + hash01(i * 5.91 + 2.3) * (H - 18);
+      const sr = 0.45 + hash01(i * 7.13) * 0.85;
+      const sa = 0.12 + hash01(i * 11.7) * 0.34;
+      bc.fillStyle = i % 5 === 0 ? `rgba(180, 215, 255, ${sa})` : `rgba(255, 246, 232, ${sa})`;
+      bc.beginPath();
+      bc.arc(sx, sy, sr, 0, Math.PI * 2);
+      bc.fill();
+    }
+
+    // Glowing Host Stellar Limb on Far Left Edge
+    const starR = H * 0.92;
+    const starCx = -starR * 0.78 + (compact ? 12 : 18);
+    const coronaGrad = bc.createRadialGradient(starCx, cy, starR * 0.82, starCx, cy, starR * 1.48);
+    coronaGrad.addColorStop(0.0, starPal.corona);
+    coronaGrad.addColorStop(0.55, 'rgba(255, 160, 60, 0.08)');
+    coronaGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    bc.fillStyle = coronaGrad;
+    bc.fillRect(0, 0, padL + 70, H);
+
+    const discGrad = bc.createRadialGradient(starCx - starR * 0.1, cy, starR * 0.15, starCx, cy, starR);
+    discGrad.addColorStop(0.0, starPal.core);
+    discGrad.addColorStop(0.72, starPal.mid);
+    discGrad.addColorStop(0.95, starPal.limb);
+    discGrad.addColorStop(1.0, 'rgba(255, 130, 30, 0)');
+    bc.fillStyle = discGrad;
+    bc.beginPath();
+    bc.arc(starCx, cy, starR, 0, Math.PI * 2);
+    bc.fill();
+
+    return bgCanvas;
+  };
+
+  const drawRingHalf = (c, x, y, rx, ry, tilt, isFront, ringStyle, seed) => {
     c.save();
     c.translate(x, y);
     c.rotate(tilt);
     const startA = isFront ? 0 : Math.PI;
     const endA = isFront ? Math.PI : Math.PI * 2;
-    const bands = isIce
-      ? [
-          { f: 1.48, w: 1.1, col: 'rgba(182, 224, 255, 0.22)' },
-          { f: 1.72, w: 1.4, col: 'rgba(158, 212, 255, 0.28)' },
-          { f: 1.98, w: 0.9, col: 'rgba(198, 232, 255, 0.18)' },
-        ]
-      : [
-          { f: 1.38, w: 1.4, col: 'rgba(218, 198, 164, 0.34)' },
-          { f: 1.58, w: 2.3, col: 'rgba(242, 224, 190, 0.54)' },
-          { f: 1.82, w: 1.8, col: 'rgba(228, 206, 174, 0.44)' },
-          // Cassini gap between 1.88 and 2.02
-          { f: 2.08, w: 1.5, col: 'rgba(210, 194, 168, 0.36)' },
-        ];
+    let bands;
+    if (ringStyle === 'synestia') {
+      bands = [
+        { f: 1.36, w: 1.8, col: 'rgba(255, 198, 108, 0.62)' },
+        { f: 1.62, w: 2.0, col: 'rgba(255, 118, 44, 0.50)' },
+        { f: 1.90, w: 1.2, col: 'rgba(210, 78, 28, 0.30)' },
+      ];
+    } else if (ringStyle === 'cpd') {
+      bands = [
+        { f: 1.42, w: 1.8, col: 'rgba(255, 188, 106, 0.56)' },
+        { f: 1.68, w: 2.1, col: 'rgba(232, 134, 62, 0.44)' },
+        { f: 1.96, w: 1.4, col: 'rgba(186, 94, 42, 0.28)' },
+      ];
+    } else if (ringStyle === 'ice') {
+      bands = [
+        { f: 1.48, w: 1.1, col: 'rgba(182, 224, 255, 0.24)' },
+        { f: 1.72, w: 1.4, col: 'rgba(158, 212, 255, 0.30)' },
+        { f: 1.98, w: 0.9, col: 'rgba(198, 232, 255, 0.20)' },
+      ];
+    } else {
+      bands = [
+        { f: 1.38, w: 1.4, col: 'rgba(218, 198, 164, 0.34)' },
+        { f: 1.58, w: 2.3, col: 'rgba(242, 224, 190, 0.56)' },
+        { f: 1.82, w: 1.8, col: 'rgba(228, 206, 174, 0.44)' },
+        // Cassini gap between 1.88 and 2.02
+        { f: 2.08, w: 1.5, col: 'rgba(210, 194, 168, 0.36)' },
+      ];
+    }
     const alphaScale = isFront ? 1.0 : 0.72;
     const jitter = 0.94 + 0.12 * hash01(seed * 31.3);
     for (const band of bands) {
@@ -233,19 +315,31 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     c.restore();
   };
 
-  const drawPlanetSphereOn = (c, x, y, r, b) => {
+  const drawPlanetSphereOn = (c, x, y, r, b, gasFrac = 0) => {
     const seed = b.seed || 0.3;
     const fract = (v) => v - Math.floor(v);
     const h1 = fract(seed * 13.37 + 0.19);
     const h2 = fract(seed * 37.91 + 0.43);
     const h3 = fract(seed * 73.13 + 0.71);
-    const hasRings = (b.has_rings || 0) > 0.16 && r >= 8.5;
-    const isIceRing = b.kind === 'ice-giant' || b.kind === 'sub-neptune';
-    const ringTilt = Math.max(-0.92, Math.min(0.92, (b.axial_tilt || 0.25) * 0.55 + (seed > 0.5 ? 0.52 : -0.46)));
+    const hasIcyOrCpdRing = (b.has_rings || 0) > 0.16 && r >= 8.5;
+    const hasSynestiaRing = !hasIcyOrCpdRing && (b.synestia_strength || 0) > 0.12 && r >= 6.5;
+    const hasRings = hasIcyOrCpdRing || hasSynestiaRing;
+    const ringStyle = hasSynestiaRing
+      ? 'synestia'
+      : gasFrac > 0.24
+        ? 'cpd'
+        : b.kind === 'ice-giant' || b.kind === 'sub-neptune'
+          ? 'ice'
+          : 'saturn';
+    // Clamped subtle horizontal-friendly tilt (±0.42 rad) so rings stay crisp & unclipped inside strip
+    const ringTilt = Math.max(
+      -0.42,
+      Math.min(0.42, (b.axial_tilt || 0.25) * 0.45 + (seed > 0.5 ? 0.22 : -0.18)),
+    );
     const ringRy = r * 0.27;
 
     if (hasRings) {
-      drawRingHalf(c, x, y, r, ringRy, ringTilt, false, isIceRing, seed);
+      drawRingHalf(c, x, y, r, ringRy, ringTilt, false, ringStyle, seed);
     }
 
     c.save();
@@ -255,22 +349,35 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
 
     // 1. Base surface + per-planet procedural aesthetics synchronized 1:1 with planets.wgsl!
     if (b.kind === 'gas-giant') {
-      const isHot = (b.temperature_k || 120) > 820;
+      const tempK = b.temperature_k || 120;
+      const hotT = Math.max(0, Math.min(1, (tempK - 820) / 780));
       const g = c.createLinearGradient(x, y - r, x, y + r);
       let stripeA = '#fff6e4';
       let stripeB = '#9c5228';
       let stripeAlpha = 0.24;
       let ovalColor = null;
 
-      if (isHot) {
-        g.addColorStop(0.0, '#261a38');
-        g.addColorStop(0.24, '#6b2e3a');
-        g.addColorStop(0.45, '#e8682c');
-        g.addColorStop(0.62, '#3a1f36');
-        g.addColorStop(0.82, '#c74d24');
-        g.addColorStop(1.0, '#1c122a');
-        stripeA = '#ff9d4a';
-        stripeB = '#24122c';
+      if (hotT > 0.55) {
+        // Scorching Sudarsky IV-V obsidian-indigo alkali clouds + fiery crimson-amber thermal rifts
+        g.addColorStop(0.0, '#100b1d');
+        g.addColorStop(0.24, '#241226');
+        g.addColorStop(0.44, '#c93818');
+        g.addColorStop(0.58, '#180d22');
+        g.addColorStop(0.78, '#962812');
+        g.addColorStop(1.0, '#0d0818');
+        stripeA = '#ff7b28';
+        stripeB = '#12091c';
+        stripeAlpha = 0.30;
+      } else if (hotT > 0.05) {
+        // Warm transitional Class III-IV purple-charcoal cloud deck warming to ember bands
+        g.addColorStop(0.0, '#2a223a');
+        g.addColorStop(0.26, '#5c3c48');
+        g.addColorStop(0.48, '#b86a42');
+        g.addColorStop(0.68, '#3c263c');
+        g.addColorStop(0.86, '#8c4832');
+        g.addColorStop(1.0, '#1e162e');
+        stripeA = '#f0a668';
+        stripeB = '#24162c';
       } else if (h1 < 0.24) {
         // 1. Classic Juno Jupiter
         g.addColorStop(0.0, '#5a6e8a');
@@ -449,7 +556,8 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
       // 6 Distinct Rocky & Icy Terrestrial Archetypes (synchronized 1:1 with planets.wgsl!)
       const tempK = b.temperature_k || 280;
       const isIcy = b.water_pct > 25;
-      const isVenus = !isIcy && tempK > 355 && tempK < 780 && b.iron_pct < 36 && h1 < 0.30;
+      const isVenus =
+        !isIcy && b.kind !== 'embryo' && tempK > 355 && tempK < 780 && b.iron_pct < 36 && h1 < 0.30;
       const isMercury = !isIcy && !isVenus && (b.iron_pct > 36 || (tempK > 420 && h1 < 0.64));
       const isDesert = !isIcy && !isVenus && !isMercury && tempK > 315;
       const isSlate = !isIcy && !isVenus && !isMercury && !isDesert && h1 > 0.52;
@@ -544,9 +652,11 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     const rimColor =
       b.kind === 'ocean-world' || b.kind === 'ice-giant' || b.kind === 'sub-neptune'
         ? 'rgba(130, 218, 255, 0.55)'
-        : b.kind === 'gas-giant'
-          ? 'rgba(255, 232, 185, 0.38)'
-          : 'rgba(255, 216, 168, 0.28)';
+        : b.kind === 'super-earth'
+          ? 'rgba(116, 206, 255, 0.48)'
+          : b.kind === 'gas-giant'
+            ? 'rgba(255, 232, 185, 0.38)'
+            : 'rgba(255, 216, 168, 0.28)';
     c.strokeStyle = rimColor;
     c.lineWidth = Math.max(0.8, r * 0.09);
     c.beginPath();
@@ -557,7 +667,7 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
 
     // 5. Front ring half sweeping in front of sphere
     if (hasRings) {
-      drawRingHalf(c, x, y, r, ringRy, ringTilt, true, isIceRing, seed);
+      drawRingHalf(c, x, y, r, ringRy, ringTilt, true, ringStyle, seed);
     }
   };
 
@@ -609,42 +719,106 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     }
   };
 
-  const drawPlanetSphere = (x, y, r, b) => drawPlanetSphereOn(ctx, x, y, r, b);
+  const drawPlanetSphere = (x, y, r, b, gasFrac = 0) => drawPlanetSphereOn(ctx, x, y, r, b, gasFrac);
   const drawMoons = (x, y, r, moons, isHighlighted) => drawMoonsOn(ctx, x, y, r, moons, isHighlighted, 1);
 
-  const updateTooltip = () => {
+  const renderTooltipDom = (target) => {
+    if (target.type === 'planet') {
+      const b = target.body;
+      const moonCount = b.moons ? b.moons.length : 0;
+      const metaText = `${b.kind_label} · ${formatAuLabel(b.semi_major_axis_au)} · ${formatMass(b.mass_me, b.mass_mj)}`;
+      const moonText =
+        moonCount > 0
+          ? `${moonCount} moon${moonCount > 1 ? 's' : ''}: ${b.moons
+              .map((m) => `${m.name_suffix} (${formatMoonComp(m.composition)})`)
+              .join(', ')}`
+          : '';
+      const key = `p:${b.id}:${b.label}:${metaText}:${moonText}`;
+      if (key === lastTooltipKey) return;
+      lastTooltipKey = key;
+      const frag = document.createDocumentFragment();
+      const titleEl = document.createElement('span');
+      titleEl.className = 'tt-title';
+      titleEl.textContent = b.label;
+      const metaEl = document.createElement('span');
+      metaEl.className = 'tt-meta';
+      metaEl.textContent = metaText;
+      frag.append(titleEl, metaEl);
+      if (moonText) {
+        const moonsEl = document.createElement('span');
+        moonsEl.className = 'tt-moons';
+        moonsEl.textContent = moonText;
+        frag.append(moonsEl);
+      }
+      tooltipEl.replaceChildren(frag);
+    } else {
+      const belt = target.belt;
+      const metaText = `${formatAuLabel(belt.inner_au)} – ${formatAuLabel(belt.outer_au)} · ${belt.count} minor bodies`;
+      const key = `b:${belt.label}:${metaText}`;
+      if (key === lastTooltipKey) return;
+      lastTooltipKey = key;
+      const frag = document.createDocumentFragment();
+      const titleEl = document.createElement('span');
+      titleEl.className = 'tt-title';
+      titleEl.textContent = belt.label;
+      const metaEl = document.createElement('span');
+      metaEl.className = 'tt-meta';
+      metaEl.textContent = metaText;
+      frag.append(titleEl, metaEl);
+      tooltipEl.replaceChildren(frag);
+    }
+  };
+
+  const updateTooltip = (announce = false) => {
     if (!tooltipEl) return;
     if (!hoveredTarget) {
       tooltipEl.hidden = true;
+      lastTooltipKey = '';
       return;
     }
-    const parentW = canvasEl.getBoundingClientRect().width || window.innerWidth;
-    const tx = Math.max(90, Math.min(parentW - 90, hoveredTarget.x));
-    tooltipEl.style.left = `${tx}px`;
-
-    if (hoveredTarget.type === 'planet') {
-      const b = hoveredTarget.body;
-      const moonCount = b.moons ? b.moons.length : 0;
-      const moonNote =
-        moonCount > 0
-          ? `<span class="tt-moons">${moonCount} moon${moonCount > 1 ? 's' : ''}: ${b.moons
-              .map((m) => `${m.name_suffix} (${formatMoonComp(m.composition)})`)
-              .join(', ')}</span>`
-          : '';
-      tooltipEl.innerHTML = `<span class="tt-title">${b.label}</span><span class="tt-meta">${b.kind_label} · ${formatAuLabel(b.semi_major_axis_au)} · ${formatMass(b.mass_me, b.mass_mj)}</span>${moonNote}`;
-    } else {
-      const belt = hoveredTarget.belt;
-      tooltipEl.innerHTML = `<span class="tt-title">${belt.label}</span><span class="tt-meta">${formatAuLabel(belt.inner_au)} – ${formatAuLabel(belt.outer_au)} · ${belt.count} minor bodies</span>`;
-    }
+    renderTooltipDom(hoveredTarget);
     tooltipEl.hidden = false;
+
+    const tipW = tooltipEl.offsetWidth || 200;
+    const halfW = tipW * 0.5;
+    let tx = cachedLeft + hoveredTarget.x;
+    tx = Math.max(halfW + 10, Math.min(window.innerWidth - halfW - 10, tx));
+    let bottomPx = Math.max(90, window.innerHeight - cachedTop + 9);
+
+    // Dodge open #inspector-card or #chart-card if tooltip would collide horizontally!
+    const inspEl = document.getElementById('inspector-card');
+    const chartEl = document.getElementById('chart-card');
+    for (const card of [inspEl, chartEl]) {
+      if (!card || card.hidden) continue;
+      const cr = card.getBoundingClientRect();
+      if (cr.width <= 0 || cr.height <= 0) continue;
+      const tipTop = window.innerHeight - bottomPx - (tooltipEl.offsetHeight || 30);
+      const tipBot = window.innerHeight - bottomPx;
+      const vOverlap = tipBot > cr.top - 4 && tipTop < cr.bottom + 4;
+      const hOverlap = tx + halfW > cr.left - 6 && tx - halfW < cr.right + 6;
+      if (vOverlap && hOverlap) {
+        if (cr.right + halfW + 14 <= window.innerWidth - 10) {
+          tx = cr.right + halfW + 10;
+        } else if (cr.left - halfW - 14 >= 10) {
+          tx = cr.left - halfW - 10;
+        }
+      }
+    }
+    tx = Math.max(halfW + 10, Math.min(window.innerWidth - halfW - 10, tx));
+    tooltipEl.style.left = `${Math.round(tx)}px`;
+    tooltipEl.style.bottom = `${Math.round(bottomPx)}px`;
+
+    if (announce && liveEl && hoveredTarget.type === 'planet') {
+      const b = hoveredTarget.body;
+      liveEl.textContent = `${b.label}, ${b.kind_label}, ${formatAuLabel(b.semi_major_axis_au)}, ${formatMass(b.mass_me, b.mass_mj)}. Press Enter to follow.`;
+    }
   };
 
   const draw = (tel) => {
     if (!ctx || !tel) return;
     lastTel = tel;
-    const rect = canvasEl.getBoundingClientRect();
-    const W = Math.max(260, Math.min(3840, Math.round(rect.width || window.innerWidth - 28)));
-    const H = Math.max(68, Math.min(120, Math.round(rect.height || 92)));
+    const W = cachedW;
+    const H = cachedH;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     if (canvasEl.width !== Math.round(W * dpr) || canvasEl.height !== Math.round(H * dpr)) {
@@ -677,26 +851,10 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
 
     const starPal = starPaletteForTemp(tel.star_temp_k || 5780);
 
-    // 1. Subtle warm-to-cool cosmic nebula wash echoing the reference portrait
-    const bgGrad = ctx.createLinearGradient(0, 0, W, 0);
-    bgGrad.addColorStop(0.0, starPal.wash);
-    bgGrad.addColorStop(0.18, 'rgba(62, 34, 62, 0.16)');
-    bgGrad.addColorStop(0.55, 'rgba(20, 26, 62, 0.18)');
-    bgGrad.addColorStop(1.0, 'rgba(12, 32, 74, 0.24)');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, W, H);
-
-    // Subtle background micro-starfield dust
-    const starCount = Math.min(90, Math.floor(W / 14));
-    for (let i = 0; i < starCount; i++) {
-      const sx = padL * 0.7 + hash01(i * 3.17 + 1.1) * (W - padL * 0.7);
-      const sy = 5 + hash01(i * 5.91 + 2.3) * (H - 18);
-      const sr = 0.45 + hash01(i * 7.13) * 0.85;
-      const sa = 0.12 + hash01(i * 11.7) * 0.34;
-      ctx.fillStyle = i % 5 === 0 ? `rgba(180, 215, 255, ${sa})` : `rgba(255, 246, 232, ${sa})`;
-      ctx.beginPath();
-      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-      ctx.fill();
+    // 1. Blit cached cosmic nebula wash + micro-starfield + glowing host stellar limb
+    const cachedBg = ensureBackdropCache(W, H, dpr, compact, padL, cy, starPal);
+    if (cachedBg) {
+      ctx.drawImage(cachedBg, 0, 0, W, H);
     }
 
     // 2. Habitable Zone emerald shimmer + Water Snow Line frost hairline
@@ -872,27 +1030,7 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
       });
     }
 
-    // 4. Glowing Host Stellar Limb on Far Left Edge
-    const starR = H * 0.92;
-    const starCx = -starR * 0.78 + (compact ? 12 : 18);
-    const coronaGrad = ctx.createRadialGradient(starCx, cy, starR * 0.82, starCx, cy, starR * 1.48);
-    coronaGrad.addColorStop(0.0, starPal.corona);
-    coronaGrad.addColorStop(0.55, 'rgba(255, 160, 60, 0.08)');
-    coronaGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = coronaGrad;
-    ctx.fillRect(0, 0, padL + 70, H);
-
-    const discGrad = ctx.createRadialGradient(starCx - starR * 0.1, cy, starR * 0.15, starCx, cy, starR);
-    discGrad.addColorStop(0.0, starPal.core);
-    discGrad.addColorStop(0.72, starPal.mid);
-    discGrad.addColorStop(0.95, starPal.limb);
-    discGrad.addColorStop(1.0, 'rgba(255, 130, 30, 0)');
-    ctx.fillStyle = discGrad;
-    ctx.beginPath();
-    ctx.arc(starCx, cy, starR, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 5. Minimal Logarithmic Distance Baseline & Ticks
+    // 4. Minimal Logarithmic Distance Baseline & Ticks
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -919,81 +1057,7 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
       ctx.fillText(lbl, tx, axisY + 3);
     }
 
-    // 5.5. Optional Real Solar System Ghost Reference Overlay (Me, V, E, Ma, J, S, U, N)
-    if (showSolarRef) {
-      ctx.save();
-      for (const ref of SOLAR_SYSTEM_REF) {
-        if (ref.a < aMin * 1.04 || ref.a > aMax * 0.96) continue;
-        const rx = toX(ref.a);
-        const rr = (ref.re <= 2.2 ? 4.2 + 2.2 * ref.re : ref.re <= 5.5 ? 9.2 + 1.2 * (ref.re - 2.2) : 13.5 + 4.8 * Math.min(1, (ref.re - 5.5) / 6.5)) * scale;
-        ctx.strokeStyle = 'rgba(255, 224, 162, 0.34)';
-        ctx.setLineDash([2, 2.5]);
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(rx, cy, rr, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(rx, cy + rr + 2);
-        ctx.lineTo(rx, axisY);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = 'rgba(255, 224, 162, 0.72)';
-        ctx.font = '600 8px -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-        ctx.fillText(ref.tag, rx, 13);
-      }
-      ctx.restore();
-    }
-
-    // 5.8. Emerging Condensing Protoplanets (0.020 <= mass_me < 0.12):
-    // Swell smoothly from tiny glowing 1.5 px embers into 4.7 px proto-worlds so planets NEVER pop in!
-    planetTargets = [];
-    const protos = (tel.chart_bodies || [])
-      .filter((b) => b.mass_me >= 0.02 && b.mass_me < 0.12)
-      .toSorted((a, b) => b.mass_me - a.mass_me)
-      .slice(0, 14)
-      .toSorted((a, b) => a.semi_major_axis_au - b.semi_major_axis_au);
-
-    for (const b of protos) {
-      const px = toX(b.semi_major_axis_au);
-      const t = Math.min(1, Math.max(0, (b.mass_me - 0.02) / 0.1));
-      const pr = (1.5 + 3.2 * Math.sqrt(t)) * scale;
-      const alpha = Math.min(1, 0.34 + 0.66 * Math.sqrt(t));
-      const isIcy = (b.water_pct || 0) > 20;
-      const isSelected = tel.selected_id === b.id;
-      const isHovered = hoveredTarget && hoveredTarget.type === 'planet' && hoveredTarget.body.id === b.id;
-
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      // Soft accreting proto-envelope shimmer fading as embryo solidifies
-      const haloR = pr * (2.6 - 0.8 * t);
-      const hGrad = ctx.createRadialGradient(px, cy, pr * 0.2, px, cy, haloR);
-      hGrad.addColorStop(0, isIcy ? 'rgba(168, 224, 255, 0.55)' : 'rgba(255, 206, 134, 0.55)');
-      hGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = hGrad;
-      ctx.beginPath();
-      ctx.arc(px, cy, haloR, 0, Math.PI * 2);
-      ctx.fill();
-
-      drawPlanetSphere(px, cy, pr, b);
-      ctx.restore();
-
-      if (isSelected || isHovered) {
-        ctx.save();
-        ctx.strokeStyle = isSelected ? 'rgba(255, 255, 255, 0.85)' : 'rgba(122, 162, 247, 0.72)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.arc(px, cy, pr + 3, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
-      const target = { type: 'planet', id: b.id, x: px, y: cy, r: Math.max(9, pr + 4), body: b };
-      planetTargets.push(target);
-      hitTargets.push(target);
-    }
-
-    // 6. Major Planets (sorted by semi_major_axis_au, continuous radius from 4.7 px at 0.12 M_earth!)
+    // 5. Compute Major Planets FIRST with true ring-aware 2-pass monotonic non-overlap sweep
     let majors = (tel.chart_bodies || []).filter((b) => b.mass_me >= 0.12);
     if (majors.length > 16) {
       majors = majors
@@ -1013,77 +1077,233 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
         rPx = 13.6 + 5.6 * Math.min(1.0, (re - 5.5) / 6.5);
       }
       rPx = Math.max(4.7, Math.min(19.2, rPx)) * scale;
-      const hasRings = (b.has_rings || 0) > 0.16 && rPx >= 8.5;
-      const span = hasRings ? rPx * 1.48 : rPx;
+      const hasRings =
+        ((b.has_rings || 0) > 0.16 && rPx >= 8.5) || ((b.synestia_strength || 0) > 0.12 && rPx >= 6.5);
+      // True outer-ring half-extent (~1.95*r) so tilted Saturn/PDS 70c rings never collide with neighbors!
+      const span = hasRings ? rPx * 1.95 : rPx;
       const trueX = toX(b.semi_major_axis_au);
       return {
         body: b,
         r: rPx,
         span,
         trueX,
-        x: trueX,
+        x: Math.max(padL + span, Math.min(W - padR - span, trueX)),
         y: cy,
       };
     });
 
-    // Gentle iterative ring-aware non-overlap relaxation keeping planets tight to their log10(a) coordinates
-    for (let iter = 0; iter < 8; iter++) {
-      for (let i = 0; i < items.length - 1; i++) {
-        const a = items[i];
-        const b = items[i + 1];
-        const minGap = a.span + b.span + (compact ? 4 : 6);
-        const dx = b.x - a.x;
-        if (dx < minGap) {
-          const push = (minGap - dx) * 0.5;
-          a.x = Math.max(padL + a.span, a.x - push);
-          b.x = Math.min(W - padR - b.span, b.x + push);
+    const minGapBase = compact ? 4 : 6;
+    // Pass 1: forward left-to-right monotonic sweep
+    for (let i = 1; i < items.length; i++) {
+      const prev = items[i - 1];
+      const cur = items[i];
+      const minX = prev.x + prev.span + cur.span + minGapBase;
+      if (cur.x < minX) cur.x = minX;
+    }
+    // Pass 2: backward right-to-left clamp pass anchored cleanly within viewport
+    if (items.length > 0) {
+      const last = items[items.length - 1];
+      const maxLast = W - padR - last.span;
+      if (last.x > maxLast) {
+        last.x = maxLast;
+        for (let i = items.length - 2; i >= 0; i--) {
+          const cur = items[i];
+          const next = items[i + 1];
+          const maxX = next.x - next.span - cur.span - minGapBase;
+          if (cur.x > maxX) cur.x = Math.max(padL + cur.span, maxX);
         }
       }
     }
 
+    // Reserve top label slots above moons on major planets so Solar Ref & impact tags never collide with moons!
+    for (const item of items) {
+      if (item.body.moons && item.body.moons.length > 0) {
+        occupiedTopLabels.push({ x: item.x, hw: Math.max(12, item.r + 6) });
+      }
+    }
+
+    // 5.5. Optional Real Solar System Ghost Reference Overlay (Me, V, E, Ma, J, S, U, N)
+    if (showSolarRef) {
+      ctx.save();
+      for (const ref of SOLAR_SYSTEM_REF) {
+        if (ref.a < aMin * 1.04 || ref.a > aMax * 0.96) continue;
+        const rx = toX(ref.a);
+        const rr =
+          (ref.re <= 2.2
+            ? 4.2 + 2.2 * ref.re
+            : ref.re <= 5.5
+              ? 9.2 + 1.2 * (ref.re - 2.2)
+              : 13.5 + 4.8 * Math.min(1, (ref.re - 5.5) / 6.5)) * scale;
+        ctx.strokeStyle = 'rgba(255, 224, 162, 0.34)';
+        ctx.setLineDash([2, 2.5]);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(rx, cy, rr, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(rx, cy + rr + 2);
+        ctx.lineTo(rx, axisY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (!occupiedTopLabels.some((l) => Math.abs(l.x - rx) < l.hw + 9)) {
+          occupiedTopLabels.push({ x: rx, hw: 9 });
+          ctx.fillStyle = 'rgba(255, 224, 162, 0.76)';
+          ctx.font = '600 8px -apple-system, BlinkMacSystemFont, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillText(ref.tag, rx, 4);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 5.8. Emerging Condensing Protoplanets (0.020 <= mass_me < 0.12):
+    // Cull embryos occluded behind major planets & fade halo cleanly to 0 at 0.12 M_earth!
+    planetTargets = [];
+    const protos = (tel.chart_bodies || [])
+      .filter((b) => b.mass_me >= 0.02 && b.mass_me < 0.12)
+      .toSorted((a, b) => b.mass_me - a.mass_me)
+      .slice(0, 14)
+      .toSorted((a, b) => a.semi_major_axis_au - b.semi_major_axis_au);
+
+    for (const b of protos) {
+      const px = toX(b.semi_major_axis_au);
+      const isSelected = tel.selected_id === b.id;
+      const occluded =
+        !isSelected && items.some((it) => Math.abs(px - it.x) < it.span + 4);
+      if (occluded) continue;
+
+      const t = Math.min(1, Math.max(0, (b.mass_me - 0.02) / 0.1));
+      const pr = (1.5 + 3.2 * Math.sqrt(t)) * scale;
+      const alpha = Math.min(1, 0.34 + 0.66 * Math.sqrt(t));
+      const isIcy = (b.water_pct || 0) > 20;
+      const isHovered = hoveredTarget && hoveredTarget.type === 'planet' && hoveredTarget.body.id === b.id;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      // Soft accreting proto-envelope shimmer fading smoothly to 0 as embryo joins major planets
+      const haloAlpha = 0.55 * (1.0 - t);
+      if (haloAlpha > 0.02) {
+        const haloR = pr * (2.6 - 0.8 * t);
+        const hGrad = ctx.createRadialGradient(px, cy, pr * 0.2, px, cy, haloR);
+        hGrad.addColorStop(
+          0,
+          isIcy ? `rgba(168, 224, 255, ${haloAlpha.toFixed(3)})` : `rgba(255, 206, 134, ${haloAlpha.toFixed(3)})`,
+        );
+        hGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = hGrad;
+        ctx.beginPath();
+        ctx.arc(px, cy, haloR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      drawPlanetSphere(px, cy, pr, b, gasFrac);
+      ctx.restore();
+
+      if (isSelected || isHovered) {
+        ctx.save();
+        ctx.strokeStyle = isSelected ? 'rgba(255, 255, 255, 0.85)' : 'rgba(122, 162, 247, 0.72)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(px, cy, pr + 3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const target = {
+        type: 'planet',
+        id: b.id,
+        x: px,
+        y: cy,
+        r: Math.max(9, pr + 4),
+        isMajor: false,
+        body: b,
+      };
+      planetTargets.push(target);
+      hitTargets.push(target);
+    }
+
+    // 6. Render Major Planets & Reserve Selected/Hovered AU Label Priority
     const occupiedLabels = [];
     for (const item of items) {
       const { body: b, x, y, r, trueX } = item;
       const isSelected = tel.selected_id === b.id;
       const isHovered = hoveredTarget && hoveredTarget.type === 'planet' && hoveredTarget.body.id === b.id;
+      const isRogue = tel.rogue_active && (tel.rogue_id === b.id || String(b.label || '').includes('Rogue'));
 
       // Delicate leader hairline down to exact log10(a) axis tick
       ctx.save();
-      ctx.strokeStyle = isSelected
-        ? 'rgba(255, 255, 255, 0.55)'
-        : isHovered
-          ? 'rgba(122, 162, 247, 0.55)'
-          : 'rgba(199, 210, 254, 0.16)';
-      ctx.lineWidth = isSelected || isHovered ? 1.1 : 0.8;
+      ctx.strokeStyle = isRogue
+        ? 'rgba(255, 196, 108, 0.62)'
+        : isSelected
+          ? 'rgba(255, 255, 255, 0.55)'
+          : isHovered
+            ? 'rgba(122, 162, 247, 0.55)'
+            : 'rgba(199, 210, 254, 0.16)';
+      ctx.lineWidth = isSelected || isHovered || isRogue ? 1.1 : 0.8;
       ctx.beginPath();
       ctx.moveTo(x, y + r + 2);
       ctx.lineTo(trueX, axisY - 1);
       ctx.stroke();
       ctx.restore();
 
-      // Selected / hovered luminous orbital halo
-      if (isSelected || isHovered) {
+      // Selected / hovered / rogue luminous orbital halo
+      if (isSelected || isHovered || isRogue) {
         ctx.save();
-        ctx.strokeStyle = isSelected ? 'rgba(255, 255, 255, 0.88)' : 'rgba(122, 162, 247, 0.78)';
-        ctx.lineWidth = isSelected ? 1.5 : 1.2;
+        ctx.strokeStyle = isRogue
+          ? 'rgba(255, 196, 108, 0.88)'
+          : isSelected
+            ? 'rgba(255, 255, 255, 0.88)'
+            : 'rgba(122, 162, 247, 0.78)';
+        ctx.lineWidth = isSelected || isRogue ? 1.5 : 1.2;
+        if (isRogue) ctx.setLineDash([3, 2]);
         ctx.beginPath();
         ctx.arc(x, y, r + 3.5, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
 
-      drawPlanetSphere(x, y, r, b);
+      drawPlanetSphere(x, y, r, b, gasFrac);
       drawMoons(x, y, r, b.moons, isSelected || isHovered);
 
-      // Live distance readout directly below planet (with smart declutter)
+      const target = {
+        type: 'planet',
+        id: b.id,
+        x,
+        y,
+        r: Math.max(12, r + 5),
+        isMajor: true,
+        body: b,
+      };
+      planetTargets.push(target);
+      hitTargets.push(target);
+    }
+
+    // Draw AU labels with highlighted (selected/hovered) worlds prioritized FIRST so neighbors yield cleanly!
+    const labelOrder = [...items].sort((a, b) => {
+      const pa =
+        tel.selected_id === a.body.id || (hoveredTarget?.type === 'planet' && hoveredTarget.body.id === a.body.id)
+          ? 0
+          : 1;
+      const pb =
+        tel.selected_id === b.body.id || (hoveredTarget?.type === 'planet' && hoveredTarget.body.id === b.body.id)
+          ? 0
+          : 1;
+      return pa - pb || a.x - b.x;
+    });
+    for (const item of labelOrder) {
+      const { body: b, x } = item;
+      const isSelected = tel.selected_id === b.id;
+      const isHovered = hoveredTarget && hoveredTarget.type === 'planet' && hoveredTarget.body.id === b.id;
       const distText = `${formatAuShort(b.semi_major_axis_au)} AU`;
-      const estW = distText.length * 5.1 + 6;
-      const collides = occupiedLabels.some((ox) => Math.abs(ox - x) < estW);
-      if (!collides || isSelected || isHovered) {
-        occupiedLabels.push(x);
-        ctx.font = isSelected || isHovered
-          ? '600 9.5px -apple-system, BlinkMacSystemFont, sans-serif'
-          : '500 8.5px -apple-system, BlinkMacSystemFont, sans-serif';
+      const estW = distText.length * 5.2 + 8;
+      const clampedX = Math.max(padL, Math.min(W - padR, x));
+      const collides = occupiedLabels.some((l) => Math.abs(l.x - clampedX) < (l.w + estW) * 0.5);
+      if (!collides) {
+        occupiedLabels.push({ x: clampedX, w: estW });
+        ctx.font =
+          isSelected || isHovered
+            ? '600 9.5px -apple-system, BlinkMacSystemFont, sans-serif'
+            : '500 8.5px -apple-system, BlinkMacSystemFont, sans-serif';
         ctx.fillStyle = isSelected
           ? '#ffffff'
           : isHovered
@@ -1091,13 +1311,12 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
             : 'rgba(220, 230, 255, 0.74)';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
-        ctx.fillText(distText, Math.max(padL, Math.min(W - padR, x)), axisY - 2);
+        ctx.fillText(distText, clampedX, axisY - 2);
       }
-
-      const target = { type: 'planet', id: b.id, x, y, r: Math.max(12, r + 5), body: b };
-      planetTargets.push(target);
-      hitTargets.push(target);
     }
+
+    // Keep planetTargets strictly sorted left-to-right for intuitive ArrowLeft / ArrowRight navigation!
+    planetTargets.sort((a, b) => a.x - b.x);
 
     // 7. Live Collision Shockwave Flashes & Debris Sparks on the Bottom Lineup Strip!
     const impacts = tel.impacts || [];
@@ -1123,8 +1342,9 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
 
-        // Soft expanding incandescent plasma bloom
-        const bloomR = (10 + age * 22 * Math.sqrt(inten)) * scale;
+        // Soft expanding incandescent plasma bloom (capped strictly inside canvas height!)
+        const maxFxR = Math.max(12, H * 0.44);
+        const bloomR = Math.min(maxFxR, (10 + age * 22 * Math.sqrt(inten)) * scale);
         const glow = ctx.createRadialGradient(ix, iy, 0.5, ix, iy, bloomR);
         glow.addColorStop(0.0, `rgba(255, 250, 238, ${(0.88 * fade).toFixed(3)})`);
         glow.addColorStop(0.32, `rgba(${coreRgb}, ${(0.56 * fade).toFixed(3)})`);
@@ -1136,14 +1356,14 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
         ctx.fill();
 
         // Expanding double shockwave rings
-        const ring1 = (5 + age * 26 * Math.sqrt(inten)) * scale;
+        const ring1 = Math.min(maxFxR, (5 + age * 26 * Math.sqrt(inten)) * scale);
         ctx.strokeStyle = `rgba(${coreRgb}, ${(0.85 * fade).toFixed(3)})`;
         ctx.lineWidth = Math.max(1.0, (2.2 - age * 1.4) * scale);
         ctx.beginPath();
         ctx.arc(ix, iy, ring1, 0, Math.PI * 2);
         ctx.stroke();
 
-        const ring2 = (3 + age * 17 * Math.sqrt(inten)) * scale;
+        const ring2 = Math.min(maxFxR * 0.85, (3 + age * 17 * Math.sqrt(inten)) * scale);
         ctx.strokeStyle = `rgba(${outerRgb}, ${(0.58 * fade).toFixed(3)})`;
         ctx.lineWidth = Math.max(0.7, (1.4 - age * 0.8) * scale);
         ctx.beginPath();
@@ -1182,18 +1402,23 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
           ctx.fill();
         }
 
-        // Crisp micro-tag announcing the collision regime above the shockwave
+        // Crisp micro-tag announcing the collision regime above the shockwave (collision-checked against top labels!)
         if (age < 0.78 && !compact) {
-          ctx.globalCompositeOperation = 'source-over';
-          const tagAlpha = Math.min(1, (0.78 - age) * 2.2);
           const tagText = imp.regime === 'Accretion Impact' ? 'Impact' : imp.regime;
-          ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, sans-serif';
-          ctx.fillStyle = isIcy
-            ? `rgba(186, 236, 255, ${(0.92 * tagAlpha).toFixed(3)})`
-            : `rgba(255, 212, 138, ${(0.95 * tagAlpha).toFixed(3)})`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'top';
-          ctx.fillText(tagText, Math.max(padL + 24, Math.min(W - padR - 24, ix)), 4);
+          const tagX = Math.max(padL + 24, Math.min(W - padR - 24, ix));
+          const tagHw = tagText.length * 2.8 + 8;
+          if (!occupiedTopLabels.some((l) => Math.abs(l.x - tagX) < l.hw + tagHw)) {
+            occupiedTopLabels.push({ x: tagX, hw: tagHw });
+            ctx.globalCompositeOperation = 'source-over';
+            const tagAlpha = Math.min(1, (0.78 - age) * 2.2);
+            ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.fillStyle = isIcy
+              ? `rgba(186, 236, 255, ${(0.92 * tagAlpha).toFixed(3)})`
+              : `rgba(255, 212, 138, ${(0.95 * tagAlpha).toFixed(3)})`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+            ctx.fillText(tagText, tagX, 4);
+          }
         }
         ctx.restore();
       }
@@ -1240,17 +1465,25 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
   };
 
   const hitTest = (mx, my) => {
-    // Prioritize planets over belts
-    let bestP = null;
-    let bestD2 = Infinity;
+    // Prioritize major planets over tiny condensing protoplanets, and planets over belts!
+    let bestMajor = null;
+    let bestMajorD2 = Infinity;
+    let bestProto = null;
+    let bestProtoD2 = Infinity;
     for (const p of planetTargets) {
       const d2 = (mx - p.x) ** 2 + (my - p.y) ** 2;
-      if (d2 <= p.r * p.r && d2 < bestD2) {
-        bestD2 = d2;
-        bestP = p;
+      if (d2 <= p.r * p.r) {
+        if (p.isMajor && d2 < bestMajorD2) {
+          bestMajorD2 = d2;
+          bestMajor = p;
+        } else if (!p.isMajor && d2 < bestProtoD2) {
+          bestProtoD2 = d2;
+          bestProto = p;
+        }
       }
     }
-    if (bestP) return bestP;
+    if (bestMajor) return bestMajor;
+    if (bestProto) return bestProto;
     for (const t of hitTargets) {
       if (t.type === 'belt' && mx >= t.x0 && mx <= t.x1) {
         return t;
@@ -1260,15 +1493,14 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
   };
 
   canvasEl.addEventListener('pointermove', (e) => {
-    const rect = canvasEl.getBoundingClientRect();
-    const hit = hitTest(e.clientX - rect.left, e.clientY - rect.top);
+    const hit = hitTest(e.clientX - cachedLeft, e.clientY - cachedTop);
     const changed =
       (hit?.type !== hoveredTarget?.type) ||
       (hit?.type === 'planet' && hit.id !== hoveredTarget?.id) ||
       (hit?.type === 'belt' && hit.belt.label !== hoveredTarget?.belt?.label);
     hoveredTarget = hit;
     canvasEl.classList.toggle('is-hovering', hit?.type === 'planet');
-    updateTooltip();
+    updateTooltip(false);
     if (changed && lastTel) draw(lastTel);
   });
 
@@ -1276,14 +1508,14 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     if (hoveredTarget) {
       hoveredTarget = null;
       canvasEl.classList.remove('is-hovering');
-      updateTooltip();
+      updateTooltip(false);
       if (lastTel) draw(lastTel);
     }
   });
 
   canvasEl.addEventListener('click', (e) => {
-    const rect = canvasEl.getBoundingClientRect();
-    const hit = hitTest(e.clientX - rect.left, e.clientY - rect.top);
+    syncLineupMetrics();
+    const hit = hitTest(e.clientX - cachedLeft, e.clientY - cachedTop);
     if (hit && hit.type === 'planet' && onPickBodyId) {
       onPickBodyId(hit.id);
     }
@@ -1296,14 +1528,14 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
       e.stopPropagation();
       kbdIdx = (kbdIdx + 1) % planetTargets.length;
       hoveredTarget = planetTargets[kbdIdx];
-      updateTooltip();
+      updateTooltip(true);
       if (lastTel) draw(lastTel);
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
       e.stopPropagation();
       kbdIdx = (kbdIdx - 1 + planetTargets.length) % planetTargets.length;
       hoveredTarget = planetTargets[kbdIdx];
-      updateTooltip();
+      updateTooltip(true);
       if (lastTel) draw(lastTel);
     } else if (e.key === 'Enter' || e.key === ' ') {
       if (hoveredTarget?.type === 'planet' && onPickBodyId) {
@@ -1318,7 +1550,7 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     kbdIdx = -1;
     if (hoveredTarget) {
       hoveredTarget = null;
-      updateTooltip();
+      updateTooltip(false);
       if (lastTel) draw(lastTel);
     }
   });
@@ -1328,17 +1560,21 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     if (lastTel) draw(lastTel);
   };
 
-  /** Export a publication-grade 1600x540 dark-space Solar System Portrait PNG! */
+  /** Export a publication-grade 1600x540 dark-space Solar System Portrait PNG (async, collision-free captions!). */
   const exportPoster = (telOverride) => {
     const tel = telOverride || lastTel;
-    if (!tel) return false;
+    if (!tel || exportingPoster) return Promise.resolve(false);
+    exportingPoster = true;
     const W = 1600;
     const H = 540;
     const off = document.createElement('canvas');
     off.width = W;
     off.height = H;
     const c = off.getContext('2d');
-    if (!c) return false;
+    if (!c) {
+      exportingPoster = false;
+      return Promise.resolve(false);
+    }
 
     const starPal = starPaletteForTemp(tel.star_temp_k || 5780);
     // Deep obsidian + warm-to-sapphire cosmic nebula backdrop
@@ -1367,8 +1603,8 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     const padL = 135;
     const padR = 64;
     const plotW = W - padL - padR;
-    const cy = 278;
-    const axisY = 434;
+    const cy = 258;
+    const axisY = 448;
     const isUltraCool = (tel.star_mass_solar || 1.0) < 0.2;
     const isMdwarf = !isUltraCool && (tel.star_mass_solar || 1.0) < 0.6;
     const aMin = isUltraCool ? 0.012 : isMdwarf ? 0.022 : 0.035;
@@ -1383,16 +1619,17 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     c.font = '700 22px -apple-system, BlinkMacSystemFont, sans-serif';
     c.textAlign = 'left';
     c.textBaseline = 'top';
-    c.fillText(`ACCRETO  ·  ${tel.scenario_label || 'Solar System Analog'}`, 42, 28);
+    c.fillText(`ACCRETO  ·  ${tel.scenario_label || 'Solar System Analog'}`, 42, 26);
     c.fillStyle = 'rgba(199, 210, 254, 0.78)';
     c.font = '500 13px -apple-system, BlinkMacSystemFont, sans-serif';
     c.fillText(
       `Epoch ${tel.epoch_label}  ·  ${formatAge(tel.age_myr || 0)}  ·  Host Star ${(tel.star_mass_solar || 1).toFixed(2)} M☉ (${Math.round(tel.star_temp_k || 5778)} K)  ·  Seed ${tel.seed_str || ''}`,
       42,
-      58,
+      56,
     );
 
-    // HZ + Snow Line
+    // Shared top-band collision registry (HZ, Snow Line, Belts)
+    const topBand = [];
     if (tel.hz_inner_au > 0 && tel.hz_outer_au > tel.hz_inner_au) {
       const hx0 = toX(tel.hz_inner_au);
       const hx1 = toX(tel.hz_outer_au);
@@ -1402,10 +1639,12 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
       hzGrad.addColorStop(1.0, 'rgba(110, 231, 183, 0.02)');
       c.fillStyle = hzGrad;
       c.fillRect(hx0, 96, Math.max(8, hx1 - hx0), axisY - 96);
-      c.fillStyle = 'rgba(110, 231, 183, 0.80)';
+      const hcx = (hx0 + hx1) * 0.5;
+      topBand.push({ x: hcx, hw: 58 });
+      c.fillStyle = 'rgba(110, 231, 183, 0.82)';
       c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
       c.textAlign = 'center';
-      c.fillText('HABITABLE ZONE', (hx0 + hx1) * 0.5, 102);
+      c.fillText('HABITABLE ZONE', hcx, 98);
     }
     if (tel.snow_line_au > aMin * 1.1 && tel.snow_line_au < aMax * 0.92) {
       const sx = toX(tel.snow_line_au);
@@ -1418,10 +1657,37 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
       c.lineTo(sx, axisY);
       c.stroke();
       c.restore();
-      c.fillStyle = 'rgba(142, 200, 255, 0.75)';
+      const sRowY = topBand.some((l) => Math.abs(l.x - sx) < l.hw + 52) ? 114 : 98;
+      topBand.push({ x: sx, hw: 52 });
+      c.fillStyle = 'rgba(142, 200, 255, 0.78)';
       c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
       c.textAlign = 'center';
-      c.fillText('H₂O SNOW LINE', sx, 102);
+      c.fillText('H₂O SNOW LINE', sx, sRowY);
+    }
+
+    // Early-Epoch Protoplanetary Gas & Pebble Nebula Band on Poster too!
+    const gasFrac = Math.max(0, Math.min(1, tel.gas_fraction || 0));
+    if (gasFrac > 0.04) {
+      const nebAlpha = Math.pow(gasFrac, 0.72);
+      const nebX0 = padL - 10;
+      const nebX1 = W - padR + 10;
+      const nebW = nebX1 - nebX0;
+      const snowNorm = Math.max(0.08, Math.min(0.88, (toX(tel.snow_line_au || 2.8) - nebX0) / nebW));
+      const bandH = 88 * (0.45 + 0.55 * nebAlpha);
+      const nebGrad = c.createLinearGradient(nebX0, 0, nebX1, 0);
+      nebGrad.addColorStop(0.0, `rgba(255, 198, 122, ${(0.22 * nebAlpha).toFixed(3)})`);
+      nebGrad.addColorStop(snowNorm, `rgba(148, 212, 255, ${(0.20 * nebAlpha).toFixed(3)})`);
+      nebGrad.addColorStop(1.0, `rgba(74, 118, 210, ${(0.04 * nebAlpha).toFixed(3)})`);
+      c.save();
+      c.beginPath();
+      c.moveTo(nebX0, cy - bandH * 0.35);
+      c.quadraticCurveTo(nebX0 + nebW * 0.48, cy - bandH * 0.75, nebX1, cy - bandH * 1.1);
+      c.lineTo(nebX1, cy + bandH * 1.1);
+      c.quadraticCurveTo(nebX0 + nebW * 0.48, cy + bandH * 0.75, nebX0, cy + bandH * 0.35);
+      c.closePath();
+      c.fillStyle = nebGrad;
+      c.fill();
+      c.restore();
     }
 
     // Belts
@@ -1442,17 +1708,22 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
         const s0 = bi * 97 + rIdx * 13.37;
         const rx = bx0 + hash01(s0) * bw;
         const v = hash01(s0 + 1.9) + hash01(s0 + 4.3) - 1.0;
-        const ry = cy + v * 110;
+        const ry = cy + v * 96;
         const rad = 1.1 + hash01(s0 + 7.1) * 2.2;
         c.fillStyle = isIcy ? 'rgba(186, 224, 255, 0.62)' : 'rgba(218, 192, 160, 0.62)';
         c.beginPath();
         c.arc(rx, ry, rad, 0, Math.PI * 2);
         c.fill();
       }
-      c.fillStyle = isIcy ? 'rgba(166, 214, 255, 0.72)' : 'rgba(228, 198, 162, 0.72)';
-      c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
-      c.textAlign = 'center';
-      c.fillText(belt.label.toUpperCase(), bx0 + bw * 0.5, 126);
+      const bcx = bx0 + bw * 0.5;
+      const bHw = belt.label.length * 3.8 + 12;
+      if (!topBand.some((l) => Math.abs(l.x - bcx) < l.hw + bHw)) {
+        topBand.push({ x: bcx, hw: bHw });
+        c.fillStyle = isIcy ? 'rgba(166, 214, 255, 0.72)' : 'rgba(228, 198, 162, 0.72)';
+        c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+        c.textAlign = 'center';
+        c.fillText(belt.label.toUpperCase(), bcx, 122);
+      }
     }
 
     // Glowing Host Star Limb
@@ -1496,32 +1767,42 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
       c.moveTo(tx, axisY - 4);
       c.lineTo(tx, axisY + 5);
       c.stroke();
-      c.fillText(tk === 1 ? '1 AU' : tk >= 10 ? `${tk} AU` : `${tk} AU`, tx, axisY + 9);
+      c.fillText(`${tk} AU`, tx, axisY + 9);
     }
 
-    // Optional Solar System Ghost Markers on Poster too!
+    // Optional Solar System Ghost Markers in a dedicated uncluttered band (y = 142)
     if (showSolarRef) {
       c.save();
+      const refUsed = [];
       for (const ref of SOLAR_SYSTEM_REF) {
         if (ref.a < aMin * 1.04 || ref.a > aMax * 0.96) continue;
         const rx = toX(ref.a);
-        c.strokeStyle = 'rgba(255, 224, 162, 0.36)';
+        c.strokeStyle = 'rgba(255, 224, 162, 0.32)';
         c.setLineDash([4, 4]);
         c.beginPath();
-        c.moveTo(rx, 150);
+        c.moveTo(rx, 158);
         c.lineTo(rx, axisY);
         c.stroke();
         c.setLineDash([]);
-        c.fillStyle = 'rgba(255, 224, 162, 0.76)';
-        c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
-        c.fillText(ref.name, rx, 134);
+        if (!refUsed.some((ux) => Math.abs(ux - rx) < 44)) {
+          refUsed.push(rx);
+          c.fillStyle = 'rgba(255, 224, 162, 0.78)';
+          c.font = '600 10.5px -apple-system, BlinkMacSystemFont, sans-serif';
+          c.fillText(ref.name, rx, 142);
+        }
       }
       c.restore();
     }
 
-    // Planets at poster scale (2.5x)
+    // Planets at poster scale (or emerging protoplanets in early epochs!)
     let majors = (tel.chart_bodies || []).filter((b) => b.mass_me >= 0.12);
-    if (majors.length > 14) {
+    if (majors.length === 0) {
+      majors = (tel.chart_bodies || [])
+        .filter((b) => b.mass_me >= 0.02)
+        .toSorted((a, b) => b.mass_me - a.mass_me)
+        .slice(0, 12)
+        .toSorted((a, b) => a.semi_major_axis_au - b.semi_major_axis_au);
+    } else if (majors.length > 14) {
       majors = majors
         .toSorted((a, b) => b.mass_me - a.mass_me)
         .slice(0, 14)
@@ -1530,46 +1811,94 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     const items = majors.map((b) => {
       const re = Math.max(0.35, b.radius_re || 0.7);
       const rBase =
-        re <= 2.2 ? 4.8 + 2.6 * re : re <= 5.5 ? 10.5 + 1.4 * (re - 2.2) : 15.2 + 5.6 * Math.min(1, (re - 5.5) / 6.5);
-      const rPx = Math.max(11, Math.min(48, rBase * 2.35));
-      const hasRings = (b.has_rings || 0) > 0.22 && rPx >= 18;
-      const span = hasRings ? rPx * 1.52 : rPx;
+        re <= 2.2
+          ? 4.8 + 2.6 * re
+          : re <= 5.5
+            ? 10.5 + 1.4 * (re - 2.2)
+            : 15.2 + 5.6 * Math.min(1, (re - 5.5) / 6.5);
+      const rPx = Math.max(9, Math.min(46, rBase * 2.3));
+      const hasRings =
+        ((b.has_rings || 0) > 0.22 && rPx >= 18) || ((b.synestia_strength || 0) > 0.12 && rPx >= 14);
+      const span = hasRings ? rPx * 1.95 : rPx;
       const trueX = toX(b.semi_major_axis_au);
-      return { body: b, r: rPx, span, trueX, x: trueX, y: cy };
+      return {
+        body: b,
+        r: rPx,
+        span,
+        trueX,
+        x: Math.max(padL + span, Math.min(W - padR - span, trueX)),
+        y: cy,
+      };
     });
-    for (let iter = 0; iter < 12; iter++) {
-      for (let i = 0; i < items.length - 1; i++) {
-        const a = items[i];
-        const b = items[i + 1];
-        const minGap = a.span + b.span + 16;
-        const dx = b.x - a.x;
-        if (dx < minGap) {
-          const push = (minGap - dx) * 0.5;
-          a.x = Math.max(padL + a.span, a.x - push);
-          b.x = Math.min(W - padR - b.span, b.x + push);
+    // 2-pass monotonic overlap sweep for poster
+    for (let i = 1; i < items.length; i++) {
+      const minX = items[i - 1].x + items[i - 1].span + items[i].span + 16;
+      if (items[i].x < minX) items[i].x = minX;
+    }
+    if (items.length > 0) {
+      const last = items[items.length - 1];
+      const maxLast = W - padR - last.span;
+      if (last.x > maxLast) {
+        last.x = maxLast;
+        for (let i = items.length - 2; i >= 0; i--) {
+          const maxX = items[i + 1].x - items[i + 1].span - items[i].span - 16;
+          if (items[i].x > maxX) items[i].x = Math.max(padL + items[i].span, maxX);
         }
       }
     }
+
+    // 3-tier staggered caption lanes so dense TRAPPIST-1 / compact chains NEVER collide on the PNG!
+    const tierY = [328, 366, 404];
+    const tierRight = [-Infinity, -Infinity, -Infinity];
     for (const item of items) {
       const { body: b, x, y, r, trueX } = item;
-      c.strokeStyle = 'rgba(199, 210, 254, 0.24)';
+      c.strokeStyle = 'rgba(199, 210, 254, 0.22)';
       c.lineWidth = 1.2;
       c.beginPath();
       c.moveTo(x, y + r + 6);
       c.lineTo(trueX, axisY - 2);
       c.stroke();
-      drawPlanetSphereOn(c, x, y, r, b);
-      drawMoonsOn(c, x, y, r, b.moons, false, 1.9);
+      drawPlanetSphereOn(c, x, y, r, b, gasFrac);
+      drawMoonsOn(c, x, y, r, b.moons, false, 1.85);
 
-      // Planet name, distance & mass caption
+      const subText = `${formatAuLabel(b.semi_major_axis_au)} · ${formatMass(b.mass_me, b.mass_mj)}`;
+      c.font = '600 12.5px -apple-system, BlinkMacSystemFont, sans-serif';
+      const w1 = c.measureText(b.label).width;
+      c.font = '500 11px -apple-system, BlinkMacSystemFont, sans-serif';
+      const w2 = c.measureText(subText).width;
+      const capW = Math.max(w1, w2) + 14;
+      const capX = Math.max(padL + capW * 0.5, Math.min(W - padR - capW * 0.5, x));
+
+      let chosenTier = 0;
+      for (let tIdx = 0; tIdx < tierY.length; tIdx++) {
+        if (capX - capW * 0.5 >= tierRight[tIdx] + 6 && tierY[tIdx] >= y + r + 10) {
+          chosenTier = tIdx;
+          break;
+        }
+        if (tIdx === tierY.length - 1) {
+          // Pick tier with smallest overlap
+          chosenTier = tierRight.indexOf(Math.min(...tierRight));
+        }
+      }
+      const cyLbl = Math.max(y + r + 12, tierY[chosenTier]);
+      tierRight[chosenTier] = Math.max(tierRight[chosenTier], capX + capW * 0.5);
+
+      if (chosenTier > 0) {
+        c.strokeStyle = 'rgba(199, 210, 254, 0.30)';
+        c.lineWidth = 1;
+        c.beginPath();
+        c.moveTo(x, y + r + 6);
+        c.lineTo(capX, cyLbl - 3);
+        c.stroke();
+      }
       c.textAlign = 'center';
       c.textBaseline = 'top';
       c.fillStyle = '#f4f7ff';
       c.font = '600 12.5px -apple-system, BlinkMacSystemFont, sans-serif';
-      c.fillText(b.label, x, y + r + 14);
+      c.fillText(b.label, capX, cyLbl);
       c.fillStyle = 'rgba(199, 210, 254, 0.80)';
       c.font = '500 11px -apple-system, BlinkMacSystemFont, sans-serif';
-      c.fillText(`${formatAuLabel(b.semi_major_axis_au)} · ${formatMass(b.mass_me, b.mass_mj)}`, x, y + r + 31);
+      c.fillText(subText, capX, cyLbl + 16);
     }
 
     // Footer bar
@@ -1581,32 +1910,50 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     c.fillText(
       `${tel.planet_count || majors.length} planets · ${totalMoons} moons · ${(tel.belts || []).length} belts · ${tel.total_impacts || 0} impacts`,
       42,
-      H - 22,
+      H - 20,
     );
     c.textAlign = 'right';
     c.fillStyle = 'rgba(122, 162, 247, 0.84)';
-    c.fillText('accreto.tre.systems', W - 42, H - 22);
+    c.fillText('accreto.tre.systems', W - 42, H - 20);
 
     const safeSc = String(tel.scenario || 'system').replace(/[^a-z0-9-]+/gi, '-');
     const ageStr = (tel.age_myr || 0).toFixed(1).replace('.', '_');
-    off.toBlob((blob) => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `accreto-${safeSc}-${ageStr}Myr.png`;
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-    }, 'image/png');
-    return true;
+    return new Promise((resolve) => {
+      try {
+        off.toBlob((blob) => {
+          try {
+            if (!blob) {
+              resolve(false);
+              return;
+            }
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `accreto-${safeSc}-${ageStr}Myr.png`;
+            document.body.append(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
+            resolve(true);
+          } finally {
+            off.width = 0;
+            off.height = 0;
+            exportingPoster = false;
+          }
+        }, 'image/png');
+      } catch {
+        off.width = 0;
+        off.height = 0;
+        exportingPoster = false;
+        resolve(false);
+      }
+    });
   };
 
   return { draw, setSolarRef, exportPoster };
 }
 
-async function checkWebGPUSupport() {
+function checkWebGPUSupport() {
   const ua = navigator.userAgent || '';
   if (/\b(FxiOS|CriOS|EdgiOS)\b/i.test(ua)) {
     throw new Error(
@@ -1616,28 +1963,18 @@ async function checkWebGPUSupport() {
   if (!navigator.gpu) {
     throw new Error('navigator.gpu is not available in this browser.');
   }
-  const adapter = await navigator.gpu.requestAdapter().catch(() => null);
-  if (!adapter) {
-    throw new Error('No compatible WebGPU adapter was returned by the graphics driver.');
-  }
 }
 
 function createToast() {
   const el = document.getElementById('status-toast');
   let hideTimer = null;
-  let cleanupTimer = null;
   return (text) => {
     if (!el) return;
     clearTimeout(hideTimer);
-    clearTimeout(cleanupTimer);
     el.textContent = text;
-    el.hidden = false;
     requestAnimationFrame(() => el.classList.add('show'));
     hideTimer = setTimeout(() => {
       el.classList.remove('show');
-      cleanupTimer = setTimeout(() => {
-        el.hidden = true;
-      }, 220);
     }, 1750);
   };
 }
@@ -1662,10 +1999,17 @@ function showErrorOverlay(title, message, detail) {
     }
   }
   banner.hidden = false;
-  const controls = document.getElementById('controls');
-  const canvas = document.getElementById('gpu-canvas');
-  if (controls) controls.inert = true;
-  if (canvas) canvas.inert = true;
+  for (const id of [
+    'controls',
+    'gpu-canvas',
+    'system-lineup',
+    'inspector-card',
+    'chart-card',
+    'encounter-pill',
+  ]) {
+    const el = document.getElementById(id);
+    if (el) el.inert = true;
+  }
   document.getElementById('error-reload')?.focus();
 }
 
@@ -1766,6 +2110,7 @@ function setupControlPanel(onOpenStateChange) {
     if (!moved && Math.hypot(dx, dy) > 4) moved = true;
     if (!moved) return;
     moveTo(baseLeft + dx, baseTop + dy);
+    document.body.classList.add('panel-dragged');
     clampIntoView();
   });
 
@@ -1879,16 +2224,23 @@ function setupInfoButtons(panelCtrl) {
   let openBtn = null;
 
   const close = () => {
-    if (openBtn) openBtn.setAttribute('aria-expanded', 'false');
+    if (openBtn) {
+      openBtn.setAttribute('aria-expanded', 'false');
+      openBtn.removeAttribute('aria-describedby');
+    }
     openBtn = null;
     pop.hidden = true;
   };
 
   const open = (btn) => {
-    if (openBtn && openBtn !== btn) openBtn.setAttribute('aria-expanded', 'false');
+    if (openBtn && openBtn !== btn) {
+      openBtn.setAttribute('aria-expanded', 'false');
+      openBtn.removeAttribute('aria-describedby');
+    }
     pop.textContent = btn.dataset.info || '';
     pop.hidden = false;
     btn.setAttribute('aria-expanded', 'true');
+    btn.setAttribute('aria-describedby', 'info-popover');
     openBtn = btn;
 
     pop.style.left = '0px';
@@ -1922,6 +2274,21 @@ function setupInfoButtons(panelCtrl) {
     pop.style.top = `${top}px`;
   };
 
+  const bindInfoClick = (btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (openBtn === btn) {
+        close();
+      } else {
+        open(btn);
+      }
+    });
+  };
+
+  for (const existingBtn of document.querySelectorAll('.info[data-info]')) {
+    bindInfoClick(existingBtn);
+  }
+
   for (const [id, text] of Object.entries(INFO)) {
     const ctrl = document.getElementById(id);
     const row = ctrl && ctrl.closest('.control');
@@ -1935,14 +2302,7 @@ function setupInfoButtons(panelCtrl) {
     btn.setAttribute('aria-expanded', 'false');
     btn.setAttribute('aria-label', `About ${label.textContent.trim()}`);
     label.insertAdjacentElement('afterend', btn);
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (openBtn === btn) {
-        close();
-      } else {
-        open(btn);
-      }
-    });
+    bindInfoClick(btn);
   }
 
   document.addEventListener('pointerdown', (e) => {
@@ -2116,287 +2476,7 @@ function createMassChart(canvasEl, onPickBodyId) {
     }
   });
 
-  const setSolarRef = (enabled) => {
-    showSolarRef = Boolean(enabled);
-    if (lastTel) draw(lastTel);
-  };
-
-  /** Export a publication-grade 1600x540 dark-space Solar System Portrait PNG! */
-  const exportPoster = (telOverride) => {
-    const tel = telOverride || lastTel;
-    if (!tel) return false;
-    const W = 1600;
-    const H = 540;
-    const off = document.createElement('canvas');
-    off.width = W;
-    off.height = H;
-    const c = off.getContext('2d');
-    if (!c) return false;
-
-    const starPal = starPaletteForTemp(tel.star_temp_k || 5780);
-    // Deep obsidian + warm-to-sapphire cosmic nebula backdrop
-    c.fillStyle = '#03050c';
-    c.fillRect(0, 0, W, H);
-    const bgGrad = c.createLinearGradient(0, 0, W, 0);
-    bgGrad.addColorStop(0.0, starPal.wash);
-    bgGrad.addColorStop(0.22, 'rgba(68, 36, 72, 0.24)');
-    bgGrad.addColorStop(0.60, 'rgba(20, 28, 68, 0.26)');
-    bgGrad.addColorStop(1.0, 'rgba(10, 30, 74, 0.34)');
-    c.fillStyle = bgGrad;
-    c.fillRect(0, 0, W, H);
-
-    // Rich starfield
-    for (let i = 0; i < 320; i++) {
-      const sx = hash01(i * 3.17 + 1.1) * W;
-      const sy = hash01(i * 5.91 + 2.3) * H;
-      const sr = 0.5 + hash01(i * 7.13) * 1.4;
-      const sa = 0.14 + hash01(i * 11.7) * 0.55;
-      c.fillStyle = i % 5 === 0 ? `rgba(182, 218, 255, ${sa})` : `rgba(255, 246, 232, ${sa})`;
-      c.beginPath();
-      c.arc(sx, sy, sr, 0, Math.PI * 2);
-      c.fill();
-    }
-
-    const padL = 135;
-    const padR = 64;
-    const plotW = W - padL - padR;
-    const cy = 278;
-    const axisY = 434;
-    const isUltraCool = (tel.star_mass_solar || 1.0) < 0.2;
-    const isMdwarf = !isUltraCool && (tel.star_mass_solar || 1.0) < 0.6;
-    const aMin = isUltraCool ? 0.012 : isMdwarf ? 0.022 : 0.035;
-    const aMax = isUltraCool ? 8.0 : isMdwarf ? 24.0 : 48.0;
-    const logMin = Math.log10(aMin);
-    const logMax = Math.log10(aMax);
-    const toX = (a) =>
-      padL + ((Math.log10(Math.max(aMin, Math.min(aMax, a))) - logMin) / (logMax - logMin)) * plotW;
-
-    // Header
-    c.fillStyle = '#f4f7ff';
-    c.font = '700 22px -apple-system, BlinkMacSystemFont, sans-serif';
-    c.textAlign = 'left';
-    c.textBaseline = 'top';
-    c.fillText(`ACCRETO  ·  ${tel.scenario_label || 'Solar System Analog'}`, 42, 28);
-    c.fillStyle = 'rgba(199, 210, 254, 0.78)';
-    c.font = '500 13px -apple-system, BlinkMacSystemFont, sans-serif';
-    c.fillText(
-      `Epoch ${tel.epoch_label}  ·  ${formatAge(tel.age_myr || 0)}  ·  Host Star ${(tel.star_mass_solar || 1).toFixed(2)} M☉ (${Math.round(tel.star_temp_k || 5778)} K)  ·  Seed ${tel.seed_str || ''}`,
-      42,
-      58,
-    );
-
-    // HZ + Snow Line
-    if (tel.hz_inner_au > 0 && tel.hz_outer_au > tel.hz_inner_au) {
-      const hx0 = toX(tel.hz_inner_au);
-      const hx1 = toX(tel.hz_outer_au);
-      const hzGrad = c.createLinearGradient(0, 96, 0, axisY);
-      hzGrad.addColorStop(0.0, 'rgba(110, 231, 183, 0.02)');
-      hzGrad.addColorStop(0.5, 'rgba(110, 231, 183, 0.14)');
-      hzGrad.addColorStop(1.0, 'rgba(110, 231, 183, 0.02)');
-      c.fillStyle = hzGrad;
-      c.fillRect(hx0, 96, Math.max(8, hx1 - hx0), axisY - 96);
-      c.fillStyle = 'rgba(110, 231, 183, 0.80)';
-      c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
-      c.textAlign = 'center';
-      c.fillText('HABITABLE ZONE', (hx0 + hx1) * 0.5, 102);
-    }
-    if (tel.snow_line_au > aMin * 1.1 && tel.snow_line_au < aMax * 0.92) {
-      const sx = toX(tel.snow_line_au);
-      c.save();
-      c.strokeStyle = 'rgba(142, 200, 255, 0.42)';
-      c.setLineDash([5, 5]);
-      c.lineWidth = 1.4;
-      c.beginPath();
-      c.moveTo(sx, 118);
-      c.lineTo(sx, axisY);
-      c.stroke();
-      c.restore();
-      c.fillStyle = 'rgba(142, 200, 255, 0.75)';
-      c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
-      c.textAlign = 'center';
-      c.fillText('H₂O SNOW LINE', sx, 102);
-    }
-
-    // Belts
-    for (let bi = 0; bi < (tel.belts || []).length; bi++) {
-      const belt = tel.belts[bi];
-      const bx0 = toX(belt.inner_au);
-      const bx1 = toX(belt.outer_au);
-      const bw = Math.max(24, bx1 - bx0);
-      const isIcy = belt.icy_frac > 0.32 || belt.label.includes('Kuiper');
-      const rgb = isIcy ? '138, 202, 255' : '226, 180, 128';
-      const bGrad = c.createLinearGradient(bx0, 0, bx0 + bw, 0);
-      bGrad.addColorStop(0, `rgba(${rgb}, 0)`);
-      bGrad.addColorStop(0.5, `rgba(${rgb}, 0.11)`);
-      bGrad.addColorStop(1, `rgba(${rgb}, 0)`);
-      c.fillStyle = bGrad;
-      c.fillRect(bx0, 124, bw, axisY - 134);
-      for (let rIdx = 0; rIdx < 90; rIdx++) {
-        const s0 = bi * 97 + rIdx * 13.37;
-        const rx = bx0 + hash01(s0) * bw;
-        const v = hash01(s0 + 1.9) + hash01(s0 + 4.3) - 1.0;
-        const ry = cy + v * 110;
-        const rad = 1.1 + hash01(s0 + 7.1) * 2.2;
-        c.fillStyle = isIcy ? 'rgba(186, 224, 255, 0.62)' : 'rgba(218, 192, 160, 0.62)';
-        c.beginPath();
-        c.arc(rx, ry, rad, 0, Math.PI * 2);
-        c.fill();
-      }
-      c.fillStyle = isIcy ? 'rgba(166, 214, 255, 0.72)' : 'rgba(228, 198, 162, 0.72)';
-      c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
-      c.textAlign = 'center';
-      c.fillText(belt.label.toUpperCase(), bx0 + bw * 0.5, 126);
-    }
-
-    // Glowing Host Star Limb
-    const starR = 235;
-    const starCx = -starR * 0.68 + 26;
-    const corona = c.createRadialGradient(starCx, cy, starR * 0.82, starCx, cy, starR * 1.58);
-    corona.addColorStop(0.0, starPal.corona);
-    corona.addColorStop(0.6, 'rgba(255, 160, 60, 0.08)');
-    corona.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-    c.fillStyle = corona;
-    c.fillRect(0, 0, 320, H);
-    const disc = c.createRadialGradient(starCx - 20, cy, 30, starCx, cy, starR);
-    disc.addColorStop(0.0, starPal.core);
-    disc.addColorStop(0.72, starPal.mid);
-    disc.addColorStop(0.95, starPal.limb);
-    disc.addColorStop(1.0, 'rgba(255, 130, 30, 0)');
-    c.fillStyle = disc;
-    c.beginPath();
-    c.arc(starCx, cy, starR, 0, Math.PI * 2);
-    c.fill();
-
-    // Logarithmic baseline & ticks
-    c.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-    c.lineWidth = 1.4;
-    c.beginPath();
-    c.moveTo(padL - 12, axisY);
-    c.lineTo(W - padR + 12, axisY);
-    c.stroke();
-    const ticks = isUltraCool
-      ? [0.02, 0.05, 0.1, 0.3, 1, 3]
-      : isMdwarf
-        ? [0.03, 0.1, 0.3, 1, 3, 10]
-        : [0.05, 0.1, 0.3, 1, 3, 10, 30];
-    c.font = '500 12px -apple-system, BlinkMacSystemFont, sans-serif';
-    c.fillStyle = 'rgba(199, 210, 254, 0.56)';
-    c.textAlign = 'center';
-    c.textBaseline = 'top';
-    for (const tk of ticks) {
-      const tx = toX(tk);
-      c.beginPath();
-      c.moveTo(tx, axisY - 4);
-      c.lineTo(tx, axisY + 5);
-      c.stroke();
-      c.fillText(tk === 1 ? '1 AU' : tk >= 10 ? `${tk} AU` : `${tk} AU`, tx, axisY + 9);
-    }
-
-    // Optional Solar System Ghost Markers on Poster too!
-    if (showSolarRef) {
-      c.save();
-      for (const ref of SOLAR_SYSTEM_REF) {
-        if (ref.a < aMin * 1.04 || ref.a > aMax * 0.96) continue;
-        const rx = toX(ref.a);
-        c.strokeStyle = 'rgba(255, 224, 162, 0.36)';
-        c.setLineDash([4, 4]);
-        c.beginPath();
-        c.moveTo(rx, 150);
-        c.lineTo(rx, axisY);
-        c.stroke();
-        c.setLineDash([]);
-        c.fillStyle = 'rgba(255, 224, 162, 0.76)';
-        c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
-        c.fillText(ref.name, rx, 134);
-      }
-      c.restore();
-    }
-
-    // Planets at poster scale (2.5x)
-    let majors = (tel.chart_bodies || []).filter((b) => b.mass_me >= 0.12);
-    if (majors.length > 14) {
-      majors = majors
-        .toSorted((a, b) => b.mass_me - a.mass_me)
-        .slice(0, 14)
-        .toSorted((a, b) => a.semi_major_axis_au - b.semi_major_axis_au);
-    }
-    const items = majors.map((b) => {
-      const re = Math.max(0.35, b.radius_re || 0.7);
-      const rBase =
-        re <= 2.2 ? 4.8 + 2.6 * re : re <= 5.5 ? 10.5 + 1.4 * (re - 2.2) : 15.2 + 5.6 * Math.min(1, (re - 5.5) / 6.5);
-      const rPx = Math.max(11, Math.min(48, rBase * 2.35));
-      const hasRings = (b.has_rings || 0) > 0.22 && rPx >= 18;
-      const span = hasRings ? rPx * 1.52 : rPx;
-      const trueX = toX(b.semi_major_axis_au);
-      return { body: b, r: rPx, span, trueX, x: trueX, y: cy };
-    });
-    for (let iter = 0; iter < 12; iter++) {
-      for (let i = 0; i < items.length - 1; i++) {
-        const a = items[i];
-        const b = items[i + 1];
-        const minGap = a.span + b.span + 16;
-        const dx = b.x - a.x;
-        if (dx < minGap) {
-          const push = (minGap - dx) * 0.5;
-          a.x = Math.max(padL + a.span, a.x - push);
-          b.x = Math.min(W - padR - b.span, b.x + push);
-        }
-      }
-    }
-    for (const item of items) {
-      const { body: b, x, y, r, trueX } = item;
-      c.strokeStyle = 'rgba(199, 210, 254, 0.24)';
-      c.lineWidth = 1.2;
-      c.beginPath();
-      c.moveTo(x, y + r + 6);
-      c.lineTo(trueX, axisY - 2);
-      c.stroke();
-      drawPlanetSphereOn(c, x, y, r, b);
-      drawMoonsOn(c, x, y, r, b.moons, false, 1.9);
-
-      // Planet name, distance & mass caption
-      c.textAlign = 'center';
-      c.textBaseline = 'top';
-      c.fillStyle = '#f4f7ff';
-      c.font = '600 12.5px -apple-system, BlinkMacSystemFont, sans-serif';
-      c.fillText(b.label, x, y + r + 14);
-      c.fillStyle = 'rgba(199, 210, 254, 0.80)';
-      c.font = '500 11px -apple-system, BlinkMacSystemFont, sans-serif';
-      c.fillText(`${formatAuLabel(b.semi_major_axis_au)} · ${formatMass(b.mass_me, b.mass_mj)}`, x, y + r + 31);
-    }
-
-    // Footer bar
-    const totalMoons = majors.reduce((acc, b) => acc + (b.moons?.length || 0), 0);
-    c.fillStyle = 'rgba(199, 210, 254, 0.58)';
-    c.font = '500 12px -apple-system, BlinkMacSystemFont, sans-serif';
-    c.textAlign = 'left';
-    c.textBaseline = 'bottom';
-    c.fillText(
-      `${tel.planet_count || majors.length} planets · ${totalMoons} moons · ${(tel.belts || []).length} belts · ${tel.total_impacts || 0} impacts`,
-      42,
-      H - 22,
-    );
-    c.textAlign = 'right';
-    c.fillStyle = 'rgba(122, 162, 247, 0.84)';
-    c.fillText('accreto.tre.systems', W - 42, H - 22);
-
-    const safeSc = String(tel.scenario || 'system').replace(/[^a-z0-9-]+/gi, '-');
-    const ageStr = (tel.age_myr || 0).toFixed(1).replace('.', '_');
-    off.toBlob((blob) => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `accreto-${safeSc}-${ageStr}Myr.png`;
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-    }, 'image/png');
-    return true;
-  };
-
-  return { draw, setSolarRef, exportPoster };
+  return { draw };
 }
 
 async function boot() {
@@ -2411,39 +2491,75 @@ async function boot() {
   let app = null;
   let rafId = null;
   let halted = false;
+  let resizeObserver = null;
+  const sessionAbort = new AbortController();
+  const { signal } = sessionAbort;
 
   const haltSession = (title, message, detail) => {
     if (halted) return;
     halted = true;
+    sessionAbort.abort();
+    if (resizeObserver) {
+      resizeObserver.disconnect();
+      resizeObserver = null;
+    }
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
     }
+    if (app) {
+      try {
+        app.free();
+      } catch {
+        // ignore double-free on lost GPU device
+      }
+      app = null;
+    }
     showErrorOverlay(title, message, detail);
   };
 
-  window.addEventListener('accreto-device-lost', (ev) => {
-    haltSession(
-      'Graphics session interrupted',
-      'The browser WebGPU device was reset or lost. Reload to restart the simulation.',
-      ev.detail || '',
-    );
-  });
+  window.addEventListener(
+    'accreto-device-lost',
+    (ev) => {
+      haltSession(
+        'Graphics session interrupted',
+        'The browser WebGPU device was reset or lost. Reload to restart the simulation.',
+        ev.detail || '',
+      );
+    },
+    { signal },
+  );
 
-  window.addEventListener('accreto-gpu-error', (ev) => {
-    console.error('WebGPU uncaptured error:', ev.detail);
-  });
+  window.addEventListener(
+    'accreto-gpu-error',
+    (ev) => {
+      console.error('WebGPU uncaptured error:', ev.detail);
+    },
+    { signal },
+  );
 
   try {
-    await checkWebGPUSupport();
+    checkWebGPUSupport();
     await init({ module_or_path: './pkg/accreto_bg.wasm' });
 
-    const syncCanvasBackingSize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const MAX_GPU_PIXELS = 4_200_000;
+    const computeBackingSize = () => {
       const rect = canvas.getBoundingClientRect();
+      const cssW = Math.max(1, rect.width || window.innerWidth);
+      const cssH = Math.max(1, rect.height || window.innerHeight);
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rawPixels = cssW * cssH * dpr * dpr;
+      if (rawPixels > MAX_GPU_PIXELS) {
+        dpr *= Math.sqrt(MAX_GPU_PIXELS / rawPixels);
+      }
       const maxDim = app ? app.max_texture_dim() : 8192;
-      const w = Math.max(1, Math.min(maxDim, Math.round((rect.width || window.innerWidth) * dpr)));
-      const h = Math.max(1, Math.min(maxDim, Math.round((rect.height || window.innerHeight) * dpr)));
+      const w = Math.max(1, Math.min(maxDim, Math.round(cssW * dpr)));
+      const h = Math.max(1, Math.min(maxDim, Math.round(cssH * dpr)));
+      return { w, h };
+    };
+
+    let pendingResize = null;
+    const applyCanvasSize = (w, h) => {
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
@@ -2451,23 +2567,29 @@ async function boot() {
       if (app) app.resize(w, h);
     };
 
-    syncCanvasBackingSize();
+    const initialSize = computeBackingSize();
+    applyCanvasSize(initialSize.w, initialSize.h);
     app = await AccretoApp.create(canvas);
-    syncCanvasBackingSize();
+    const postBootSize = computeBackingSize();
+    applyCanvasSize(postBootSize.w, postBootSize.h);
 
-    const resizeObserver = new ResizeObserver(() => syncCanvasBackingSize());
+    const scheduleCanvasResize = () => {
+      pendingResize = computeBackingSize();
+    };
+    resizeObserver = new ResizeObserver(scheduleCanvasResize);
     resizeObserver.observe(canvas);
-    window.addEventListener('resize', syncCanvasBackingSize);
     if (window.matchMedia) {
       const bindDprWatch = () => {
+        if (halted) return;
         const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
         mq.addEventListener(
           'change',
           () => {
-            syncCanvasBackingSize();
+            if (halted) return;
+            scheduleCanvasResize();
             bindDprWatch();
           },
-          { once: true },
+          { once: true, signal },
         );
       };
       bindDprWatch();
@@ -2490,6 +2612,8 @@ async function boot() {
     const speedReadout = document.getElementById('speed-readout');
     const viewSelect = document.getElementById('view-select');
     const applyReseedBtn = document.getElementById('apply-reseed-btn');
+    const applyReseedWrap = document.getElementById('apply-reseed-wrap');
+    const physicsDirtyDot = document.getElementById('physics-dirty-dot');
 
     const starMassSlider = document.getElementById('star-mass-slider');
     const starMassReadout = document.getElementById('star-mass-readout');
@@ -2511,18 +2635,31 @@ async function boot() {
     const toggleChart = document.getElementById('toggle-chart');
     const toggleClock = document.getElementById('toggle-clock');
     const toggleLineup = document.getElementById('toggle-lineup');
-    const toggleSolarRef = document.getElementById('toggle-solar-ref');
     const lineupRefBtn = document.getElementById('lineup-ref-btn');
     const btnRoguePlanet = document.getElementById('btn-rogue-planet');
     const btnStarFlyby = document.getElementById('btn-star-flyby');
+    const encounterPill = document.getElementById('encounter-pill');
+    const encounterDot = document.getElementById('encounter-dot');
+    const encounterText = document.getElementById('encounter-text');
+    const encounterFollowBtn = document.getElementById('encounter-follow-btn');
     const shareSeedBtn = document.getElementById('share-seed-btn');
     const savePosterBtn = document.getElementById('save-poster-btn');
+    const inspMoons3dBtn = document.getElementById('insp-moons-3d-btn');
+    const inspHintEl = document.getElementById('insp-hint');
+    if (inspHintEl && isCoarsePointer()) {
+      inspHintEl.textContent = 'Following · Tap ✕ to release';
+    }
 
     const epochStamp = document.getElementById('epoch-stamp');
     const chartCard = document.getElementById('chart-card');
     const inspectorCard = document.getElementById('inspector-card');
     const systemLineup = document.getElementById('system-lineup');
     const shortcutsPopover = document.getElementById('shortcuts-popover');
+
+    const setPhysicsDirty = (dirty) => {
+      if (applyReseedWrap) applyReseedWrap.hidden = !dirty;
+      if (physicsDirtyDot) physicsDirtyDot.hidden = !dirty;
+    };
 
     let telemetryDirty = true;
     const markTelemetryDirty = () => {
@@ -2535,6 +2672,7 @@ async function boot() {
     const infoCtrl = setupInfoButtons(panelCtrl);
 
     const focusBodyById = (bodyId) => {
+      if (halted || !app) return;
       app.select_body(bodyId);
       if (autopilotToggle) autopilotToggle.checked = app.is_auto_orbit();
       markTelemetryDirty();
@@ -2544,40 +2682,94 @@ async function boot() {
     const lineup = createSystemLineup(
       document.getElementById('lineup-canvas'),
       document.getElementById('lineup-tooltip'),
+      document.getElementById('lineup-live'),
       focusBodyById,
     );
+
+    const setSliderText = (slider, readout, text) => {
+      if (readout) readout.textContent = text;
+      if (slider) slider.setAttribute('aria-valuetext', text);
+    };
 
     const syncConfigSliders = (cfgJson) => {
       try {
         const cfg = JSON.parse(cfgJson);
         starMassSlider.value = cfg.star_mass_solar.toFixed(2);
-        starMassReadout.textContent = `${cfg.star_mass_solar.toFixed(2)} M☉`;
+        setSliderText(starMassSlider, starMassReadout, `${cfg.star_mass_solar.toFixed(2)} M☉`);
         diskMassSlider.value = cfg.disk_mass_mmsn.toFixed(2);
-        diskMassReadout.textContent = `${cfg.disk_mass_mmsn.toFixed(2)}×`;
+        setSliderText(diskMassSlider, diskMassReadout, `${cfg.disk_mass_mmsn.toFixed(2)}×`);
         metallicitySlider.value = cfg.metallicity.toFixed(2);
-        metallicityReadout.textContent = `${cfg.metallicity.toFixed(2)} Z☉`;
+        setSliderText(metallicitySlider, metallicityReadout, `${cfg.metallicity.toFixed(2)} Z☉`);
         lifetimeSlider.value = cfg.disk_lifetime_myr.toFixed(1);
-        lifetimeReadout.textContent = `${cfg.disk_lifetime_myr.toFixed(1)} Myr`;
+        setSliderText(lifetimeSlider, lifetimeReadout, `${cfg.disk_lifetime_myr.toFixed(1)} Myr`);
         migrationSlider.value = cfg.migration_strength.toFixed(2);
-        migrationReadout.textContent = `${cfg.migration_strength.toFixed(2)}×`;
-        if (applyReseedBtn) applyReseedBtn.hidden = true;
+        setSliderText(migrationSlider, migrationReadout, `${cfg.migration_strength.toFixed(2)}×`);
+        setPhysicsDirty(false);
       } catch {
         // ignore parse error
       }
     };
 
-    syncConfigSliders(app.config_json());
+    const syncPlayPauseUi = () => {
+      if (!app) return;
+      const paused = app.is_paused();
+      playPauseBtn.textContent = paused ? '▶' : '⏸';
+      playPauseBtn.setAttribute('aria-pressed', String(paused));
+      playPauseBtn.setAttribute('aria-label', paused ? 'Resume simulation' : 'Pause simulation');
+    };
 
-    // Apply shareable URL seed/scenario query parameters (?scenario=grand-tack&seed=20260606)
+    const syncAutopilotUi = () => {
+      if (autopilotToggle && app) {
+        autopilotToggle.checked = app.is_auto_orbit();
+      }
+    };
+
+    let scenarioBaseCfg = null;
+    const captureScenarioBase = (cfgJson) => {
+      try {
+        scenarioBaseCfg = JSON.parse(cfgJson);
+      } catch {
+        scenarioBaseCfg = null;
+      }
+    };
+
+    const initCfgJson = app.config_json();
+    captureScenarioBase(initCfgJson);
+    syncConfigSliders(initCfgJson);
+
+    // Apply shareable URL seed/scenario + optional physics query parameters (?scenario=grand-tack&seed=20260606&m=0.80&d=1.40&z=1.50&lt=6.0&mig=1.20)
     try {
       const params = new URLSearchParams(window.location.search);
       const qScenario = params.get('scenario');
       const qSeed = params.get('seed');
-      if (qScenario || qSeed) {
+      const parseNum = (k) => {
+        const raw = params.get(k);
+        if (raw === null || raw === '') return null;
+        const v = Number(raw);
+        return Number.isFinite(v) ? v : null;
+      };
+      const qM = parseNum('m');
+      const qD = parseNum('d');
+      const qZ = parseNum('z');
+      const qLt = parseNum('lt');
+      const qMig = parseNum('mig');
+      const hasCustomPhysics =
+        qM !== null || qD !== null || qZ !== null || qLt !== null || qMig !== null;
+
+      if (qScenario || qSeed || hasCustomPhysics) {
         const targetSc = qScenario || scenarioSelect.value;
-        const cfgJson = app.load_scenario_with_seed(targetSc, qSeed || '');
+        let cfgJson = app.load_scenario_with_seed(targetSc, qSeed || '');
         if (qScenario && [...scenarioSelect.options].some((o) => o.value === qScenario)) {
           scenarioSelect.value = qScenario;
+        }
+        captureScenarioBase(cfgJson);
+        if (hasCustomPhysics) {
+          if (qM !== null) app.set_star_mass(qM);
+          if (qD !== null) app.set_disk_mass(qD);
+          if (qZ !== null) app.set_metallicity(qZ);
+          if (qLt !== null) app.set_disk_lifetime(qLt);
+          if (qMig !== null) app.set_migration_strength(qMig);
+          cfgJson = app.apply_config_keep_seed();
         }
         syncConfigSliders(cfgJson);
         viewSelect.value =
@@ -2591,33 +2783,25 @@ async function boot() {
       console.warn('Invalid URL query parameters:', err);
     }
 
-    // Sync dust slider to exact live GPU particle count (60k)
+    // Sync dust slider to exact live GPU particle count (~60k)
     const liveCount = app.particle_count();
     particlesSlider.value = String(liveCount);
-    particlesReadout.textContent = `${Math.round(liveCount / 1000)}k`;
+    setSliderText(particlesSlider, particlesReadout, `${Math.round(liveCount / 1000)}k`);
 
     // Sync initial speed slider & Rust engine to serene 0.30x default!
-    app.set_speed(DEFAULT_SPEED);
-    speedSlider.value = String(speedToSlider(DEFAULT_SPEED));
-    speedReadout.textContent = formatSpeed(DEFAULT_SPEED);
-
-    const syncPlayPauseUi = () => {
-      const paused = app.is_paused();
-      playPauseBtn.textContent = paused ? '▶' : '⏸';
-      playPauseBtn.setAttribute('aria-pressed', String(paused));
-      playPauseBtn.setAttribute('aria-label', paused ? 'Resume simulation' : 'Pause simulation');
+    let savedSpeedBeforeMoons = null;
+    const setSpeedUi = (spd) => {
+      app.set_speed(spd);
+      speedSlider.value = String(speedToSlider(spd));
+      setSliderText(speedSlider, speedReadout, formatSpeed(spd));
     };
-
-    const syncAutopilotUi = () => {
-      if (autopilotToggle) {
-        autopilotToggle.checked = app.is_auto_orbit();
-      }
-    };
+    setSpeedUi(DEFAULT_SPEED);
 
     // Scenario & Restart
     scenarioSelect.addEventListener('change', () => {
       try {
         const cfgJson = app.set_scenario(scenarioSelect.value);
+        captureScenarioBase(cfgJson);
         syncConfigSliders(cfgJson);
         viewSelect.value =
           scenarioSelect.value === 'compact-super-earths' ||
@@ -2633,16 +2817,24 @@ async function boot() {
       }
     });
 
-    const triggerRestart = (label = 'Nebula reseeded') => {
+    const triggerRestart = (label = 'New seed started') => {
       app.restart();
-      if (applyReseedBtn) applyReseedBtn.hidden = true;
+      setPhysicsDirty(false);
       syncAutopilotUi();
       markTelemetryDirty();
       toast(label);
     };
 
-    restartBtn.addEventListener('click', () => triggerRestart('Scenario restarted'));
-    applyReseedBtn?.addEventListener('click', () => triggerRestart('Applied & reseeded'));
+    const triggerApplyKeepSeed = () => {
+      const cfgJson = app.apply_config_keep_seed();
+      syncConfigSliders(cfgJson);
+      syncAutopilotUi();
+      markTelemetryDirty();
+      toast(`Applied changes (seed ${app.current_seed()})`);
+    };
+
+    restartBtn.addEventListener('click', () => triggerRestart('New seed started'));
+    applyReseedBtn?.addEventListener('click', () => triggerApplyKeepSeed());
 
     // Playback & Speed
     playPauseBtn.addEventListener('click', () => {
@@ -2653,10 +2845,28 @@ async function boot() {
     });
 
     speedSlider.addEventListener('input', () => {
+      savedSpeedBeforeMoons = null;
       const spd = sliderToSpeed(speedSlider.value);
       app.set_speed(spd);
-      speedReadout.textContent = formatSpeed(spd);
+      setSliderText(speedSlider, speedReadout, formatSpeed(spd));
       markTelemetryDirty();
+    });
+
+    inspMoons3dBtn?.addEventListener('click', () => {
+      if (halted || !app) return;
+      const slowFor3d = app.is_paused() || app.speed() < 0.18;
+      if (!slowFor3d) {
+        savedSpeedBeforeMoons = app.speed();
+        setSpeedUi(0.1);
+        markTelemetryDirty();
+        toast('Slowed to 0.10× for 3D moons');
+      } else if (savedSpeedBeforeMoons !== null) {
+        const prev = savedSpeedBeforeMoons;
+        savedSpeedBeforeMoons = null;
+        setSpeedUi(prev);
+        markTelemetryDirty();
+        toast(`Speed restored to ${formatSpeed(prev)}`);
+      }
     });
 
     // Camera group
@@ -2673,46 +2883,58 @@ async function boot() {
       toast(`View: ${VIEW_LABELS[id] || id}`);
     };
 
+    const resetScenarioView = () => {
+      app.reset_view();
+      viewSelect.value =
+        scenarioSelect.value === 'compact-super-earths' ||
+        scenarioSelect.value === 'trappist-resonant'
+          ? 'inner'
+          : 'oblique';
+      syncAutopilotUi();
+      markTelemetryDirty();
+      toast(`View reset: ${VIEW_LABELS[viewSelect.value] || viewSelect.value}`);
+    };
+
     viewSelect.addEventListener('change', () => applyViewPreset(viewSelect.value));
 
     // Nebula & Star sliders
     starMassSlider.addEventListener('input', () => {
       const v = parseFloat(starMassSlider.value);
       app.set_star_mass(v);
-      starMassReadout.textContent = `${v.toFixed(2)} M☉`;
-      if (applyReseedBtn) applyReseedBtn.hidden = false;
+      setSliderText(starMassSlider, starMassReadout, `${v.toFixed(2)} M☉`);
+      setPhysicsDirty(true);
       markTelemetryDirty();
     });
 
     diskMassSlider.addEventListener('input', () => {
       const v = parseFloat(diskMassSlider.value);
       app.set_disk_mass(v);
-      diskMassReadout.textContent = `${v.toFixed(2)}×`;
-      if (applyReseedBtn) applyReseedBtn.hidden = false;
+      setSliderText(diskMassSlider, diskMassReadout, `${v.toFixed(2)}×`);
+      setPhysicsDirty(true);
     });
 
     metallicitySlider.addEventListener('input', () => {
       const v = parseFloat(metallicitySlider.value);
       app.set_metallicity(v);
-      metallicityReadout.textContent = `${v.toFixed(2)} Z☉`;
-      if (applyReseedBtn) applyReseedBtn.hidden = false;
+      setSliderText(metallicitySlider, metallicityReadout, `${v.toFixed(2)} Z☉`);
+      setPhysicsDirty(true);
     });
 
     lifetimeSlider.addEventListener('input', () => {
       const v = parseFloat(lifetimeSlider.value);
       app.set_disk_lifetime(v);
-      lifetimeReadout.textContent = `${v.toFixed(1)} Myr`;
+      setSliderText(lifetimeSlider, lifetimeReadout, `${v.toFixed(1)} Myr`);
     });
 
     migrationSlider.addEventListener('input', () => {
       const v = parseFloat(migrationSlider.value);
       app.set_migration_strength(v);
-      migrationReadout.textContent = `${v.toFixed(2)}×`;
+      setSliderText(migrationSlider, migrationReadout, `${v.toFixed(2)}×`);
     });
 
     particlesSlider.addEventListener('input', () => {
       const v = parseInt(particlesSlider.value, 10);
-      particlesReadout.textContent = `${Math.round(v / 1000)}k`;
+      setSliderText(particlesSlider, particlesReadout, `${Math.round(v / 1000)}k`);
     });
 
     particlesSlider.addEventListener('change', () => {
@@ -2740,6 +2962,7 @@ async function boot() {
     const setClockVisible = (show) => {
       toggleClock.checked = show;
       epochStamp.hidden = !show;
+      document.body.classList.toggle('clock-open', show);
       if (show) markTelemetryDirty();
     };
 
@@ -2753,7 +2976,6 @@ async function boot() {
     let solarRefOn = false;
     const setSolarRefVisible = (show) => {
       solarRefOn = Boolean(show);
-      if (toggleSolarRef) toggleSolarRef.checked = solarRefOn;
       if (lineupRefBtn) lineupRefBtn.setAttribute('aria-pressed', String(solarRefOn));
       lineup.setSolarRef(solarRefOn);
       if (solarRefOn && systemLineup?.hidden) {
@@ -2764,30 +2986,60 @@ async function boot() {
 
     // Enable bottom Solar System Lineup strip by default!
     setLineupVisible(true);
-    window.addEventListener('resize', markTelemetryDirty, { passive: true });
+    window.addEventListener('resize', markTelemetryDirty, { passive: true, signal });
 
     toggleChart.addEventListener('change', () => setChartVisible(toggleChart.checked));
     toggleClock.addEventListener('change', () => setClockVisible(toggleClock.checked));
     toggleLineup?.addEventListener('change', () => setLineupVisible(toggleLineup.checked));
-    toggleSolarRef?.addEventListener('change', () => setSolarRefVisible(toggleSolarRef.checked));
     lineupRefBtn?.addEventListener('click', () => {
       setSolarRefVisible(!solarRefOn);
       toast(solarRefOn ? 'Solar System reference shown' : 'Solar System reference hidden');
     });
 
-    // Interactive Cosmic Sandbox Events (Rogue Planet Intruder & Passing Star Flyby)
+    // Interactive Cosmic Sandbox Events (auto-unpause, camera pull-out, live encounter pill!)
+    let activeRogueId = 0;
+    encounterFollowBtn?.addEventListener('click', () => {
+      if (activeRogueId > 0) {
+        focusBodyById(activeRogueId);
+      }
+    });
+
     btnRoguePlanet?.addEventListener('click', () => {
+      if (halted || !app) return;
+      if (app.is_paused()) {
+        app.set_paused(false);
+        syncPlayPauseUi();
+      }
       const rogueId = app.inject_rogue_planet();
+      activeRogueId = rogueId;
       panelCtrl.collapse();
+      syncAutopilotUi();
       markTelemetryDirty();
       toast(rogueId ? 'Rogue giant intruder inbound (~1.2 M♃)' : 'Rogue planet launched');
     });
 
     btnStarFlyby?.addEventListener('click', () => {
-      app.trigger_star_flyby();
+      if (halted || !app) return;
+      if (app.is_paused()) {
+        app.set_paused(false);
+        syncPlayPauseUi();
+      }
+      const launched = app.trigger_star_flyby();
       panelCtrl.collapse();
+      syncAutopilotUi();
       markTelemetryDirty();
-      toast('Passing 0.55 M☉ K-dwarf star flyby inbound');
+      if (launched) {
+        try {
+          const tel = JSON.parse(app.telemetry_json());
+          const m = tel.flyby_mass_solar || 0.55;
+          const cls = m < 0.48 ? 'M-dwarf' : 'K-dwarf';
+          toast(`Passing ${m.toFixed(2)} M☉ ${cls} star flyby inbound`);
+        } catch {
+          toast('Passing field star flyby inbound');
+        }
+      } else {
+        toast('Star flyby already underway');
+      }
     });
 
     // Shareable Seed URL (Async Clipboard API + safe legacy fallback, never disables button)
@@ -2814,17 +3066,41 @@ async function boot() {
     };
 
     shareSeedBtn?.addEventListener('click', async () => {
+      if (halted || !app) return;
       const u = new URL(window.location.href);
+      for (const k of ['m', 'd', 'z', 'lt', 'mig']) u.searchParams.delete(k);
       u.searchParams.set('scenario', scenarioSelect.value);
       u.searchParams.set('seed', app.current_seed());
+      try {
+        const cur = JSON.parse(app.config_json());
+        const base = scenarioBaseCfg || cur;
+        if (Math.abs(cur.star_mass_solar - base.star_mass_solar) > 0.005) {
+          u.searchParams.set('m', cur.star_mass_solar.toFixed(2));
+        }
+        if (Math.abs(cur.disk_mass_mmsn - base.disk_mass_mmsn) > 0.005) {
+          u.searchParams.set('d', cur.disk_mass_mmsn.toFixed(2));
+        }
+        if (Math.abs(cur.metallicity - base.metallicity) > 0.005) {
+          u.searchParams.set('z', cur.metallicity.toFixed(2));
+        }
+        if (Math.abs(cur.disk_lifetime_myr - base.disk_lifetime_myr) > 0.05) {
+          u.searchParams.set('lt', cur.disk_lifetime_myr.toFixed(1));
+        }
+        if (Math.abs(cur.migration_strength - base.migration_strength) > 0.005) {
+          u.searchParams.set('mig', cur.migration_strength.toFixed(2));
+        }
+      } catch {
+        // fallback to scenario + seed only
+      }
       const ok = await copyTextSafe(u.toString());
       toast(ok ? `Seed link copied (${app.current_seed()})` : 'Copy failed — check permissions');
     });
 
-    savePosterBtn?.addEventListener('click', () => {
+    savePosterBtn?.addEventListener('click', async () => {
+      if (halted || !app) return;
       try {
         const tel = JSON.parse(app.telemetry_json());
-        const ok = lineup.exportPoster(tel);
+        const ok = await lineup.exportPoster(tel);
         toast(ok ? 'System portrait PNG saved' : 'Poster export unavailable');
       } catch {
         toast('Poster export unavailable');
@@ -2839,6 +3115,7 @@ async function boot() {
       app.clear_selection();
       inspectorCard.hidden = true;
       markTelemetryDirty();
+      canvas.focus({ preventScroll: true });
     });
 
     // Multi-touch & pointer canvas interaction (orbit, pinch-to-zoom, tap-to-pick, double-click reset)
@@ -2953,129 +3230,143 @@ async function boot() {
       const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
       if (app.pick_at_ndc(ndcX, ndcY) === 0) {
-        applyViewPreset(viewSelect.value || 'oblique');
+        resetScenarioView();
       }
     });
 
-    // Guarded keyboard shortcuts + canvas arrow orbit/zoom + layered Escape stack
-    window.addEventListener('keydown', (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const tag = document.activeElement?.tagName;
-      const isTextControl = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+    // Guarded keyboard shortcuts + global arrow orbit/zoom + layered Escape stack
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (halted || !app) return;
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        const activeEl = document.activeElement;
+        const tag = activeEl?.tagName;
+        const isTextControl = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
 
-      if (e.key === 'Escape') {
-        if (infoCtrl.isOpen()) {
-          infoCtrl.close();
-        } else if (shortcutsPopover?.matches(':popover-open')) {
-          shortcutsPopover.hidePopover();
-        } else if (panelCtrl.isOpen()) {
-          panelCtrl.collapse();
-        } else if (!inspectorCard.hidden) {
-          app.clear_selection();
-          inspectorCard.hidden = true;
+        if (e.key === 'Escape') {
+          if (infoCtrl.isOpen()) {
+            e.preventDefault();
+            infoCtrl.close();
+          } else if (shortcutsPopover?.matches(':popover-open')) {
+            e.preventDefault();
+            shortcutsPopover.hidePopover();
+            document.getElementById('shortcuts-btn')?.focus();
+          } else if (panelCtrl.isOpen()) {
+            e.preventDefault();
+            panelCtrl.collapse();
+            document.getElementById('controls-toggle')?.focus();
+          } else if (!inspectorCard.hidden) {
+            e.preventDefault();
+            app.clear_selection();
+            inspectorCard.hidden = true;
+            canvas.focus({ preventScroll: true });
+          }
+          return;
         }
-        return;
-      }
 
-      if (isTextControl) return;
+        if (isTextControl) return;
 
-      // Never hijack Space when a button or link is focused!
-      if (e.code === 'Space') {
-        if (tag === 'BUTTON' || tag === 'A') return;
-        e.preventDefault();
-        const paused = app.toggle_paused();
-        syncPlayPauseUi();
-        toast(paused ? 'Paused' : 'Playing');
-        return;
-      }
+        // Never hijack Space when a button, summary, or link is focused!
+        if (e.code === 'Space') {
+          if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') return;
+          e.preventDefault();
+          const paused = app.toggle_paused();
+          syncPlayPauseUi();
+          toast(paused ? 'Paused' : 'Playing');
+          return;
+        }
 
-      // Keyboard camera navigation when canvas has focus
-      if (document.activeElement === canvas) {
-        if (e.key === 'ArrowLeft') {
-          e.preventDefault();
-          app.orbit_camera(-28, 0);
-          syncAutopilotUi();
-          return;
+        // Global camera arrow & +/- navigation whenever no interactive list/lineup is focused
+        const isLineupFocused = activeEl?.id === 'lineup-canvas';
+        if (!isLineupFocused && !panelCtrl.isOpen()) {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            app.orbit_camera(-28, 0);
+            syncAutopilotUi();
+            return;
+          }
+          if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            app.orbit_camera(28, 0);
+            syncAutopilotUi();
+            return;
+          }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            app.orbit_camera(0, -22);
+            syncAutopilotUi();
+            return;
+          }
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            app.orbit_camera(0, 22);
+            syncAutopilotUi();
+            return;
+          }
+          if (e.key === '+' || e.key === '=') {
+            e.preventDefault();
+            app.zoom_camera(-140);
+            syncAutopilotUi();
+            return;
+          }
+          if (e.key === '-' || e.key === '_') {
+            e.preventDefault();
+            app.zoom_camera(140);
+            syncAutopilotUi();
+            return;
+          }
         }
-        if (e.key === 'ArrowRight') {
-          e.preventDefault();
-          app.orbit_camera(28, 0);
-          syncAutopilotUi();
-          return;
-        }
-        if (e.key === 'ArrowUp') {
-          e.preventDefault();
-          app.orbit_camera(0, -22);
-          syncAutopilotUi();
-          return;
-        }
-        if (e.key === 'ArrowDown') {
-          e.preventDefault();
-          app.orbit_camera(0, 22);
-          syncAutopilotUi();
-          return;
-        }
-        if (e.key === '+' || e.key === '=') {
-          e.preventDefault();
-          app.zoom_camera(-140);
-          syncAutopilotUi();
-          return;
-        }
-        if (e.key === '-' || e.key === '_') {
-          e.preventDefault();
-          app.zoom_camera(140);
-          syncAutopilotUi();
-          return;
-        }
-      }
 
-      const key = e.key.toLowerCase();
-      if (key === 'c' || e.key === ',') {
-        e.preventDefault();
-        panelCtrl.toggleFromKeyboard();
-      } else if (key === '1') applyViewPreset('oblique');
-      else if (key === '2') applyViewPreset('top');
-      else if (key === '3') applyViewPreset('inner');
-      else if (key === '4') applyViewPreset('edge');
-      else if (key === '5') applyViewPreset('outer');
-      else if (key === 'a') {
-        const next = app.toggle_auto_orbit();
-        syncAutopilotUi();
-        toast(next ? 'Autopilot on' : 'Manual camera');
-      } else if (key === 'g') {
-        toggleNebula.checked = !toggleNebula.checked;
-        app.set_show_nebula(toggleNebula.checked);
-        toast(toggleNebula.checked ? 'Gas disk shown' : 'Gas disk hidden');
-      } else if (key === 's') {
-        toggleSnow.checked = !toggleSnow.checked;
-        app.set_show_snow_line(toggleSnow.checked);
-        toast(toggleSnow.checked ? 'Snow line shown' : 'Snow line hidden');
-      } else if (key === 'h') {
-        toggleHz.checked = !toggleHz.checked;
-        app.set_show_habitable_zone(toggleHz.checked);
-        toast(toggleHz.checked ? 'Habitable zone shown' : 'Habitable zone hidden');
-      } else if (key === 'o') {
-        toggleOrbits.checked = !toggleOrbits.checked;
-        app.set_show_orbits(toggleOrbits.checked);
-        toast(toggleOrbits.checked ? 'Orbits shown' : 'Orbits hidden');
-      } else if (key === 'm') {
-        setChartVisible(chartCard.hidden);
-        toast(!chartCard.hidden ? 'Mass plot shown' : 'Mass plot hidden');
-      } else if (key === 't') {
-        setClockVisible(epochStamp.hidden);
-        toast(!epochStamp.hidden ? 'Clock shown' : 'Clock hidden');
-      } else if (key === 'l') {
-        setLineupVisible(systemLineup?.hidden ?? true);
-        toast(!systemLineup?.hidden ? 'System lineup shown' : 'System lineup hidden');
-      } else if (key === 'v') {
-        setSolarRefVisible(!solarRefOn);
-        toast(solarRefOn ? 'Solar System reference shown' : 'Solar System reference hidden');
-      } else if (key === 'r' && e.shiftKey) {
-        triggerRestart('Scenario restarted');
-      } else if (key === 'r') {
-        applyViewPreset('oblique');
-      }
-    });
+        const key = e.key.toLowerCase();
+        if (key === 'c' || e.key === ',') {
+          e.preventDefault();
+          panelCtrl.toggleFromKeyboard();
+        } else if (key === '1') applyViewPreset('oblique');
+        else if (key === '2') applyViewPreset('top');
+        else if (key === '3') applyViewPreset('inner');
+        else if (key === '4') applyViewPreset('edge');
+        else if (key === '5') applyViewPreset('outer');
+        else if (key === 'a') {
+          const next = app.toggle_auto_orbit();
+          syncAutopilotUi();
+          toast(next ? 'Autopilot on' : 'Manual camera');
+        } else if (key === 'g') {
+          toggleNebula.checked = !toggleNebula.checked;
+          app.set_show_nebula(toggleNebula.checked);
+          toast(toggleNebula.checked ? 'Gas disk shown' : 'Gas disk hidden');
+        } else if (key === 's') {
+          toggleSnow.checked = !toggleSnow.checked;
+          app.set_show_snow_line(toggleSnow.checked);
+          toast(toggleSnow.checked ? 'Snow line shown' : 'Snow line hidden');
+        } else if (key === 'h') {
+          toggleHz.checked = !toggleHz.checked;
+          app.set_show_habitable_zone(toggleHz.checked);
+          toast(toggleHz.checked ? 'Habitable zone shown' : 'Habitable zone hidden');
+        } else if (key === 'o') {
+          toggleOrbits.checked = !toggleOrbits.checked;
+          app.set_show_orbits(toggleOrbits.checked);
+          toast(toggleOrbits.checked ? 'Orbits shown' : 'Orbits hidden');
+        } else if (key === 'm') {
+          setChartVisible(chartCard.hidden);
+          toast(!chartCard.hidden ? 'Mass plot shown' : 'Mass plot hidden');
+        } else if (key === 't') {
+          setClockVisible(epochStamp.hidden);
+          toast(!epochStamp.hidden ? 'Clock shown' : 'Clock hidden');
+        } else if (key === 'l') {
+          setLineupVisible(systemLineup?.hidden ?? true);
+          toast(!systemLineup?.hidden ? 'System lineup shown' : 'System lineup hidden');
+        } else if (key === 'v') {
+          setSolarRefVisible(!solarRefOn);
+          toast(solarRefOn ? 'Solar System reference shown' : 'Solar System reference hidden');
+        } else if (key === 'r' && e.shiftKey) {
+          triggerRestart('New seed started');
+        } else if (key === 'r') {
+          resetScenarioView();
+        }
+      },
+      { signal },
+    );
 
     // Telemetry updater — runs ONLY when at least one HUD consumer is visible!
     const pulseDot = document.getElementById('pulse-dot');
@@ -3158,6 +3449,38 @@ async function boot() {
         lineup.draw(tel);
       }
       hasActiveImpacts = Boolean(tel.impacts && tel.impacts.length > 0);
+      hasActiveEncounter = Boolean(tel.flyby_active || tel.rogue_active);
+
+      // Live Cosmic Encounter status pill & flyby button state
+      if (btnStarFlyby) {
+        btnStarFlyby.disabled = Boolean(tel.flyby_active);
+        btnStarFlyby.textContent = tel.flyby_active ? 'Flyby Active' : 'Star Flyby';
+      }
+      if (encounterPill && encounterText && encounterDot) {
+        if (tel.flyby_active) {
+          const m = tel.flyby_mass_solar || 0.55;
+          const cls = m < 0.48 ? 'M-dwarf' : 'K-dwarf';
+          encounterDot.style.background = '#ffc97a';
+          encounterDot.style.color = '#ffc97a';
+          encounterText.textContent = `Passing ${m.toFixed(2)} M☉ ${cls} · ${(tel.flyby_dist_au || 0).toFixed(1)} AU`;
+          if (encounterFollowBtn) encounterFollowBtn.hidden = true;
+          encounterPill.hidden = false;
+          document.body.classList.add('encounter-active');
+        } else if (tel.rogue_active) {
+          activeRogueId = tel.rogue_id || activeRogueId;
+          encounterDot.style.background = '#ff9d5c';
+          encounterDot.style.color = '#ff9d5c';
+          encounterText.textContent = `Rogue Giant Intruder · ${(tel.rogue_dist_au || 0).toFixed(1)} AU`;
+          if (encounterFollowBtn) {
+            encounterFollowBtn.hidden = !(activeRogueId > 0) || tel.selected_id === activeRogueId;
+          }
+          encounterPill.hidden = false;
+          document.body.classList.add('encounter-active');
+        } else {
+          encounterPill.hidden = true;
+          document.body.classList.remove('encounter-active');
+        }
+      }
 
       const sel = tel.selected_body;
       if (sel) {
@@ -3214,10 +3537,19 @@ async function boot() {
           const moons = sel.moons || [];
           if (moons.length > 0) {
             inspMoonsWrap.hidden = false;
-            const moonsLbl = inspMoonsWrap.querySelector('.insp-moons-label');
-            if (moonsLbl) {
-              const slowFor3d = app.is_paused() || app.speed() <= 0.18;
-              moonsLbl.textContent = slowFor3d ? 'Moons' : 'Moons · slow ≤ 0.15× for 3D';
+            const slowFor3d = app.is_paused() || app.speed() < 0.18;
+            if (inspMoons3dBtn) {
+              if (!slowFor3d) {
+                inspMoons3dBtn.hidden = false;
+                inspMoons3dBtn.classList.remove('is-active');
+                inspMoons3dBtn.textContent = 'View 3D Moons (0.10×)';
+              } else if (savedSpeedBeforeMoons !== null) {
+                inspMoons3dBtn.hidden = false;
+                inspMoons3dBtn.classList.add('is-active');
+                inspMoons3dBtn.textContent = `Restore (${formatSpeed(savedSpeedBeforeMoons)})`;
+              } else {
+                inspMoons3dBtn.hidden = true;
+              }
             }
             inspMoonsList.textContent = moons
               .map((m) => `${sel.label} ${m.name_suffix} (${formatMoonComp(m.composition)})`)
@@ -3240,11 +3572,18 @@ async function boot() {
     let lastTelPoll = 0;
     let firstFrameDone = false;
     let hasActiveImpacts = false;
+    let hasActiveEncounter = false;
 
     const tick = (now) => {
       if (halted) return;
       const dtSec = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
       lastTime = now;
+
+      if (pendingResize) {
+        const { w, h } = pendingResize;
+        pendingResize = null;
+        applyCanvasSize(w, h);
+      }
 
       try {
         if (app.is_device_lost()) {
@@ -3280,6 +3619,7 @@ async function boot() {
         !chartCard.hidden ||
         !inspectorCard.hidden ||
         !epochStamp.hidden ||
+        hasActiveEncounter ||
         (systemLineup && !systemLineup.hidden);
       const pollMs = hasActiveImpacts ? 33 : 150;
       if (telemetryDirty || (anyHudVisible && !app.is_paused() && now - lastTelPoll >= pollMs)) {

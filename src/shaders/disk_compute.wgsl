@@ -60,11 +60,9 @@ fn safe_norm(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     return fallback;
 }
 
-fn sample_disk_bin(r: f32) -> vec4<f32> {
-    let r_in = max(sim.disk_and_lum.y, 0.02);
-    let r_out = max(sim.disk_and_lum.z, r_in + 1.0);
+fn sample_disk_bin_pre(r: f32, r_in: f32, r_out: f32, ln_r_in: f32, inv_ln_span_127: f32) -> vec4<f32> {
     let rc = clamp(r, r_in, r_out);
-    let u = (log(rc) - log(r_in)) / max(log(r_out) - log(r_in), 0.001) * 127.0;
+    let u = (log(rc) - ln_r_in) * inv_ln_span_127;
     let i0 = u32(clamp(floor(u), 0.0, 126.0));
     let f = clamp(u - f32(i0), 0.0, 1.0);
     return mix(disk_bins[i0], disk_bins[i0 + 1u], f);
@@ -229,17 +227,21 @@ fn main(
 
     let dt_orb = dt_orb_total / f32(substeps);
     let dt_myr = dt_myr_total / f32(substeps);
-    let r_star_min = max(r_in * 1.1, 0.06);
+    let r_star_min = max(r_in * 1.1, 0.045);
     let r_escape = r_out * 1.35;
+    let r_in_safe = max(r_in, 0.015);
+    let r_out_safe = max(r_out, r_in_safe + 1.0);
+    let ln_r_in = log(r_in_safe);
+    let inv_ln_span_127 = 127.0 / max(log(r_out_safe) - ln_r_in, 0.001);
 
     var captured = false;
     var shock_heat = 0.0;
 
     for (var s = 0u; s < substeps; s = s + 1u) {
-        // Gravitational acceleration: central star + workgroup-cached top-32 massive bodies
+        // Gravitational acceleration: central star + workgroup-cached massive bodies (fast inverseSqrt!)
         let r2_star = dot(pos, pos) + 1.0e-5;
-        let r_star = sqrt(r2_star);
-        var acc = (-m_star / (r2_star * r_star)) * pos;
+        let inv_r_star = inverseSqrt(r2_star);
+        var acc = (-m_star * inv_r_star * inv_r_star * inv_r_star) * pos;
 
         for (var i = 0u; i < grav_count; i = i + 1u) {
             let b = shared_bodies[i];
@@ -254,7 +256,8 @@ fn main(
             }
             let soft = b.radii.w;
             let denom = d2 + soft;
-            let inv_d3 = 1.0 / (denom * sqrt(denom));
+            let inv_d = inverseSqrt(denom);
+            let inv_d3 = inv_d * inv_d * inv_d;
             acc += (b.pos_mass.w * inv_d3) * diff;
 
             if (d2 < r_hill * r_hill * 3.8 && b.radii.z > 8.0) {
@@ -268,7 +271,7 @@ fn main(
         // 1a. Symplectic operator split: aerodynamic gas drag + radial/vertical turbulent diffusion BEFORE kick!
         let r_xz = max(length(pos.xz), r_star_min);
         if (gas > 0.005) {
-            let bin = sample_disk_bin(r_xz);
+            let bin = sample_disk_bin_pre(r_xz, r_in_safe, r_out_safe, ln_r_in, inv_ln_span_127);
             let sigma_norm = bin.x;
             if (sigma_norm > 1.0e-4) {
                 let inv_r = 1.0 / r_xz;
@@ -326,9 +329,10 @@ fn main(
         heat = clamp(radial_heat + shock_heat, 0.0, 1.35);
     }
 
-    // 3. Respawn captured / fallen / escaped dust particles with natural Gaussian eccentric debris belts!
+    // 3. Respawn captured / fallen / escaped dust particles (fast-math-safe NaN guard + ALMA gap avoidance!)
     let r_new = length(pos);
-    let lost = captured || r_new < r_star_min || r_new > r_escape || any(pos != pos);
+    let finite_in_bounds = r_new >= r_star_min && r_new <= r_escape && abs(pos.y) <= r_escape;
+    let lost = captured || !finite_in_bounds;
     if (lost) {
         let h1 = hash11(seed * 91.7 + f32(sim.counts.w) * 0.0173 + f32(idx) * 0.00013);
         let h2 = hash11(seed * 47.3 + f32(sim.counts.w) * 0.0291 + f32(idx) * 0.00029);
@@ -341,11 +345,16 @@ fn main(
         var spawn_r: f32;
         var ecc_belt = 0.02;
         if (gas > 0.05) {
-            let r_lo = max(r_in * 2.6, 0.18);
+            let r_lo = max(r_in * 2.2, 0.08);
             let r_hi = min(r_out * 0.68, 28.0);
             let r_log = exp(mix(log(r_lo), log(r_hi), h2));
             let r_pow = mix(r_lo, r_hi, pow(h2, 1.35));
             spawn_r = mix(r_log, r_pow, 0.5);
+            // Bias dust respawns away from carved ALMA dark gaps onto the outer pressure-bump rim!
+            let sbin = sample_disk_bin_pre(spawn_r, r_in_safe, r_out_safe, ln_r_in, inv_ln_span_127);
+            if (sbin.w < 0.35) {
+                spawn_r = clamp(spawn_r * mix(1.16, 1.34, h4), r_lo, r_hi);
+            }
         } else if (h3 < 0.35) {
             // Post-gas Asteroid Belt analog: soft Gaussian radial spread + realistic 0.03-0.14 eccentricity!
             spawn_r = max(r_snow * (0.98 + 0.38 * gauss_r), r_star_min * 2.2);

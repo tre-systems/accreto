@@ -67,7 +67,7 @@ impl ScenarioId {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SimConfig {
     pub scenario: ScenarioId,
-    /// Central protostar mass in Solar masses (0.20 - 2.00 M_sun).
+    /// Central protostar mass in Solar masses (0.10 - 2.00 M_sun).
     pub star_mass_solar: f64,
     /// Protoplanetary disk mass relative to MMSN (scaled by M_star^1.2; 0.3 - 3.0x).
     pub disk_mass_mmsn: f64,
@@ -149,10 +149,10 @@ impl SimConfig {
             ScenarioId::TrappistResonant => Self {
                 scenario,
                 star_mass_solar: 0.12,
-                disk_mass_mmsn: 1.85,
-                metallicity: 1.55,
-                disk_lifetime_myr: 6.0,
-                migration_strength: 1.45,
+                disk_mass_mmsn: 1.05,
+                metallicity: 1.05,
+                disk_lifetime_myr: 4.6,
+                migration_strength: 0.72,
                 alpha_visc: 2.6e-4,
                 seed: 2026_0707,
             },

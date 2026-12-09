@@ -47,15 +47,21 @@ impl Graphics {
             info.device_type
         );
 
+        let required_limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
         let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("Accreto WebGPU Device"),
+                required_features: wgpu::Features::empty(),
+                required_limits,
+                ..Default::default()
+            })
             .await
             .map_err(|e| AppError::Graphics(format!("Failed to create WebGPU device: {e:?}")))?;
 
         let device_lost = Arc::new(AtomicBool::new(false));
         install_error_handlers(&device, Arc::clone(&device_lost));
 
-        let max_tex_dim = device.limits().max_texture_dimension_2d.max(2048);
+        let max_tex_dim = device.limits().max_texture_dimension_2d;
         let size = (
             canvas.width().clamp(1, max_tex_dim),
             canvas.height().clamp(1, max_tex_dim),

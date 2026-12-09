@@ -31,6 +31,19 @@ pub struct DiskPerturber {
     pub mass_me: f64,
 }
 
+/// Multi-field disk state sampled at a single radius with one `f64::ln()` call.
+#[derive(Debug, Clone, Copy)]
+pub struct DiskSample {
+    pub sigma_g: f64,
+    pub sigma_g_eff: f64,
+    pub gap: f64,
+    pub sigma_p: f64,
+    pub temp_k: f64,
+    pub h_over_r: f64,
+    pub stokes: f64,
+    pub eta: f64,
+}
+
 pub struct DiskGrid {
     pub r_in: f64,
     pub r_out: f64,
@@ -102,7 +115,8 @@ impl DiskGrid {
         // Physical disk mass scaling (Pascucci et al. 2016: M_disk ~ 0.015 M_sun * mmsn * M_star^1.2)
         let target_gas_me =
             (0.015 / EARTH_MASS_IN_SOLAR) * disk_mass_mmsn.clamp(0.2, 4.0) * m_star.powf(1.2);
-        let r_c = (24.0 * m_star.sqrt()).clamp(7.0, 38.0);
+        // Hendler et al. (2020) steeper outer cutoff scaling for low-mass/ultra-cool stars
+        let r_c = (24.0 * m_star.powf(0.60)).clamp(5.8, 38.0);
 
         // Self-similar Lynden-Bell & Pringle surface density profile: Sigma ~ (r/r_c)^-1 * exp(-r/r_c)
         // with smooth inner magnetospheric cavity roll-off near r_in.
@@ -238,6 +252,53 @@ impl DiskGrid {
         self.sample_array(&self.eta, r_au)
     }
 
+    /// Single-`ln(r)` multi-field disk lookup (eliminates 7x redundant `f64::ln()` per body!).
+    #[inline]
+    pub fn sample_all(&self, r_au: f64) -> DiskSample {
+        let u = self.bin_index_f(r_au);
+        let i0 = (u.floor() as usize).min(GRID_BINS - 2);
+        let i1 = i0 + 1;
+        let f = u - i0 as f64;
+        let lerp = |arr: &[f64; GRID_BINS]| arr[i0] + (arr[i1] - arr[i0]) * f;
+        DiskSample {
+            sigma_g: lerp(&self.sigma_g),
+            sigma_g_eff: lerp(&self.sigma_g_eff),
+            gap: lerp(&self.gap),
+            sigma_p: lerp(&self.sigma_p),
+            temp_k: lerp(&self.temp_k),
+            h_over_r: lerp(&self.h_over_r),
+            stokes: lerp(&self.stokes),
+            eta: lerp(&self.eta),
+        }
+    }
+
+    /// Tidal outer-disk truncation during a close passing star flyby (Clarke & Pringle 1993: strips r > 0.40 r_fly).
+    pub fn apply_flyby_tidal_truncation(&mut self, r_fly_au: f64, m_fly_solar: f64, dt_myr: f64) {
+        if dt_myr <= 0.0 || (self.total_gas_mass_me <= 1e-4 && self.total_pebble_mass_me <= 1e-6) {
+            return;
+        }
+        let r_trunc = (0.40 * r_fly_au).max(self.r_in * 2.0);
+        if r_trunc >= self.r_out {
+            return;
+        }
+        let strength = (m_fly_solar / 0.55).clamp(0.3, 2.0) * 6.0;
+        let mut tot_g = 0.0;
+        let mut tot_p = 0.0;
+        for k in 0..GRID_BINS {
+            if self.r[k] > r_trunc {
+                let excess = ((self.r[k] - r_trunc) / r_trunc.max(0.5)).clamp(0.0, 3.0);
+                let atten = (-strength * excess * dt_myr).exp();
+                self.sigma_g[k] *= atten;
+                self.sigma_g_eff[k] = self.sigma_g[k] * self.gap[k];
+                self.sigma_p[k] *= atten;
+            }
+            tot_g += self.sigma_g[k] * self.area[k];
+            tot_p += self.sigma_p[k] * self.area[k];
+        }
+        self.total_gas_mass_me = tot_g;
+        self.total_pebble_mass_me = tot_p;
+    }
+
     /// Average effective gap multiplier over an annulus `[r_lo, r_hi]` (used for emergent Lindblad torque asymmetry!).
     pub fn average_gap_in_annulus(&self, r_lo: f64, r_hi: f64) -> f64 {
         if r_hi <= self.r_in || r_lo >= self.r_out {
@@ -361,9 +422,9 @@ impl DiskGrid {
         // 4. Refresh effective gas, pressure gradient eta(r), and Birnstiel Stokes numbers
         self.update_pressure_and_stokes(star_mass_solar);
 
-        // 5. Conservative 1D upwind pebble drift + snow-line ice sublimation
+        // 5. Conservative 1D upwind pebble drift + snow-line / silicate-front sublimation + pebble growth front
         if self.total_pebble_mass_me > 1e-6 && self.gas_fraction() > 0.004 {
-            self.step_pebbles_upwind(dt_myr, star_mass_solar);
+            self.step_pebbles_upwind(dt_myr, star_mass_solar, age_myr);
         }
 
         // 6. Pack precomputed [sigma_eff_norm, pressure_rim, eta, gap_factor] for GPU shaders
@@ -389,14 +450,19 @@ impl DiskGrid {
             let w_thick = tau_r / (1.0 + tau_r);
             let t_irr4 = w_thick * t_thick.powi(4) + (1.0 - w_thick) * t_thin.powi(4);
 
-            // Viscous midplane heating (Bitsch et al. 2015 scaling: optically thick accretion midplane)
+            // Physical optically-thick viscous midplane heating with Bell & Lin (1994) opacity thermostat
+            // and Alcalá et al. (2017) M_dot ~ M_star^1.8 accretion scaling (Bitsch et al. 2015).
+            // Gives r_snow ~ 2.7 AU (1 M_sun), ~3.7 AU (Hot Jupiter high-alpha), ~0.35 AU (0.12 M_sun TRAPPIST-1)!
             let t_visc4 = if sigma_cgs > 0.1 {
-                let sigma_rel = (self.sigma_g[k] / 63.7).clamp(0.0, 20.0);
-                let alpha_rel = (self.alpha_visc / 4.0e-4).clamp(0.3, 6.0);
-                let t_v = 305.0
-                    * (sigma_rel * alpha_rel * m_star).powf(0.28)
-                    * (0.75 * tau_r + 0.5).clamp(0.5, 45.0).powf(0.14)
-                    * rk.powf(-0.68);
+                let kappa_rel = (kappa_r / 0.85).clamp(0.25, 4.0);
+                let alpha_rel = (self.alpha_visc / 4.0e-4).clamp(0.25, 6.0);
+                let sigma_rel = (self.sigma_g[k] / 32.0).clamp(0.0, 35.0);
+                let t_v = 390.0
+                    * (kappa_rel * alpha_rel).powf(0.26)
+                    * sigma_rel.powf(0.32)
+                    * m_star.powf(0.65)
+                    * rk.powf(-0.62)
+                    * w_thick.powf(0.25);
                 t_v.powi(4)
             } else {
                 0.0
@@ -492,10 +558,27 @@ impl DiskGrid {
 
         rhs.copy_from_slice(&self.sigma_g);
 
-        // Innermost bin: zero-torque inner accretion boundary (drains gently onto star)
-        b_diag[0] = 1.0 + (dt_myr / tau) * 1.4;
-        // Outermost bin: soft outer spreading drain
-        b_diag[GRID_BINS - 1] = 1.0 + (dt_myr / tau) * 0.4;
+        // Innermost bin: coupled zero-torque inner accretion boundary (drains onto star)
+        {
+            let r_hi = 0.5 * (self.r[0] + self.r[1]);
+            let dr_hi = (self.r[1] - self.r[0]).max(1e-9);
+            let coeff_hi = (6.0 * PI * r_hi.sqrt() / dr_hi) * (dt_myr / self.area[0]);
+            let u0 = nu[0] * self.r[0].sqrt();
+            let u1 = nu[1] * self.r[1].sqrt();
+            b_diag[0] = 1.0 + coeff_hi * u0 + (dt_myr / tau) * 1.4;
+            c_sup[0] = -coeff_hi * u1;
+        }
+        // Outermost bin: coupled zero-flux outer boundary with soft outer spreading drain
+        {
+            let last = GRID_BINS - 1;
+            let r_lo = 0.5 * (self.r[last - 1] + self.r[last]);
+            let dr_lo = (self.r[last] - self.r[last - 1]).max(1e-9);
+            let coeff_lo = (6.0 * PI * r_lo.sqrt() / dr_lo) * (dt_myr / self.area[last]);
+            let u_prev = nu[last - 1] * self.r[last - 1].sqrt();
+            let u_last = nu[last] * self.r[last].sqrt();
+            a_sub[last] = -coeff_lo * u_prev;
+            b_diag[last] = 1.0 + coeff_lo * u_last + (dt_myr / tau) * 0.4;
+        }
 
         for k in 1..(GRID_BINS - 1) {
             let r_lo = 0.5 * (self.r[k - 1] + self.r[k]);
@@ -547,7 +630,7 @@ impl DiskGrid {
                 // Inner starved cavity + direct EUV clearing zone clears rapidly!
                 2.8 / tau
             } else {
-                // Outer FUV wind peaks near r_g and falls as r^-1.4
+                // Outer FUV wind peaks near r_g and falls as r^-1.2
                 (0.75 / tau) * (rk / clear_front).powf(-1.2)
             };
             let pe_decay = (-pe_profile * uv_switch * dt_myr).exp();
@@ -607,8 +690,14 @@ impl DiskGrid {
         }
     }
 
-    fn step_pebbles_upwind(&mut self, dt_myr: f64, star_mass_solar: f64) {
+    fn step_pebbles_upwind(&mut self, dt_myr: f64, star_mass_solar: f64, age_myr: f64) {
         let m_star = star_mass_solar.max(0.1);
+        // Lambrechts & Johansen (2014) outward-moving pebble production front:
+        // outer dust coagulates to drifting pebbles on local Keplerian timescale (~r^(3/2)),
+        // sustaining outer 12-28 AU pebble supply at 1.5-4.5 Myr so Uranus/Neptune ice giants form!
+        let r_peb_front =
+            (2.2 + 16.5 * (age_myr / 2.4).clamp(0.0, 4.0).powf(2.0 / 3.0)) * m_star.cbrt();
+
         // Weidenschilling radial drift speed v_r (AU / Myr):
         // v_r = -2 * St / (1 + St^2) * eta * v_K
         // When eta < 0 at the outer rim of a Kanagawa gap, v_r > 0 (outward!), trapping pebbles!
@@ -618,9 +707,15 @@ impl DiskGrid {
             let rk = self.r[k];
             let v_k_au_myr = (m_star / rk).sqrt() * CODE_TIME_PER_MYR;
             let st = self.stokes[k];
+            // Grains outside the pebble production front drift slower until coagulated (~42% speed)
+            let growth_factor = if rk <= r_peb_front {
+                1.0
+            } else {
+                0.42 + 0.58 * (-(rk - r_peb_front) / (0.35 * r_peb_front).max(1.0)).exp()
+            };
             // Scaled to match Lambrechts & Johansen (2014) & ALMA ~3-4 Myr outer pebble-front supply
-            // across 50 AU disks without prematurely draining outer ice cores or flooding the inner disk!
-            let vr = -0.014 * (2.0 * st / (1.0 + st * st)) * self.eta[k] * v_k_au_myr;
+            let vr =
+                -0.014 * growth_factor * (2.0 * st / (1.0 + st * st)) * self.eta[k] * v_k_au_myr;
             *vr_k = vr.clamp(-18.0, 18.0);
             let dr_k = rk * self.d_ln_r;
             max_cfl = max_cfl.max(vr_k.abs() * dt_myr / dr_k);
@@ -632,7 +727,7 @@ impl DiskGrid {
 
         for _ in 0..sub {
             // Compute conservative, positivity-preserving cell-interface pebble fluxes (M_earth / Myr).
-            // Outgoing mass from any cell is capped to 85% of that cell's available pebble mass per substep
+            // Outgoing mass from any cell is capped to 45% of available pebble mass per substep
             // so even huge CFL steps stay strictly mass-conserving without creating negative-clamped mass!
             let mut dm_cell = [0.0_f64; GRID_BINS];
 
@@ -675,7 +770,17 @@ impl DiskGrid {
             }
 
             for k in 0..GRID_BINS {
-                next_p[k] = (self.sigma_p[k] + dm_cell[k] / self.area[k]).max(0.0);
+                let mut sp = (self.sigma_p[k] + dm_cell[k] / self.area[k]).max(0.0);
+                // Silicate sublimation inside the 1450 K inner front (prevents artificial k=0 pileup!)
+                if self.temp_k[k] >= SILICATE_SUBLIMATION_K && sp > 0.0 {
+                    let sub_frac = (1.0 - (-8.0 * dt_sub).exp()).clamp(0.0, 0.85);
+                    let vapor_me = sp * sub_frac * self.area[k];
+                    sp *= 1.0 - sub_frac;
+                    self.sigma_g[k] += vapor_me / self.area[k];
+                    self.sigma_g_eff[k] = self.sigma_g[k] * self.gap[k];
+                    self.total_gas_mass_me += vapor_me;
+                }
+                next_p[k] = sp;
             }
             self.sigma_p = next_p;
         }
@@ -773,7 +878,7 @@ mod tests {
         let mut disk = DiskGrid::new(1.0, 1.2, 1.1, 4.0e-4);
         let gas_before = disk.total_gas_mass_me;
         let peb_before = disk.total_pebble_mass_me;
-        disk.step_pebbles_upwind(0.25, 1.0);
+        disk.step_pebbles_upwind(0.25, 1.0, 1.0);
         assert!(
             disk.total_gas_mass_me > gas_before,
             "icy pebbles crossing inward past 170 K snow line must release H2O vapor into gas disk"
