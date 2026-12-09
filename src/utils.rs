@@ -15,6 +15,6 @@ macro_rules! console_log {
 }
 
 pub fn init_panic_hook() {
-    #[cfg(all(target_arch = "wasm32", feature = "console_error_panic_hook"))]
+    #[cfg(target_arch = "wasm32")]
     console_error_panic_hook::set_once();
 }

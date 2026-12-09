@@ -370,8 +370,8 @@ impl DiskGrid {
         }
         let taken = requested_me.min(avail * 0.55);
         let frac = taken / avail;
-        for k in k0..=k1 {
-            self.sigma_p[k] *= 1.0 - frac;
+        for sigma in &mut self.sigma_p[k0..=k1] {
+            *sigma *= 1.0 - frac;
         }
         self.total_pebble_mass_me = (self.total_pebble_mass_me - taken).max(0.0);
         taken

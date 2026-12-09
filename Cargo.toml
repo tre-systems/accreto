@@ -29,7 +29,6 @@ web-sys = { version = "0.3", features = [
     "console",
 ] }
 js-sys = "0.3"
-console_error_panic_hook = { version = "0.1", optional = true }
 glam = "0.32"
 bytemuck = { version = "1.25", features = ["derive"] }
 rand = { version = "0.10", default-features = false, features = ["std", "std_rng"] }
@@ -38,13 +37,10 @@ serde_json = "1.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { version = "29.0", default-features = false, features = ["webgpu", "wgsl"] }
+console_error_panic_hook = "0.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 wgpu = "29.0"
-
-[features]
-default = ["console_error_panic_hook"]
-console_error_panic_hook = ["dep:console_error_panic_hook"]
 
 [dev-dependencies]
 naga = { version = "29.0", features = ["wgsl-in"] }
