@@ -607,6 +607,73 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
       ctx.restore();
     }
 
+    // 2.5. Early-Epoch Protoplanetary Gas & Pebble Nebula Band (fades naturally as disk clears!)
+    const gasFrac = Math.max(0, Math.min(1, tel.gas_fraction || 0));
+    if (gasFrac > 0.02) {
+      const nebAlpha = Math.pow(gasFrac, 0.72);
+      const nebX0 = Math.max(padL - 10, toX(aMin * 1.05));
+      const nebX1 = W - padR + 6;
+      const nebW = Math.max(20, nebX1 - nebX0);
+      const snowNorm = Math.max(
+        0.08,
+        Math.min(0.88, (toX(tel.snow_line_au || 2.8) - nebX0) / nebW),
+      );
+      const bandH = (axisY - 14) * (0.28 + 0.24 * nebAlpha);
+
+      // Soft warm-silicate -> frosty-ice flared midplane nebula glow
+      const nebGrad = ctx.createLinearGradient(nebX0, 0, nebX1, 0);
+      nebGrad.addColorStop(0.0, `rgba(255, 198, 122, ${(0.22 * nebAlpha).toFixed(3)})`);
+      nebGrad.addColorStop(Math.max(0.02, snowNorm * 0.72), `rgba(235, 166, 98, ${(0.16 * nebAlpha).toFixed(3)})`);
+      nebGrad.addColorStop(snowNorm, `rgba(148, 212, 255, ${(0.20 * nebAlpha).toFixed(3)})`);
+      nebGrad.addColorStop(Math.min(0.98, snowNorm + 0.24), `rgba(104, 158, 245, ${(0.14 * nebAlpha).toFixed(3)})`);
+      nebGrad.addColorStop(1.0, `rgba(74, 118, 210, ${(0.03 * nebAlpha).toFixed(3)})`);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(nebX0, cy - bandH * 0.36);
+      ctx.quadraticCurveTo(nebX0 + nebW * 0.48, cy - bandH * 0.72, nebX1, cy - bandH * 1.08);
+      ctx.lineTo(nebX1, cy + bandH * 1.08);
+      ctx.quadraticCurveTo(nebX0 + nebW * 0.48, cy + bandH * 0.72, nebX0, cy + bandH * 0.36);
+      ctx.closePath();
+      ctx.fillStyle = nebGrad;
+      ctx.fill();
+
+      // Thin luminous pebble-midplane filament right along the ecliptic
+      const midGrad = ctx.createLinearGradient(nebX0, 0, nebX1, 0);
+      midGrad.addColorStop(0.0, `rgba(255, 224, 168, ${(0.34 * nebAlpha).toFixed(3)})`);
+      midGrad.addColorStop(snowNorm, `rgba(182, 232, 255, ${(0.38 * nebAlpha).toFixed(3)})`);
+      midGrad.addColorStop(1.0, `rgba(122, 162, 247, ${(0.05 * nebAlpha).toFixed(3)})`);
+      ctx.strokeStyle = midGrad;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(nebX0, cy);
+      ctx.lineTo(nebX1, cy);
+      ctx.stroke();
+
+      // Subtle condensing pebble & planetesimal micro-glints shimmering inside the nebula
+      const phase = ((tel.orbital_years || 0) * 0.35) % 1;
+      const nDust = Math.min(84, Math.max(28, Math.round(nebW / 12)));
+      for (let d = 0; d < nDust; d++) {
+        const s0 = d * 19.73 + 3.1;
+        const u = hash01(s0);
+        const v = (hash01(s0 + 2.7) + hash01(s0 + 6.1) - 1.0);
+        const dx = nebX0 + u * nebW;
+        const localH = bandH * (0.28 + 0.52 * u);
+        const dy = cy + v * localH;
+        const icy = u >= snowNorm;
+        const twinkle = 0.55 + 0.45 * Math.sin((phase + hash01(s0 + 9.4)) * Math.PI * 2);
+        const dAlpha = (0.14 + 0.34 * (1.0 - Math.abs(v))) * nebAlpha * twinkle;
+        const dr = (0.55 + hash01(s0 + 4.9) * 0.95) * scale;
+        ctx.fillStyle = icy
+          ? `rgba(182, 228, 255, ${dAlpha.toFixed(3)})`
+          : `rgba(255, 212, 152, ${dAlpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // 3. Asteroid Belts & Kuiper Belts (rendered before planets at true log10 bounds!)
     hitTargets = [];
     const belts = tel.belts || [];
@@ -819,11 +886,28 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     }
 
     if (items.length === 0) {
-      ctx.font = '500 11px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillStyle = 'rgba(199, 210, 254, 0.55)';
+      const msg = compact
+        ? 'Condensing protoplanetary nebula…'
+        : 'Young protoplanetary disk · condensing sub-Lunar planetesimals (< 0.02 M⊕)…';
+      ctx.save();
+      ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, sans-serif';
+      const tw = ctx.measureText(msg).width;
+      const pillW = tw + 18;
+      const pillH = 20;
+      const px = padL + plotW * 0.5 - pillW * 0.5;
+      const py = cy - pillH * 0.5;
+      ctx.fillStyle = 'rgba(5, 8, 20, 0.58)';
+      ctx.strokeStyle = 'rgba(165, 200, 255, 0.18)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(px, py, pillW, pillH, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(222, 232, 255, 0.84)';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('Planetesimals condensing in protoplanetary nebula…', padL + plotW * 0.5, cy);
+      ctx.fillText(msg, padL + plotW * 0.5, cy + 0.5);
+      ctx.restore();
     }
 
     // Refresh hovered target reference against updated telemetry snapshot

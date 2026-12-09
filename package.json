@@ -1,7 +1,7 @@
 {
   "name": "accreto",
   "type": "module",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Real-time 3D solar system formation simulation in Rust, WebAssembly, and WebGPU",
   "scripts": {
     "build:wasm": "wasm-pack build --target web --release --out-dir pkg --out-name accreto",

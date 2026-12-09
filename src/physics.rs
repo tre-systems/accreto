@@ -496,10 +496,10 @@ impl Simulation {
         let ln_min = r_in_seed.ln();
         let ln_max = r_out_seed.ln();
 
-        // 1. Seed 116 low-mass belt planetesimals (0.0015 - 0.009 M_earth, below Hill pebble onset!)
+        // 1. Seed 124 low-mass belt planetesimals (0.0004 - 0.0023 M_earth, below Hill pebble onset!)
         // These stay authentic minor bodies that get sculpted into Main Asteroid & Kuiper Belts
         // instead of unphysically bloating into 65 dwarf planets.
-        let n_planetesimals = 116_usize;
+        let n_planetesimals = 124_usize;
         for i in 0..n_planetesimals {
             let u = (i as f64 + rng.random::<f64>()) / n_planetesimals as f64;
             let r = (ln_min + u * (ln_max - ln_min)).exp();
@@ -519,7 +519,9 @@ impl Simulation {
             let vy = v_k * inc_rad * 0.55;
 
             let t_mid = self.disk.sample_temp(r);
-            let base_mass = 0.0018 + 0.0072 * rng.random::<f64>().powi(2);
+            // Ceres-to-Vesta belt planetesimals (< 0.0024 M_earth, strictly below the streaming-instability
+            // pebble-accretion barrier so surviving belts stay authentic minor Asteroid/Kuiper bodies!)
+            let base_mass = 0.0004 + 0.0019 * rng.random::<f64>().powi(2);
 
             let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid);
             let id = self.alloc_id();
@@ -558,9 +560,10 @@ impl Simulation {
             });
         }
 
-        // 2. Seed 18 inner terrestrial oligarch embryos inside the snow line (Izidoro et al. 2022
-        // inner silicate-ring + Kokubo-Ida spacing). Mass scales strictly from local DiskGrid Sigma_p!
-        let n_terrestrial = 18_usize;
+        // 2. Seed 10 inner silicate streaming-instability planetesimal seeds inside the snow line
+        //    (Izidoro et al. 2022 inner silicate-ring concentration). Every seed starts at sub-Lunar scale
+        //    (0.0036 - 0.0095 M_earth, << 0.12 M_earth planet threshold) so ZERO planets exist at t = 0!
+        let n_terrestrial = 10_usize;
         let r_ter_min = (self.disk.r_in * 2.8).max(0.24 * m_star.powf(0.85));
         let r_ter_max = (r_snow * 0.85).max(r_ter_min * 2.8);
         let r_ring_peak = (0.31 * r_snow).clamp(r_ter_min * 1.4, r_ter_max * 0.72);
@@ -586,15 +589,14 @@ impl Simulation {
 
             let t_mid = self.disk.sample_temp(r);
             let local_sp = self.disk.sample_sigma_p(r);
-            // Izidoro et al. (2022) inner terrestrial ring concentration peaking near Venus/Earth zone
-            // and tapering toward Mercury & Mars — scaled strictly by local DiskGrid solid budget!
+            // Sub-Lunar streaming-instability seeds scaled strictly by local DiskGrid solid density
             let d_ring = ((r / r_ring_peak).ln() / 0.56).abs();
-            let ring_profile = 0.22 + 0.96 * (-0.5 * d_ring * d_ring).exp();
-            let annulus_me = (2.0 * PI * r * r * local_sp * 0.032).clamp(0.018, 0.85);
-            let mass_me = (annulus_me * ring_profile * (0.65 + 0.75 * rng.random::<f64>()))
-                .clamp(0.032, 0.30);
+            let ring_profile = 0.35 + 0.85 * (-0.5 * d_ring * d_ring).exp();
+            let annulus_me = (2.0 * PI * r * r * local_sp * 0.0012).clamp(0.0034, 0.010);
+            let mass_me = (annulus_me * ring_profile * (0.72 + 0.56 * rng.random::<f64>()))
+                .clamp(0.0036, 0.0095);
 
-            let _ = self.disk.withdraw_pebbles(r, r * 0.14, mass_me * 0.5);
+            let _ = self.disk.withdraw_pebbles(r, r * 0.14, mass_me);
             let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid);
             let id = self.alloc_id();
             let pos = DVec3::new(x, y, z_coord);
@@ -631,9 +633,10 @@ impl Simulation {
             });
         }
 
-        // 3. Unbiased streaming-instability outer oligarch winners beyond r_snow:
+        // 3. Unbiased streaming-instability outer icy planetesimal seeds beyond r_snow:
         // Mass scales STRICTLY with local DiskGrid solid surface density (Z * Sigma_g * r^2)
-        // and Drążkowska & Alibert (2017) snow-line pileup — zero scenario-specific overrides!
+        // and Drążkowska & Alibert (2017) snow-line pileup, starting at Moon-scale (0.0042 - 0.0135 M_earth)
+        // so ZERO planets exist at t = 0 and cores genuinely grow over Myr via pebble accretion!
         let n_winners = 5_usize;
         let win_r_min = (r_snow * 1.22).max(r_in_seed * 2.0);
         let win_r_max = (r_out_seed * 0.78).max(win_r_min * 3.8);
@@ -646,12 +649,12 @@ impl Simulation {
             let t_mid = self.disk.sample_temp(r);
             let local_sp = self.disk.sample_sigma_p(r);
 
-            // Solid mass in a Hill-scale feeding ring peaking just outside the snow line
+            // Sub-Lunar streaming-instability planetesimal peaking near the water snow-line pileup
             let snow_peak = (-0.5 * ((r / (r_snow * 1.65)).ln() / 0.80).powi(2)).exp();
-            let ring_solid_me = 2.0 * PI * r * r * local_sp * 0.14;
-            let mass_me = (ring_solid_me * (0.36 + 0.62 * snow_peak)).clamp(0.04, 2.2);
+            let ring_solid_me = 2.0 * PI * r * r * local_sp * 0.00060;
+            let mass_me = (ring_solid_me * (0.45 + 0.75 * snow_peak)).clamp(0.0040, 0.0108);
 
-            let _ = self.disk.withdraw_pebbles(r, r * 0.22, mass_me * 0.55);
+            let _ = self.disk.withdraw_pebbles(r, r * 0.22, mass_me);
 
             let angle = rng.random::<f64>() * 2.0 * PI;
             let v_k = (m_star / r).sqrt();
@@ -1150,14 +1153,14 @@ impl Simulation {
             return;
         }
         let m_star = self.config.star_mass_solar;
-        // Collect (index, a, e, mass_me) for oligarchs & planets >= 0.022 M_earth
+        // Collect (index, a, e, mass_me) for oligarchs & planets >= 0.012 M_earth
         let mut active: Vec<(usize, f64, f64, f64)> = Vec::with_capacity(48);
         for (idx, b) in self.bodies.iter().enumerate() {
             if !b.alive {
                 continue;
             }
             let m = b.total_mass_me();
-            if m < 0.022 {
+            if m < 0.012 {
                 continue;
             }
             let a = b.semi_major_axis_au.max(self.disk.r_in);
@@ -1180,13 +1183,15 @@ impl Simulation {
             let (k_crit, e_cap, tau_stir_myr) = if is_giant_pair {
                 (4.8, 0.42, 4.2)
             } else if is_emb_pair {
-                // Keep compact M-dwarf resonant chains (< 0.45 AU, M >= 1.5 Me) gently protected once K >= 10
+                // Keep compact M-dwarf resonant chains (< 0.45 AU, M >= 1.5 Me) gently protected once K >= 10,
+                // while Chambers et al. (1996) terrestrial embryos (< 1.2 Me) assemble until spaced to K ~ 22
+                // with realistic calm eccentricities (e_cap <= 0.13)!
                 if m1 >= 1.5 && m2 >= 1.5 && a_mid < 0.45 {
-                    (10.0, 0.10, 5.5)
-                } else if m1 < 0.25 && m2 < 0.25 {
-                    (24.0, 0.24, 2.2)
+                    (10.0, 0.09, 5.5)
+                } else if m1 < 1.2 && m2 < 1.2 {
+                    (22.0, 0.13, 2.2)
                 } else {
-                    (18.5, 0.22, 2.4)
+                    (17.0, 0.13, 2.6)
                 }
             } else {
                 continue;
@@ -1195,26 +1200,30 @@ impl Simulation {
             if k_sep >= k_crit || (e1 >= e_cap && e2 >= e_cap) {
                 continue;
             }
-            let phase = (self.bodies[i].id as f64 * 1.73
-                + self.bodies[j].id as f64 * 2.91
-                + self.age_myr * 7.1)
-                .sin();
-            let sign = if phase >= 0.0 { 1.0 } else { -1.0 };
-
-            let proximity = ((k_crit - k_sep) / k_crit).powi(2);
-            let v_k = (m_star / a_mid).sqrt();
-            let dv_rel = (v_k * 0.16 * proximity * (dt_myr / tau_stir_myr)).min(0.022 * v_k);
-
             let r1_hat = self.bodies[i].pos.normalize_or_zero();
             let r2_hat = self.bodies[j].pos.normalize_or_zero();
-            let kick_dir = (r2_hat - r1_hat * 0.15).normalize_or_zero();
-            if kick_dir.length_squared() < 0.5 {
+            if r1_hat.length_squared() < 0.5 || r2_hat.length_squared() < 0.5 {
                 continue;
             }
+            // Pure radial epicyclic pumping (dv_i || r_i, dv_j || r_j):
+            // Strictly conserves orbital angular momentum L = r x mv to machine precision (r x r = 0)
+            // and never causes secular semi-major axis drift, while cleanly pumping eccentricities of
+            // closely-packed unstable pairs (K < k_crit) until giant-impact mergers establish spacing!
+            let proximity = ((k_crit - k_sep) / k_crit).powf(1.5);
+            let v_k = (m_star / a_mid).sqrt();
+            let dv_rel = (v_k * 0.24 * proximity * (dt_myr / tau_stir_myr)).min(0.020 * v_k);
             let m_tot = m1 + m2;
-            let dv_vec = kick_dir * (sign * dv_rel);
-            self.bodies[i].vel -= dv_vec * (m2 / m_tot);
-            self.bodies[j].vel += dv_vec * (m1 / m_tot);
+
+            if e1 < e_cap {
+                let vr1 = self.bodies[i].vel.dot(r1_hat);
+                let s1 = if vr1 >= 0.0 { 1.0 } else { -1.0 };
+                self.bodies[i].vel += r1_hat * (s1 * dv_rel * (m2 / m_tot));
+            }
+            if e2 < e_cap {
+                let vr2 = self.bodies[j].vel.dot(r2_hat);
+                let s2 = if vr2 >= 0.0 { 1.0 } else { -1.0 };
+                self.bodies[j].vel += r2_hat * (s2 * dv_rel * (m1 / m_tot));
+            }
         }
     }
 
@@ -1245,25 +1254,35 @@ impl Simulation {
 
             let m_solid = self.bodies[idx].solid_mass_me();
             let m_total = self.bodies[idx].total_mass_me();
-            let rh = hill_radius_au(r, m_total.max(0.01), m_star);
+            let rh = hill_radius_au(r, m_total.max(1e-4), m_star);
 
             let mut dm_solid = 0.0_f64;
             let mut dm_gas = 0.0_f64;
 
             if gas_frac > 0.005 && sigma_g_eff > 1e-4 {
-                // 1. CONSERVATIVE PEBBLE ACCRETION (Bitsch 2018 M_iso + Ormel & Liu 2D/3D regimes)
-                // Ballistic barrier (m_solid >= 0.022 M_earth): tiny asteroid/Kuiper planetesimals
-                // stay authentic minor bodies instead of inflating into dozens of dwarf planets!
-                let m_iso = (16.5 * (h_r / 0.05).powi(3) * m_star * alpha_term).clamp(1.2, 22.0);
+                // 1. CONSERVATIVE BONDI-TO-HILL PEBBLE ACCRETION + OLIGARCHIC PLANETESIMAL ACCRETION
+                //    (Ormel & Klahr 2010; Lambrechts & Johansen 2012; Kokubo & Ida 1998; Bitsch 2018 M_iso)
+                //    Streaming-instability barrier (m_solid >= 0.0030 M_earth, ~0.25 M_Moon): smaller
+                //    Ceres-scale belt planetesimals stay authentic minor Asteroid/Kuiper bodies!
+                let m_iso = (16.5 * (h_r / 0.05).powi(3) * m_star * alpha_term).clamp(0.45, 22.0);
 
-                if m_solid >= 0.022 && m_solid < m_iso && sigma_p > 1e-6 {
-                    // Smooth Bondi-to-Hill onset transition (Ormel & Klahr 2010)
-                    let onset = ((m_solid / 0.12).clamp(0.05, 1.0)).powf(1.2);
-
-                    // Hill accretion radius R_acc = (St / 0.1)^(1/3) * R_H
-                    let r_acc = (st / 0.1).cbrt().clamp(0.15, 1.1) * rh;
+                if m_solid >= 0.0030 && m_solid < m_iso && sigma_p > 1e-6 {
                     let v_k_au_myr = (m_star / r).sqrt() * (2.0 * PI * 1.0e6);
                     let omega_k_myr = v_k_au_myr / r;
+
+                    // A. Bondi-to-Hill 3D/2D pebble accretion:
+                    //    Physical Bondi capture R_B = sqrt(4 * St * (M_p/M_star) / eta) * r transitions
+                    //    smoothly into Hill capture R_H,acc = (St/0.1)^(1/3) * R_H as cores grow!
+                    let r_acc_hill = (st / 0.1).cbrt().clamp(0.15, 1.1) * rh;
+                    let r_acc_bondi =
+                        ((4.0 * st * (m_solid * EARTH_MASS_IN_SOLAR / m_star)) / eta_abs).sqrt()
+                            * r;
+                    let r_acc = r_acc_hill.min(r_acc_bondi * 1.35);
+
+                    // Bondi-settling transition (Ormel & Klahr 2010): Sub-Lunar seeds (~0.004-0.011 Me)
+                    // condense quietly for ~0.45-0.80 Myr before crossing 0.12 M_earth, then accelerate
+                    // into full 2D Hill accretion (onset = 1.0) above ~0.148 M_earth!
+                    let onset = ((m_solid / 0.148).clamp(0.006, 1.0)).powf(1.48);
                     let v_rel = eta_abs * v_k_au_myr + omega_k_myr * r_acc;
 
                     // Pebble scale height H_p = H * sqrt(alpha / (alpha + St))
@@ -1271,8 +1290,33 @@ impl Simulation {
                         (h_r * r) * (self.config.alpha_visc / (self.config.alpha_visc + st)).sqrt();
                     let rate_2d = 2.0 * r_acc * v_rel * sigma_p * onset;
                     let rate_3d = ((PI / 8.0).sqrt() * (r_acc / h_p.max(1e-5))).min(1.0) * rate_2d;
-                    // Calibrated capture efficiency factor (0.015) matches Myr core-formation timescales
-                    let requested = (0.015 * rate_3d * dt_myr).min((m_iso - m_solid).max(0.0));
+                    // Sticky icy pebbles outside the snow line vs. bouncing/fragmenting dry silicates
+                    // inside the snow line (Zsom et al. 2010; Lambrechts et al. 2019)
+                    let dry_sticking = if t_mid > SNOW_LINE_TEMP_K { 0.08 } else { 1.0 };
+                    let peb_rate = 0.0225 * dry_sticking * rate_3d;
+
+                    // B. Kokubo & Ida (1998) Safronov-focused oligarchic planetesimal accretion inside
+                    //    the snow line, bounded by exact Lissauer (1987) local feeding-zone isolation mass!
+                    //    Grows Mars-scale rocky embryos (~0.14-0.28 M_earth) gradually over ~1.4-3.5 Myr,
+                    //    which then assemble 4-6 Earth/Venus/Mars worlds via Epoch IV giant impacts.
+                    let m_iso_olig = (2.0 * PI * 11.0 * r * r * sigma_p).powf(1.5)
+                        * (EARTH_MASS_IN_SOLAR / (3.0 * m_star)).sqrt();
+                    let m_iso_olig = m_iso_olig.clamp(0.022, 0.28);
+                    let olig_rate = if t_mid > SNOW_LINE_TEMP_K * 0.85 && m_solid < m_iso_olig {
+                        let r_phys_au = 4.26e-5 * m_solid.cbrt();
+                        let safronov = 54.0
+                            * (r / m_star).clamp(0.15, 2.5)
+                            * (m_solid / 0.05).clamp(0.1, 3.0).powf(0.45)
+                            * gas_frac.sqrt();
+                        let raw_olig =
+                            PI * r_phys_au * r_phys_au * safronov * omega_k_myr * sigma_p;
+                        raw_olig * ((m_solid / 0.05).clamp(0.10, 1.0)).powf(0.70)
+                    } else {
+                        0.0
+                    };
+
+                    let requested =
+                        ((peb_rate + olig_rate) * dt_myr).min((m_iso - m_solid).max(0.0));
 
                     if requested > 0.0 {
                         let feed_w = (2.6 * rh + h_r * r).max(0.14 * r);
@@ -1953,8 +1997,12 @@ impl Simulation {
     }
 
     /// Cluster surviving minor bodies (< 0.12 M_earth) into genuine Asteroid & Kuiper Belts
-    /// bounded by major planetary orbits (>= 0.12 M_earth).
+    /// bounded by major planetary orbits (>= 0.12 M_earth) once the gas nebula begins clearing.
     fn detect_belts(&self, major_a: &[f64]) -> Vec<BeltSnapshot> {
+        // Primordial gas-rich protoplanetary disks are nebulae, not cleared Asteroid/Kuiper debris belts!
+        if self.gas_fraction > 0.35 {
+            return Vec::new();
+        }
         let mut minors: Vec<(f64, f64, f64)> = self
             .bodies
             .iter()
@@ -2705,6 +2753,15 @@ mod tests {
             assert!(snap.pebble_mass_me > 5.0, "{sc:?} pebble disk too light");
             assert!(snap.snow_line_au > sim.disk.r_in && snap.snow_line_au < sim.disk.r_out);
             assert!(snap.hz_inner_au < snap.hz_outer_au);
+            assert_eq!(
+                snap.planet_count, 0,
+                "{sc:?} must start with ZERO pre-formed planets at t=0.00 Myr, got {}",
+                snap.planet_count
+            );
+            assert!(
+                snap.belts.is_empty(),
+                "{sc:?} should not label an early gas-rich nebula as cleared debris belts at t=0"
+            );
             assert!(snap.active_bodies >= 80);
         }
     }

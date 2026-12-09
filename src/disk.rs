@@ -618,10 +618,10 @@ impl DiskGrid {
             let rk = self.r[k];
             let v_k_au_myr = (m_star / rk).sqrt() * CODE_TIME_PER_MYR;
             let st = self.stokes[k];
-            // Scaled slightly (0.04x) to match physical Myr-scale pebble-front sweeping across 50 AU disks
-            // without draining the entire outer reservoir in 0.05 Myr.
-            let vr = -0.04 * (2.0 * st / (1.0 + st * st)) * self.eta[k] * v_k_au_myr;
-            *vr_k = vr.clamp(-45.0, 45.0);
+            // Scaled to match Lambrechts & Johansen (2014) & ALMA ~3-4 Myr outer pebble-front supply
+            // across 50 AU disks without prematurely draining outer ice cores or flooding the inner disk!
+            let vr = -0.014 * (2.0 * st / (1.0 + st * st)) * self.eta[k] * v_k_au_myr;
+            *vr_k = vr.clamp(-18.0, 18.0);
             let dr_k = rk * self.d_ln_r;
             max_cfl = max_cfl.max(vr_k.abs() * dt_myr / dr_k);
         }

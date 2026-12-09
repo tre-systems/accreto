@@ -709,10 +709,13 @@ fn rand_normal(rng: &mut StdRng) -> f64 {
 fn main() {
     let t0 = Instant::now();
     let probe_mode = std::env::args().any(|a| a == "--probe");
-    println!("ACCRETO v0.3.0 — LONG-DURATION POPULATION SYNTHESIS & OBSERVATIONAL BENCHMARK");
+    let timeline_only = std::env::args().any(|a| a == "--timeline");
+    println!("ACCRETO v0.4.1 — LONG-DURATION POPULATION SYNTHESIS & OBSERVATIONAL BENCHMARK");
     println!(
         "Mode: {} | Running parallel native f64 release simulations...\n",
-        if probe_mode {
+        if timeline_only {
+            "TIMELINE (Exp 0 + 1-seed Exp 1 quick check)"
+        } else if probe_mode {
             "PROBE (fast timing + sanity)"
         } else {
             "FULL ENSEMBLE"
@@ -720,7 +723,7 @@ fn main() {
     );
 
     // =========================================================================
-    // EXPERIMENT 1: All 6 Scenarios x N Seeds to 40-50 Myr
+    // EXPERIMENT 0: Formation-Onset Chronology (0.00 -> 10.0 Myr across all 6 scenarios)
     // =========================================================================
     let scenarios = [
         ScenarioId::SolarAnalog,
@@ -730,8 +733,75 @@ fn main() {
         ScenarioId::MetalPoorRocky,
         ScenarioId::GrandTack,
     ];
-    let n_seeds = if probe_mode { 2_usize } else { 6_usize };
-    let exp1_myr = if probe_mode { 35.0 } else { 40.0 };
+    println!("================================================================================");
+    println!("EXPERIMENT 0: FORMATION-ONSET CHRONOLOGY (Zero pre-formed planets at t=0.00 Myr)");
+    for sc in scenarios {
+        let mut sim = Simulation::new(SimConfig::for_scenario(sc));
+        let snap0 = sim.snapshot();
+        let mut t_first_planet: Option<f64> = None;
+        let mut t_first_inner_rocky: Option<f64> = None;
+        let mut t_first_giant: Option<f64> = None;
+        let cps = [0.25, 0.50, 0.80, 1.20, 2.00, 3.50, 5.50, 10.0];
+        let mut cp_idx = 0usize;
+        let mut cp_counts = Vec::with_capacity(cps.len());
+
+        while sim.age_myr < 10.1 {
+            sim.step(0.05, 1.0);
+            let snap = sim.snapshot();
+            if t_first_planet.is_none() && snap.planet_count > 0 {
+                t_first_planet = Some(snap.age_myr);
+            }
+            if t_first_inner_rocky.is_none()
+                && snap
+                    .chart_bodies
+                    .iter()
+                    .any(|b| b.mass_me >= 0.12 && b.semi_major_axis_au < snap.snow_line_au * 0.92)
+            {
+                t_first_inner_rocky = Some(snap.age_myr);
+            }
+            if t_first_giant.is_none() && snap.gas_giant_count > 0 {
+                t_first_giant = Some(snap.age_myr);
+            }
+            while cp_idx < cps.len() && sim.age_myr >= cps[cp_idx] {
+                cp_counts.push(format!("{}@{:.2}", snap.planet_count, cps[cp_idx]));
+                cp_idx += 1;
+            }
+        }
+        println!(
+            "  {:18} | t=0: {} pl | 1st_pl={:>6} | 1st_inR={:>6} | 1st_GG={:>6} | P(t): {}",
+            sc.as_str(),
+            snap0.planet_count,
+            t_first_planet
+                .map(|v| format!("{v:.2}My"))
+                .unwrap_or_else(|| "  none".into()),
+            t_first_inner_rocky
+                .map(|v| format!("{v:.2}My"))
+                .unwrap_or_else(|| "  none".into()),
+            t_first_giant
+                .map(|v| format!("{v:.2}My"))
+                .unwrap_or_else(|| "  none".into()),
+            cp_counts.join("  ")
+        );
+    }
+    println!();
+
+    // =========================================================================
+    // EXPERIMENT 1: All 6 Scenarios x N Seeds to 40-50 Myr
+    // =========================================================================
+    let n_seeds = if timeline_only {
+        1_usize
+    } else if probe_mode {
+        2_usize
+    } else {
+        6_usize
+    };
+    let exp1_myr = if timeline_only {
+        30.0
+    } else if probe_mode {
+        35.0
+    } else {
+        40.0
+    };
     let mut jobs_exp1 = Vec::with_capacity(scenarios.len() * n_seeds);
     for sc in scenarios {
         let base = SimConfig::for_scenario(sc);
@@ -752,6 +822,13 @@ fn main() {
     for (idx, sc) in scenarios.iter().enumerate() {
         let slice = &res_exp1[idx * n_seeds..(idx + 1) * n_seeds];
         print_scenario_report(sc.label(), slice);
+    }
+    if timeline_only {
+        println!(
+            "\nTimeline check completed in {:.1}s",
+            t0.elapsed().as_secs_f64()
+        );
+        return;
     }
 
     // =========================================================================
