@@ -23,11 +23,11 @@
 /pkg/*
   Cache-Control: public, max-age=31536000, immutable
 
-/app.js
+/app.*.js
   Cache-Control: public, max-age=31536000, immutable
 
-/styles.css
+/styles.*.css
   Cache-Control: public, max-age=31536000, immutable
 
-/article.css
+/article.*.css
   Cache-Control: public, max-age=31536000, immutable

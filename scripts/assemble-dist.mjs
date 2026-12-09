@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -41,46 +42,58 @@ const replaceChecked = (content, target, replacement, fileLabel) => {
   return content.replaceAll(target, replacement);
 };
 
-// 1. Hash WASM first, then rewrite glue, then hash glue, then rewrite app.js, then hash app.js!
+// 1. Emit true content-hashed filenames (immune to CDN query-string stripping + safe with immutable headers!)
 const wasmHash = hashFile(join(distPkg, 'accreto_bg.wasm'));
+const wasmName = `accreto_bg.${wasmHash}.wasm`;
+renameSync(join(distPkg, 'accreto_bg.wasm'), join(distPkg, wasmName));
 
-const gluePath = join(distPkg, 'accreto.js');
-let glueJs = readFileSync(gluePath, 'utf8');
+const glueRawPath = join(distPkg, 'accreto.js');
+let glueJs = readFileSync(glueRawPath, 'utf8');
 if (glueJs.includes("'accreto_bg.wasm'")) {
-  glueJs = glueJs.replaceAll("'accreto_bg.wasm'", `'accreto_bg.wasm?v=${wasmHash}'`);
-  writeFileSync(gluePath, glueJs, 'utf8');
+  glueJs = glueJs.replaceAll("'accreto_bg.wasm'", `'${wasmName}'`);
+  writeFileSync(glueRawPath, glueJs, 'utf8');
 }
-const glueHash = hashFile(gluePath);
+const glueHash = hashFile(glueRawPath);
+const glueName = `accreto.${glueHash}.js`;
+renameSync(glueRawPath, join(distPkg, glueName));
 
-const appPath = join(outDir, 'app.js');
-let appJs = readFileSync(appPath, 'utf8');
-appJs = replaceChecked(appJs, './pkg/accreto.js', `./pkg/accreto.js?v=${glueHash}`, 'dist/app.js');
-appJs = replaceChecked(appJs, './pkg/accreto_bg.wasm', `./pkg/accreto_bg.wasm?v=${wasmHash}`, 'dist/app.js');
-writeFileSync(appPath, appJs, 'utf8');
+const appRawPath = join(outDir, 'app.js');
+let appJs = readFileSync(appRawPath, 'utf8');
+appJs = replaceChecked(appJs, './pkg/accreto.js', `./pkg/${glueName}`, 'dist/app.js');
+appJs = replaceChecked(appJs, './pkg/accreto_bg.wasm', `./pkg/${wasmName}`, 'dist/app.js');
+writeFileSync(appRawPath, appJs, 'utf8');
+const appHash = hashFile(appRawPath);
+const appName = `app.${appHash}.js`;
+renameSync(appRawPath, join(outDir, appName));
 
-const appHash = hashFile(appPath);
-const cssHash = hashFile(join(outDir, 'styles.css'));
+const cssRawPath = join(outDir, 'styles.css');
+const cssHash = hashFile(cssRawPath);
+const cssName = `styles.${cssHash}.css`;
+renameSync(cssRawPath, join(outDir, cssName));
 
-// 2. Rewrite index.html with final hashes
+// 2. Rewrite index.html with true hashed asset paths
 const indexPath = join(outDir, 'index.html');
 let indexHtml = readFileSync(indexPath, 'utf8');
-indexHtml = replaceChecked(indexHtml, 'href="./styles.css"', `href="./styles.css?v=${cssHash}"`, 'dist/index.html');
-indexHtml = replaceChecked(indexHtml, 'src="./app.js"', `src="./app.js?v=${appHash}"`, 'dist/index.html');
+indexHtml = replaceChecked(indexHtml, 'href="./styles.css"', `href="./${cssName}"`, 'dist/index.html');
+indexHtml = replaceChecked(indexHtml, 'src="./app.js"', `src="./${appName}"`, 'dist/index.html');
 writeFileSync(indexPath, indexHtml, 'utf8');
 
-// 3. Cache-bust /physics and 404 companion pages
+// 3. Emit true hashed article.css for /physics and 404 companion pages
 const physicsPath = join(outDir, 'physics.html');
 const notFoundPath = join(outDir, '404.html');
-const articleCssPath = join(outDir, 'article.css');
-if (existsSync(articleCssPath)) {
-  const articleCssHash = hashFile(articleCssPath);
+const articleCssRawPath = join(outDir, 'article.css');
+let articleCssName = 'article.css';
+if (existsSync(articleCssRawPath)) {
+  const articleCssHash = hashFile(articleCssRawPath);
+  articleCssName = `article.${articleCssHash}.css`;
+  renameSync(articleCssRawPath, join(outDir, articleCssName));
   for (const [pagePath, label] of [
     [physicsPath, 'dist/physics.html'],
     [notFoundPath, 'dist/404.html'],
   ]) {
     if (existsSync(pagePath)) {
       let html = readFileSync(pagePath, 'utf8');
-      html = replaceChecked(html, 'href="/article.css"', `href="/article.css?v=${articleCssHash}"`, label);
+      html = replaceChecked(html, 'href="/article.css"', `href="/${articleCssName}"`, label);
       writeFileSync(pagePath, html, 'utf8');
     }
   }
@@ -94,14 +107,14 @@ const required = [
   '404.html',
   'robots.txt',
   'sitemap.xml',
-  'styles.css',
-  'article.css',
-  'app.js',
+  cssName,
+  articleCssName,
+  appName,
   'favicon.svg',
   'manifest.json',
   'og-card.png',
-  'pkg/accreto.js',
-  'pkg/accreto_bg.wasm',
+  `pkg/${glueName}`,
+  `pkg/${wasmName}`,
 ];
 for (const rel of required) {
   if (!existsSync(join(outDir, rel))) {
@@ -111,5 +124,5 @@ for (const rel of required) {
 }
 
 console.log(
-  `Assembled dist/ cleanly (wasm=${wasmHash}, glue=${glueHash}, app=${appHash}, css=${cssHash})`,
+  `Assembled dist/ cleanly (wasm=${wasmName}, glue=${glueName}, app=${appName}, css=${cssName}, article=${articleCssName})`,
 );

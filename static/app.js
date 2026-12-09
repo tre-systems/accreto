@@ -507,8 +507,8 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     if (!ctx || !tel) return;
     lastTel = tel;
     const rect = canvasEl.getBoundingClientRect();
-    const W = Math.max(260, Math.round(rect.width || window.innerWidth - 28));
-    const H = Math.max(68, Math.round(rect.height || 92));
+    const W = Math.max(260, Math.min(3840, Math.round(rect.width || window.innerWidth - 28)));
+    const H = Math.max(68, Math.min(120, Math.round(rect.height || 92)));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     if (canvasEl.width !== Math.round(W * dpr) || canvasEl.height !== Math.round(H * dpr)) {
