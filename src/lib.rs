@@ -57,7 +57,7 @@ impl AccretoApp {
             camera,
             renderer,
             visual: VisualSettings::default(),
-            speed_mult: 1.4,
+            speed_mult: 0.3,
             paused: false,
         })
     }
@@ -66,13 +66,21 @@ impl AccretoApp {
         self.graphics.is_device_lost()
     }
 
+    pub fn max_texture_dim(&self) -> u32 {
+        self.graphics.max_texture_dim()
+    }
+
     /// Resize the WebGPU swapchain and HDR post-processing targets safely.
     pub fn resize(&mut self, width: u32, height: u32) {
         if self.graphics.resize(width, height) {
             let (w, h) = self.graphics.size;
             self.camera.set_aspect(w, h);
-            self.renderer
-                .resize(&self.graphics.device, &self.graphics.queue, (w, h));
+            self.renderer.resize(
+                &self.graphics.device,
+                &self.graphics.queue,
+                (w, h),
+                self.visual.bloom_strength,
+            );
         }
     }
 
@@ -160,7 +168,11 @@ impl AccretoApp {
     }
 
     pub fn set_speed(&mut self, speed: f64) {
-        self.speed_mult = speed.clamp(0.1, 16.0);
+        self.speed_mult = speed.clamp(0.05, 16.0);
+    }
+
+    pub fn speed(&self) -> f64 {
+        self.speed_mult
     }
 
     // === Scenario & Astrophysics Parameter Controls ===
@@ -310,13 +322,15 @@ impl AccretoApp {
 #[cfg(test)]
 mod tests {
     use crate::renderer::{
-        GpuGiantWake, GpuGravBody, GpuParticle, GpuPlanet, OverlayVertex, SceneUniforms,
-        SimComputeUniforms,
+        GpuGiantWake, GpuGravBody, GpuImpactBurst, GpuParticle, GpuPlanet, OverlayVertex,
+        SceneUniforms, SimComputeUniforms,
     };
 
     #[test]
     fn gpu_buffer_structs_have_valid_alignment() {
         assert_eq!(std::mem::size_of::<SceneUniforms>() % 16, 0);
+        assert_eq!(std::mem::size_of::<GpuImpactBurst>(), 96);
+        assert_eq!(std::mem::size_of::<SimComputeUniforms>(), 448);
         assert_eq!(std::mem::size_of::<SimComputeUniforms>() % 16, 0);
         assert_eq!(std::mem::size_of::<GpuGravBody>(), 32);
         assert_eq!(std::mem::size_of::<GpuGiantWake>(), 16);
@@ -327,20 +341,53 @@ mod tests {
 
     #[test]
     fn all_wgsl_shaders_parse_and_validate_with_core_webgpu_capabilities() {
-        let shaders = [
+        let shaders: [(&str, &str, &[&str]); 7] = [
             (
                 "disk_compute.wgsl",
                 include_str!("shaders/disk_compute.wgsl"),
+                &["main"],
             ),
-            ("backdrop.wgsl", include_str!("shaders/backdrop.wgsl")),
-            ("nebula_disk.wgsl", include_str!("shaders/nebula_disk.wgsl")),
-            ("particles.wgsl", include_str!("shaders/particles.wgsl")),
-            ("planets.wgsl", include_str!("shaders/planets.wgsl")),
-            ("overlays.wgsl", include_str!("shaders/overlays.wgsl")),
-            ("post.wgsl", include_str!("shaders/post.wgsl")),
+            (
+                "backdrop.wgsl",
+                include_str!("shaders/backdrop.wgsl"),
+                &["vs_main", "fs_main"],
+            ),
+            (
+                "nebula_disk.wgsl",
+                include_str!("shaders/nebula_disk.wgsl"),
+                &["vs_main", "fs_main"],
+            ),
+            (
+                "particles.wgsl",
+                include_str!("shaders/particles.wgsl"),
+                &["vs_main", "fs_main"],
+            ),
+            (
+                "planets.wgsl",
+                include_str!("shaders/planets.wgsl"),
+                &["vs_main", "fs_main"],
+            ),
+            (
+                "overlays.wgsl",
+                include_str!("shaders/overlays.wgsl"),
+                &["vs_main", "fs_main"],
+            ),
+            (
+                "post.wgsl",
+                include_str!("shaders/post.wgsl"),
+                &[
+                    "vs_full",
+                    "fs_nebula_upsample",
+                    "fs_bright",
+                    "fs_downsample",
+                    "fs_blur_h",
+                    "fs_blur_v",
+                    "fs_composite",
+                ],
+            ),
         ];
 
-        for (name, src) in shaders {
+        for (name, src, expected_eps) in shaders {
             let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| {
                 panic!("WGSL parse failed in {name}:\n{}", e.emit_to_string(src))
             });
@@ -352,6 +399,17 @@ mod tests {
             validator
                 .validate(&module)
                 .unwrap_or_else(|e| panic!("Core WebGPU WGSL validation failed in {name}:\n{e:?}"));
+            let actual: Vec<&str> = module
+                .entry_points
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect();
+            for ep in expected_eps {
+                assert!(
+                    actual.contains(ep),
+                    "Shader {name} missing required entry point {ep:?} (found {actual:?})"
+                );
+            }
         }
     }
 }

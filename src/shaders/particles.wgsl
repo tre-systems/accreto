@@ -1,8 +1,9 @@
-// Galacto-grade HDR particle swarm renderer:
+// Galacto-grade HDR particle swarm & Planckian blackbody giant-impact ejecta renderer:
 // - 3-vertex circumscribed triangle billboards (50% fewer vertex invocations than quads!)
-// - Frustum & behind-camera vertex culling
-// - Screen-stabilized minimum pixel radius + brightness conservation
-// - Dual-zone diamond pinpoint core + soft airy halo + Henyey-Greenstein forward glint
+// - Frustum & behind-camera vertex culling + screen-stabilized minimum pixel radius
+// - True Planckian blackbody color ramp for rocky magma vs icy steam giant-impact debris
+// - Velocity-aligned micro-streaking for incandescent ballistic impact sparks
+// - Analytic edge-on midplane dust-lane extinction so JWST/HH 30 dark lanes cut crisply through the swarm!
 
 struct SceneUniforms {
     view_proj: mat4x4<f32>,
@@ -32,12 +33,27 @@ struct VsOut {
     @location(1) color: vec3<f32>,
 };
 
+// Analytic Planckian blackbody ramp for hot silicate impact plasma -> molten gold -> crimson ember -> dark ash
+fn impact_blackbody(t_norm: f32) -> vec3<f32> {
+    let t = clamp(t_norm, 0.0, 1.0);
+    let c0 = vec3<f32>(0.24, 0.06, 0.02);
+    let c1 = vec3<f32>(1.65, 0.28, 0.04);
+    let c2 = vec3<f32>(2.95, 1.42, 0.36);
+    let c3 = vec3<f32>(3.85, 4.15, 5.15);
+    if (t < 0.33) {
+        return mix(c0, c1, t / 0.33);
+    }
+    if (t < 0.72) {
+        return mix(c1, c2, (t - 0.33) / 0.39);
+    }
+    return mix(c2, c3, (t - 0.72) / 0.28);
+}
+
 @vertex
 fn vs_main(
     @builtin(vertex_index) vi: u32,
     @builtin(instance_index) ii: u32,
 ) -> VsOut {
-    // Circumscribed equilateral triangle covering the unit disk [-1, 1]^2 cleanly with 3 vertices
     var tri = array<vec2<f32>, 3>(
         vec2<f32>(-1.7320508, -1.0),
         vec2<f32>(1.7320508, -1.0),
@@ -52,7 +68,6 @@ fn vs_main(
     let gas = scene.time_and_disk.z;
 
     let clip_center = scene.view_proj * vec4<f32>(world_pos, 1.0);
-    // Reject behind-camera or far off-frustum particles early
     if (clip_center.w <= 0.06
         || abs(clip_center.x) > clip_center.w * 1.18
         || abs(clip_center.y) > clip_center.w * 1.18)
@@ -64,39 +79,80 @@ fn vs_main(
         return culled;
     }
 
-    // Screen-stabilized minimum angular size (~1.5 px floor) prevents sub-pixel temporal shimmer
-    let world_size = p.vel_size.w * select(0.55, 1.48, comp > 1.5);
+    let is_ejecta = comp > 1.5;
+    let world_size = p.vel_size.w * select(0.55, 1.38, is_ejecta);
     let min_world = clip_center.w * 0.0021;
-    let max_world = clip_center.w * 0.018;
+    let max_world = clip_center.w * 0.017;
     let size = clamp(max(world_size, min_world), min_world, max_world);
     let area_comp = clamp(world_size / size, 0.34, 1.0);
 
-    let offset = (scene.camera_right.xyz * corner.x + scene.camera_up.xyz * corner.y) * size;
-    let clip = scene.view_proj * vec4<f32>(world_pos + offset, 1.0);
-
-    // Galacto jewel-tone palette: warm gold silicates, icy sapphire outer grains, blazing magma ejecta
-    let rock_col = vec3<f32>(1.16, 0.64, 0.24);
-    let hot_rock_col = vec3<f32>(1.65, 1.24, 0.68);
-    let ice_col = vec3<f32>(0.42, 0.78, 1.32);
-    let ejecta_col = vec3<f32>(2.65, 1.12, 0.30);
-
-    var col: vec3<f32>;
-    if (comp > 1.5) {
-        col = mix(vec3<f32>(1.35, 0.44, 0.14), ejecta_col, clamp(heat, 0.0, 1.0));
-    } else {
-        let base_c = mix(rock_col, ice_col, clamp(comp, 0.0, 1.0));
-        col = mix(base_c, hot_rock_col, clamp(heat * 0.72, 0.0, 0.88));
+    // Subtle velocity-aligned micro-streaking for blazing hot impact ejecta sparks!
+    var basis_r = scene.camera_right.xyz;
+    var basis_u = scene.camera_up.xyz;
+    var sx = 1.0;
+    var sy = 1.0;
+    if (is_ejecta && heat > 0.42) {
+        let vel = p.vel_size.xyz;
+        let vx = dot(vel, scene.camera_right.xyz);
+        let vy = dot(vel, scene.camera_up.xyz);
+        let vlen = sqrt(vx * vx + vy * vy);
+        if (vlen > 0.04) {
+            let dir2 = vec2<f32>(vx, vy) / vlen;
+            basis_r = scene.camera_right.xyz * dir2.x + scene.camera_up.xyz * dir2.y;
+            basis_u = -scene.camera_right.xyz * dir2.y + scene.camera_up.xyz * dir2.x;
+            sx = 1.0 + 1.55 * clamp(heat - 0.42, 0.0, 1.0);
+            sy = 0.82;
+        }
     }
 
-    // Subtle Henyey-Greenstein forward-scatter glint matching nebula_disk.wgsl
+    let offset = (basis_r * (corner.x * sx) + basis_u * (corner.y * sy)) * size;
+    let clip = scene.view_proj * vec4<f32>(world_pos + offset, 1.0);
+
+    // Galacto jewel-tone palette: warm amber silicates -> champagne frost -> sapphire outer ice
+    let rock_col = vec3<f32>(1.14, 0.62, 0.24);
+    let frost_mid = vec3<f32>(0.88, 0.78, 0.62);
+    let hot_rock_col = vec3<f32>(1.60, 1.20, 0.64);
+    let ice_col = vec3<f32>(0.42, 0.78, 1.34);
+
+    var col: vec3<f32>;
+    if (is_ejecta) {
+        let ice_f = clamp(comp - 2.0, 0.0, 1.0);
+        let t_bb = clamp(heat * 0.58, 0.0, 1.0);
+        let rocky_bb = impact_blackbody(t_bb);
+        let icy_vapor = mix(
+            vec3<f32>(0.32, 0.54, 0.85),
+            vec3<f32>(2.40, 3.20, 4.10),
+            clamp(t_bb * 1.15, 0.0, 1.0),
+        );
+        col = mix(rocky_bb, icy_vapor, ice_f * 0.78);
+    } else {
+        let c_t = clamp(comp, 0.0, 1.0);
+        let base_c = select(
+            mix(frost_mid, ice_col, (c_t - 0.5) * 2.0),
+            mix(rock_col, frost_mid, c_t * 2.0),
+            c_t < 0.5,
+        );
+        col = mix(base_c, hot_rock_col, clamp(heat * 0.65, 0.0, 0.82));
+    }
+
+    // Subtle Henyey-Greenstein forward-scatter glint + analytic edge-on dark dust-lane extinction!
     let view_ray = normalize(world_pos - scene.camera_pos.xyz);
     let r_star = max(length(world_pos), 0.18);
     let fwd_glint = 0.64 + 0.62 * pow(max(dot(world_pos / r_star, -view_ray), 0.0), 2.2);
     let illum = clamp(1.95 / pow(r_star, 0.42), 0.30, 2.0);
 
-    // Harmonize density with volumetric nebula during gas-rich epochs, sparkle crisply post-gas
+    var lane_atten = 1.0;
+    if (gas > 0.02 && !is_ejecta) {
+        let view_edge = 1.0 - abs(scene.camera_forward.y);
+        let h_p = 0.056 * pow(r_star, 1.22);
+        let y_mid = exp(-0.5 * pow(world_pos.y / max(h_p, 0.02), 2.0));
+        let behind_center = smoothstep(-0.35, 0.55, dot(world_pos / r_star, scene.camera_forward.xyz));
+        lane_atten = exp(-gas * view_edge * view_edge * 2.35 * y_mid * (0.35 + 0.65 * behind_center));
+    }
+
     let density_balance = mix(0.28, 0.17, gas);
-    let intensity = bright * illum * fwd_glint * area_comp * select(density_balance, 0.85, comp > 1.5);
+    let ejecta_gain = mix(0.32, 0.92, clamp(heat * 0.72, 0.0, 1.0));
+    let intensity = bright * illum * fwd_glint * area_comp * lane_atten * select(density_balance, ejecta_gain, is_ejecta);
 
     var out: VsOut;
     out.clip_pos = clip;
@@ -112,7 +168,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     let d = sqrt(d2);
-    // Galacto-style crystalline pinpoint diamond core + soft airy halo!
     let core = exp(-d2 * 26.0);
     let halo = pow(1.0 - d, 2.8) * 0.30;
     return vec4<f32>(in.color * (core + halo), 0.0);

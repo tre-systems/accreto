@@ -629,39 +629,51 @@ impl DiskGrid {
         let mut next_p = [0.0_f64; GRID_BINS];
 
         for _ in 0..sub {
-            // Compute conservative cell-interface fluxes F_{k+1/2} = 2*pi*r * Sigma_p * v_r (M_earth / Myr)
-            let mut flux = [0.0_f64; GRID_BINS + 1];
+            // Compute conservative, positivity-preserving cell-interface pebble fluxes (M_earth / Myr).
+            // Outgoing mass from any cell is capped to 85% of that cell's available pebble mass per substep
+            // so even huge CFL steps stay strictly mass-conserving without creating negative-clamped mass!
+            let mut dm_cell = [0.0_f64; GRID_BINS];
+
             // Inner boundary: inward-drifting pebbles accrete into star / sublimate
-            flux[0] = if v_r[0] < 0.0 {
-                2.0 * PI * self.r[0] * self.sigma_p[0] * v_r[0]
-            } else {
-                0.0
-            };
-            flux[GRID_BINS] = 0.0;
+            if v_r[0] < 0.0 {
+                let raw_out = (-2.0 * PI * self.r[0] * self.sigma_p[0] * v_r[0]) * dt_sub;
+                let capped = raw_out.min(self.sigma_p[0] * self.area[0] * 0.45);
+                dm_cell[0] -= capped;
+            }
 
             for k in 0..(GRID_BINS - 1) {
                 let r_face = 0.5 * (self.r[k] + self.r[k + 1]);
                 let v_face = 0.5 * (v_r[k] + v_r[k + 1]);
-                let upwind_sigma = if v_face >= 0.0 {
-                    self.sigma_p[k]
+                let upwind_idx = if v_face >= 0.0 { k } else { k + 1 };
+                let avail_upwind = self.sigma_p[upwind_idx] * self.area[upwind_idx] * 0.45;
+                let mass_move =
+                    (2.0 * PI * r_face * self.sigma_p[upwind_idx] * v_face.abs() * dt_sub)
+                        .min(avail_upwind);
+
+                if v_face >= 0.0 {
+                    dm_cell[k] -= mass_move;
+                    dm_cell[k + 1] += mass_move;
                 } else {
-                    self.sigma_p[k + 1]
-                };
-                // Water-ice sublimation factor when icy pebbles cross inward past the 170 K snow line!
-                let subl = if v_face < 0.0
-                    && self.temp_k[k] > SNOW_LINE_TEMP_K
-                    && self.temp_k[k + 1] <= SNOW_LINE_TEMP_K
-                {
-                    0.50
-                } else {
-                    1.0
-                };
-                flux[k + 1] = 2.0 * PI * r_face * upwind_sigma * v_face * subl;
+                    let crossing_snow_inward =
+                        self.temp_k[k] > SNOW_LINE_TEMP_K && self.temp_k[k + 1] <= SNOW_LINE_TEMP_K;
+                    if crossing_snow_inward {
+                        // Cell k+1 loses full ice+rock pebble mass; 50% dry silicate enters cell k
+                        // and 50% sublimated H2O vapor joins local gas bin `sigma_g[k]`!
+                        dm_cell[k + 1] -= mass_move;
+                        dm_cell[k] += 0.50 * mass_move;
+                        let vapor_me = 0.50 * mass_move;
+                        self.sigma_g[k] += vapor_me / self.area[k];
+                        self.sigma_g_eff[k] = self.sigma_g[k] * self.gap[k];
+                        self.total_gas_mass_me += vapor_me;
+                    } else {
+                        dm_cell[k + 1] -= mass_move;
+                        dm_cell[k] += mass_move;
+                    }
+                }
             }
 
             for k in 0..GRID_BINS {
-                let dm = (flux[k] - flux[k + 1]) * dt_sub;
-                next_p[k] = (self.sigma_p[k] + dm / self.area[k]).max(0.0);
+                next_p[k] = (self.sigma_p[k] + dm_cell[k] / self.area[k]).max(0.0);
             }
             self.sigma_p = next_p;
         }
@@ -751,6 +763,22 @@ mod tests {
         assert!(
             st_outer > st_inner * 4.0,
             "icy outer pebbles must have much larger Stokes number than dry inner silicates: inner={st_inner}, outer={st_outer}"
+        );
+    }
+
+    #[test]
+    fn snow_line_sublimation_converts_half_ice_flux_to_gas_vapor() {
+        let mut disk = DiskGrid::new(1.0, 1.2, 1.1, 4.0e-4);
+        let gas_before = disk.total_gas_mass_me;
+        let peb_before = disk.total_pebble_mass_me;
+        disk.step_pebbles_upwind(0.25, 1.0);
+        assert!(
+            disk.total_gas_mass_me > gas_before,
+            "icy pebbles crossing inward past 170 K snow line must release H2O vapor into gas disk"
+        );
+        assert!(
+            disk.total_pebble_mass_me < peb_before,
+            "sublimation + inner drift must reduce pebble mass conservatively"
         );
     }
 }

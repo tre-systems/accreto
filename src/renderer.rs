@@ -30,10 +30,11 @@ use wgpu::util::DeviceExt;
 const WORKGROUP_SIZE: u32 = 64;
 const MAX_GRAV_BODIES: usize = 32;
 const MAX_GIANT_WAKES: usize = 12;
+const MAX_IMPACT_BURSTS: usize = 4;
 const MAX_OVERLAY_VERTS: usize = 24_576;
-const MAX_PLANET_SLOTS: usize = MAX_GPU_BODIES + 1 + 16; // bodies + protostar + impact flashes
+const MAX_PLANET_SLOTS: usize = MAX_GPU_BODIES + 1 + 16; // bodies + protostar + impact plumes
 
-pub const DEFAULT_PARTICLE_COUNT: u32 = 49_152;
+pub const DEFAULT_PARTICLE_COUNT: u32 = 60_000;
 pub const MIN_PARTICLE_COUNT: u32 = 16_384;
 pub const MAX_PARTICLE_COUNT: u32 = 131_072;
 
@@ -58,17 +59,34 @@ pub struct SceneUniforms {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+pub struct GpuImpactBurst {
+    /// xyz = impact center pos (AU), w = intensity (0.5..2.5)
+    pub pos_intensity: [f32; 4],
+    /// xyz = COM velocity (AU/code), w = ejecta_speed_code
+    pub vel_speed: [f32; 4],
+    /// xyz = unit impact_axis (contact normal), w = b_param (0..1)
+    pub axis_bparam: [f32; 4],
+    /// xyz = unit rel_vel_dir, w = ice_fraction (0..1)
+    pub rel_vel_ice: [f32; 4],
+    /// xyz = unit plane_normal, w = seed
+    pub plane_seed: [f32; 4],
+    /// x = slice_start (u32), y = slice_quota (u32), z = regime (0..3), w = 0
+    pub slice_regime: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 pub struct SimComputeUniforms {
     /// x = dt_orb_total, y = dt_myr_total, z = star_mass_solar, w = gas_fraction
     pub dt_and_star: [f32; 4],
-    /// x = snow_line_au, y = r_in_au, z = r_out_au, w = particle_count as f32
-    pub disk_and_time: [f32; 4],
-    /// x = grav_body_count, y = impact_active (0/1), z = substeps (2..16), w = frame_index
+    /// x = snow_line_au, y = r_in_au, z = r_out_au, w = star_luminosity
+    pub disk_and_lum: [f32; 4],
+    /// x = particle_count, y = grav_body_count, z = substeps (1..16), w = frame_index
     pub counts: [u32; 4],
-    /// xyz = impact pos (AU), w = intensity
-    pub impact_pos: [f32; 4],
-    /// xyz = impact vel, w = star_luminosity
-    pub impact_vel: [f32; 4],
+    /// x = burst_count (0..4), y = real_dt_sec.to_bits(), z = 0, w = 0
+    pub burst_meta: [u32; 4],
+    /// Up to 4 simultaneous disjoint workgroup-aligned anisotropic ejecta bursts
+    pub bursts: [GpuImpactBurst; MAX_IMPACT_BURSTS],
 }
 
 #[repr(C)]
@@ -182,6 +200,7 @@ pub struct Renderer {
     overlay_verts: Vec<OverlayVertex>,
     frame_index: u32,
     elapsed_sec: f32,
+    ejecta_cursor: u32,
 }
 
 impl Renderer {
@@ -720,6 +739,7 @@ impl Renderer {
             overlay_verts: Vec::with_capacity(MAX_OVERLAY_VERTS),
             frame_index: 0,
             elapsed_sec: 0.0,
+            ejecta_cursor: 0,
         }
     }
 
@@ -748,6 +768,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         self.particle_count = count;
+        self.ejecta_cursor = 0;
         self.compute_bg = make_compute_bg(
             device,
             &self.compute_layout,
@@ -764,8 +785,14 @@ impl Renderer {
         );
     }
 
-    pub fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: (u32, u32)) {
-        self.post.resize(device, queue, size);
+    pub fn resize(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: (u32, u32),
+        bloom_strength: f32,
+    ) {
+        self.post.resize(device, queue, size, bloom_strength);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -784,7 +811,9 @@ impl Renderer {
     ) {
         self.frame_index = self.frame_index.wrapping_add(1);
         if !paused {
-            self.elapsed_sec += real_dt_sec;
+            // Sync volumetric nebula shear & circumplanetary sub-disks directly to the orbital clock
+            // so gas filaments and planets co-rotate identically at 0.05x, 0.30x, and 10x!
+            self.elapsed_sec += dt_orb_code / (2.6 * TAU);
         }
 
         // 1. Gather top massive bodies for GPU gravity & hoisted spiral wakes (zero heap allocs!)
@@ -849,34 +878,70 @@ impl Renderer {
         }
         queue.write_buffer(&self.giant_wake_buf, 0, bytemuck::cast_slice(&wakes));
 
-        // Giant-impact GPU ejecta burst (written ONCE before dispatch — zero queue overwrite race!)
-        let mut impact_active = 0u32;
-        let mut impact_pos = [0.0_f32; 4];
-        let mut impact_vel = [0.0_f32; 4];
+        // Up to 4 simultaneous disjoint workgroup-aligned anisotropic ejecta bursts (zero warp divergence!)
+        let mut bursts = [GpuImpactBurst::zeroed(); MAX_IMPACT_BURSTS];
+        let mut burst_count = 0usize;
+        let max_quota = ((self.particle_count / 12) / WORKGROUP_SIZE).max(2) * WORKGROUP_SIZE;
         for ev in &mut sim.impact_events {
-            if !ev.ejecta_spawned {
+            if !ev.ejecta_spawned && burst_count < MAX_IMPACT_BURSTS {
                 ev.ejecta_spawned = true;
-                impact_active = 1;
-                impact_pos = [
-                    ev.pos.x as f32,
-                    ev.pos.y as f32,
-                    ev.pos.z as f32,
-                    ev.intensity,
-                ];
-                impact_vel = [ev.vel.x as f32, ev.vel.y as f32, ev.vel.z as f32, 0.0];
-                break;
+                let raw_quota =
+                    (512.0 + 768.0 * ev.intensity.sqrt() + 420.0 * ev.ejecta_mass_me.sqrt())
+                        .clamp(512.0, 1920.0) as u32;
+                let quota = (raw_quota.div_ceil(WORKGROUP_SIZE) * WORKGROUP_SIZE).min(max_quota);
+                let start =
+                    (self.ejecta_cursor / WORKGROUP_SIZE) * WORKGROUP_SIZE % self.particle_count;
+                self.ejecta_cursor = (start + quota) % self.particle_count;
+
+                bursts[burst_count] = GpuImpactBurst {
+                    pos_intensity: [
+                        ev.pos.x as f32,
+                        ev.pos.y as f32,
+                        ev.pos.z as f32,
+                        ev.intensity,
+                    ],
+                    vel_speed: [
+                        ev.vel.x as f32,
+                        ev.vel.y as f32,
+                        ev.vel.z as f32,
+                        ev.ejecta_speed_code,
+                    ],
+                    axis_bparam: [
+                        ev.impact_axis.x as f32,
+                        ev.impact_axis.y as f32,
+                        ev.impact_axis.z as f32,
+                        ev.impact_param_b,
+                    ],
+                    rel_vel_ice: [
+                        ev.rel_vel_dir.x as f32,
+                        ev.rel_vel_dir.y as f32,
+                        ev.rel_vel_dir.z as f32,
+                        ev.ice_fraction,
+                    ],
+                    plane_seed: [
+                        ev.plane_normal.x as f32,
+                        ev.plane_normal.y as f32,
+                        ev.plane_normal.z as f32,
+                        ev.seed,
+                    ],
+                    slice_regime: [start, quota, ev.regime as u32, 0],
+                };
+                burst_count += 1;
             }
         }
 
         let star_lum =
             effective_luminosity(sim.config.star_mass_solar, sim.age_myr, sim.gas_fraction) as f32;
-        impact_vel[3] = star_lum;
 
-        // Dynamically scale fused GPU compute substeps so inner dust stays stable even at 10x speed!
+        // Stellar/cavity-aware fused GPU compute substeps: runs just 1-2 substeps at 0.30x (2x faster!)
+        // while still protecting ultra-close inner dust at 10x speed!
+        let dt_gpu_safe = (0.28 * (sim.disk.r_in as f32).powf(1.5)
+            / (sim.config.star_mass_solar as f32).max(0.1).sqrt())
+        .clamp(0.024, 0.085);
         let gpu_substeps = if paused {
             1
         } else {
-            ((dt_orb_code / 0.08).ceil() as u32).clamp(2, 16)
+            ((dt_orb_code / dt_gpu_safe).ceil() as u32).clamp(1, 16)
         };
 
         let compute_u = SimComputeUniforms {
@@ -886,20 +951,29 @@ impl Renderer {
                 sim.config.star_mass_solar as f32,
                 sim.gas_fraction as f32,
             ],
-            disk_and_time: [
+            disk_and_lum: [
                 sim.snow_line as f32,
                 sim.disk.r_in as f32,
                 sim.disk.r_out as f32,
-                self.particle_count as f32,
+                star_lum,
             ],
             counts: [
+                self.particle_count,
                 grav_count as u32,
-                impact_active,
                 gpu_substeps,
                 self.frame_index,
             ],
-            impact_pos,
-            impact_vel,
+            burst_meta: [
+                burst_count as u32,
+                if paused {
+                    0.0_f32.to_bits()
+                } else {
+                    real_dt_sec.to_bits()
+                },
+                0,
+                0,
+            ],
+            bursts,
         };
         queue.write_buffer(&self.compute_uniform_buf, 0, bytemuck::bytes_of(&compute_u));
 
@@ -960,10 +1034,9 @@ impl Renderer {
             },
         ));
 
-        for b in sim.bodies.iter().take(MAX_GPU_BODIES) {
-            if !b.alive {
-                continue;
-            }
+        // Upload mass-prioritized alive bodies (guarantees major planets are never truncated!)
+        for &idx in self.by_mass_scratch.iter().take(MAX_GPU_BODIES) {
+            let b = &sim.bodies[idx];
             let pos = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
             let total = b.total_mass_me().max(1e-9);
             let kind = b.classify();
@@ -998,23 +1071,30 @@ impl Renderer {
             ));
         }
 
-        // Volumetric additive HDR giant-impact shockwaves (kind = 10.0)
+        // Co-orbiting 3D volumetric blackbody giant-impact plumes (kind = 10.0, zero extra buffer bytes!)
         for ev in &sim.impact_events {
             let pos = Vec3::new(ev.pos.x as f32, ev.pos.y as f32, ev.pos.z as f32);
-            let age_t = (ev.age_sec / 2.2).clamp(0.0, 1.0);
+            let vel_dir =
+                Vec3::new(ev.vel.x as f32, ev.vel.y as f32, ev.vel.z as f32).normalize_or_zero();
+            let regime_seed = (ev.regime as u32 as f32) + ev.seed.clamp(0.0, 0.98) * 0.5;
             self.planet_scratch.push((
-                (pos - eye).length_squared() * 0.99,
+                (pos - eye).length_squared() * 0.985,
                 GpuPlanet {
                     pos_rad: [pos.x, pos.y, pos.z, ev.radius_au],
-                    comp: [0.0; 4],
-                    thermal_spin: [0.0; 4],
-                    props: [10.0, age_t, ev.intensity, 0.0],
+                    comp: [
+                        ev.impact_axis.x as f32,
+                        ev.impact_axis.y as f32,
+                        ev.impact_axis.z as f32,
+                        ev.impact_param_b,
+                    ],
+                    thermal_spin: [vel_dir.x, vel_dir.y, vel_dir.z, ev.ice_fraction],
+                    props: [10.0, ev.age_t.clamp(0.0, 1.0), ev.intensity, regime_seed],
                 },
             ));
         }
 
         self.planet_scratch.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, gp) in &self.planet_scratch {
+        for (_, gp) in self.planet_scratch.iter().take(MAX_PLANET_SLOTS) {
             self.planet_upload.push(*gp);
         }
         queue.write_buffer(
@@ -1040,7 +1120,7 @@ impl Renderer {
         });
 
         // (1) Single fused-substep Compute Pass (2D workgroup dispatch per WebGPU limits)
-        if !paused || impact_active != 0 {
+        if !paused || burst_count != 0 {
             let max_wg_x = device.limits().max_compute_workgroups_per_dimension;
             let total_groups = self.particle_count.div_ceil(WORKGROUP_SIZE);
             let groups_x = total_groups.min(max_wg_x);
@@ -1266,29 +1346,40 @@ impl Renderer {
             }
         }
 
-        // 4. Crisp camera-facing observatory target reticle around selected planet
+        // 4. Delicate ring-aware 4-arc observatory target bracket around selected planet
         if let Some(sel_id) = sim.selected_body_id
             && let Some(b) = sim.body_by_id(sel_id)
         {
             let (right, up, _) = camera.basis_vectors();
             let center = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
-            let r_ret = (b.visual_radius() as f32 * 2.25).max(0.09);
-            let col = Vec4::new(0.45, 0.92, 1.25, 0.88);
-            let segs = 48;
-            for i in 0..segs {
-                let a0 = (i as f32 / segs as f32) * TAU;
-                let a1 = ((i + 1) as f32 / segs as f32) * TAU;
-                let p0 = center + (right * a0.cos() + up * a0.sin()) * r_ret;
-                let p1 = center + (right * a1.cos() + up * a1.sin()) * r_ret;
-                push_seg(&mut self.overlay_verts, p0, p1, col);
+            let ring_mult = if b.has_rings(sim.gas_fraction) > 0.05 {
+                3.15
+            } else {
+                2.15
+            };
+            let r_ret = (b.visual_radius() as f32 * ring_mult).max(0.095);
+            let col = Vec4::new(0.48, 0.88, 1.18, 0.82);
+            let arc_half = 0.25_f32; // ~29° delicate corner arcs so planetary rings breathe cleanly!
+            let arc_segs = 8;
+            for q in 0..4 {
+                let mid = (q as f32 + 0.5) * std::f32::consts::FRAC_PI_2;
+                for s in 0..arc_segs {
+                    let t0 = s as f32 / arc_segs as f32;
+                    let t1 = (s + 1) as f32 / arc_segs as f32;
+                    let a0 = mid - arc_half + 2.0 * arc_half * t0;
+                    let a1 = mid - arc_half + 2.0 * arc_half * t1;
+                    let p0 = center + (right * a0.cos() + up * a0.sin()) * r_ret;
+                    let p1 = center + (right * a1.cos() + up * a1.sin()) * r_ret;
+                    push_seg(&mut self.overlay_verts, p0, p1, col);
+                }
             }
             for k in 0..4 {
                 let a = (k as f32) * std::f32::consts::FRAC_PI_2;
                 let dir = right * a.cos() + up * a.sin();
                 push_seg(
                     &mut self.overlay_verts,
-                    center + dir * (r_ret * 1.06),
-                    center + dir * (r_ret * 1.46),
+                    center + dir * (r_ret * 1.04),
+                    center + dir * (r_ret * 1.28),
                     col,
                 );
             }
@@ -1365,9 +1456,9 @@ fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
     let ln_max = r_max.ln();
 
     for i in 0..count {
-        // Balanced 50/50 log-radial + power-law distribution: prevents inner sand over-packing
-        // while keeping outer ALMA dust rings & Kuiper belts crisp and luminous!
-        let u = (i as f32 + rng.random::<f32>()) / count as f32;
+        // Golden-ratio quasi-random radial permutation so ANY contiguous 64-thread workgroup slice
+        // reclaimed for giant-impact ejecta is uniformly spread across all disk radii (zero ring holes!)
+        let u = ((i as f32 + 0.5) * 0.618_034 + rng.random::<f32>() * (1.0 / count as f32)).fract();
         let r_log = (ln_min + u * (ln_max - ln_min)).exp();
         let r_pow = r_min + (r_max - r_min) * u.powf(1.38);
         let r = 0.5 * r_log + 0.5 * r_pow;

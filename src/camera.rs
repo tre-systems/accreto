@@ -154,14 +154,14 @@ impl Camera {
         }
 
         if self.auto_orbit {
-            // Serene Galacto-style slow orbital drift with subtle sinusoidal pitch breathing
+            // Serene Galacto-style slow orbital drift harmonized to 0.30x default orbital cadence
             // (damp breathing amplitude near EdgeOn / TopDown so those viewpoints stay crisp!)
-            self.target_yaw += dt_sec * 0.055;
-            self.autopilot_phase += dt_sec * 0.14;
+            self.target_yaw += dt_sec * 0.034;
+            self.autopilot_phase += dt_sec * 0.090;
             let breathe = if self.base_pitch < 0.14 || self.base_pitch > FRAC_PI_2 - 0.18 {
-                0.012
+                0.010
             } else {
-                0.075
+                0.056
             };
             self.target_pitch = (self.base_pitch + self.autopilot_phase.sin() * breathe)
                 .clamp(0.03, FRAC_PI_2 - 0.03);

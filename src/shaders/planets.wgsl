@@ -65,8 +65,8 @@ fn vs_main(
     var scale = 1.55;
     var cam_shift = 0.25;
     if (kind > 9.5) {
-        // Giant-impact volumetric shockwave billboard
-        scale = 2.6;
+        // Giant-impact 3D volumetric sheared vapor & molten debris plume billboard
+        scale = 3.9;
         cam_shift = 0.0;
     } else if (kind > 8.5) {
         // Protostar photosphere + wide additive corona + 4-point diffraction spikes
@@ -155,6 +155,30 @@ fn hg_phase(cos_t: f32, g: f32) -> f32 {
     return (1.0 - g2) / (12.5663706 * d * sqrt(d));
 }
 
+// Analytic Planckian blackbody emission ramp for hot silicate impact plasma -> gold -> crimson ember
+fn impact_blackbody(t_norm: f32) -> vec3<f32> {
+    let t = clamp(t_norm, 0.0, 1.0);
+    let c0 = vec3<f32>(0.20, 0.04, 0.01);
+    let c1 = vec3<f32>(1.58, 0.25, 0.03);
+    let c2 = vec3<f32>(2.85, 1.34, 0.34);
+    let c3 = vec3<f32>(3.85, 4.15, 5.20);
+    if (t < 0.33) {
+        return mix(c0, c1, t / 0.33);
+    }
+    if (t < 0.72) {
+        return mix(c1, c2, (t - 0.33) / 0.39);
+    }
+    return mix(c2, c3, (t - 0.72) / 0.28);
+}
+
+fn safe_norm3(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let l2 = dot(v, v);
+    if (l2 > 1.0e-8) {
+        return v * inverseSqrt(l2);
+    }
+    return fallback;
+}
+
 // Premultiplied-alpha Porter-Duff "src OVER dst" helper
 fn premul_over(src: vec4<f32>, dst: vec4<f32>) -> vec4<f32> {
     return src + dst * (1.0 - src.a);
@@ -189,24 +213,133 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let fw = max(fwidth(r_norm), 0.0025);
     let sphere_aa = 1.0 - smoothstep(1.0 - fw * 1.15, 1.0 + fw * 0.45, r_norm);
 
-    // === CASE 0: VOLUMETRIC HDR GIANT-IMPACT SHOCKWAVE FLASH (kind == 10, pure additive) ===
+    // === CASE 0: 3D VOLUMETRIC DOMAIN-WARPED BLACKBODY GIANT-IMPACT PLUME (kind == 10) ===
+    // Renders: (1) brief 6500 K blue-white contact flash + 4-point diffraction sparkle,
+    // (2) 12-step 3D ridged FBM volumetric vapor & dust cloud shaped by collision regime
+    // (Oblique Synestia + polar vapor jets vs Grazing Hit-and-Run curved molten tidal bridge),
+    // cooling through Planckian blackbody (gold -> crimson) or icy cyan steam into starlit silicate dust!
     if (kind > 9.5) {
-        let age_t = clamp(seed, 0.0, 1.0); // 0 -> 1 over 2.2s
-        let intensity = ring_s;
-        let ring_r = 0.22 + 1.85 * pow(age_t, 0.58);
-        let ring_w = 0.085 + 0.11 * age_t;
-        let wave = exp(-pow((r_norm - ring_r) / ring_w, 2.0));
-        let core_flash = exp(-r_norm * r_norm * 14.0) * pow(1.0 - age_t, 2.6);
-        let quad_fade = smoothstep(3.8, 2.1, r_norm);
-        let fade = pow(1.0 - age_t, 1.65) * intensity * quad_fade;
+        let age_t = clamp(seed, 0.0, 1.0);
+        let intensity = clamp(ring_s, 0.45, 2.6);
+        let regime = floor(selected + 0.01);
+        let seed_p = fract(selected) * 2.0;
+        let b_param = clamp(body.comp.w, 0.0, 1.0);
+        let ice_f = clamp(body.thermal_spin.w, 0.0, 1.0);
 
-        let ring_col = vec3<f32>(2.2, 0.92, 0.28) * wave * 0.72;
-        let core_col = vec3<f32>(3.0, 1.9, 0.85) * core_flash * 0.85;
-        let glow = (ring_col + core_col) * fade;
-        if (dot(glow, glow) < 1e-5) {
+        // Orthonormal collision frame: u_ax = contact axis, v_sh = orbital shear tangent, w_n = plane normal
+        let u_ax = safe_norm3(body.comp.xyz, vec3<f32>(1.0, 0.0, 0.0));
+        let v_raw = body.thermal_spin.xyz - u_ax * dot(body.thermal_spin.xyz, u_ax);
+        let v_sh = safe_norm3(v_raw, vec3<f32>(0.0, 0.0, 1.0));
+        let w_n = safe_norm3(cross(u_ax, v_sh), vec3<f32>(0.0, 1.0, 0.0));
+
+        // 1. Compact high-energy contact flash + delicate 4-point glint (age_t < 0.16)
+        var accum = vec3<f32>(0.0);
+        var transmittance = 1.0;
+        let flash_t = pow(max(1.0 - age_t / 0.16, 0.0), 2.5);
+        if (flash_t > 0.002) {
+            let sx = dot(p_closest, scene.camera_right.xyz) / max(rad, 1e-5);
+            let sy = dot(p_closest, scene.camera_up.xyz) / max(rad, 1e-5);
+            let core = exp(-r_norm * r_norm * 22.0);
+            let glint_h = exp(-abs(sy) * 22.0) * exp(-abs(sx) * 2.4);
+            let glint_v = exp(-abs(sx) * 22.0) * exp(-abs(sy) * 2.4);
+            let flash_col = mix(vec3<f32>(3.6, 3.8, 4.8), vec3<f32>(2.8, 3.9, 5.4), ice_f);
+            accum += flash_col * (core * 1.45 + (glint_h + glint_v) * 0.42) * flash_t * intensity;
+        }
+
+        // 2. 12-step 3D volumetric raymarch through expanding anisotropic vapor & dust envelope
+        let r_env = rad * (0.95 + 2.65 * pow(age_t, 0.56));
+        let c_env = dot(oc, oc) - r_env * r_env;
+        let disc_env = b * b - c_env;
+        if (disc_env > 0.0) {
+            let s_disc = sqrt(disc_env);
+            let t0 = max(-b - s_disc, 0.02);
+            let t1 = -b + s_disc;
+            if (t1 > t0) {
+                let steps = 12;
+                let dt_s = (t1 - t0) / f32(steps);
+                let star_dir = safe_norm3(-center, vec3<f32>(1.0, 0.0, 0.0));
+                let star_phase = 0.35 + 1.65 * hg_phase(dot(star_dir, -rd), 0.42);
+                let seed_vec = vec3<f32>(seed_p * 11.7, seed_p * 17.3, seed_p * 23.9);
+                let fade_env = smoothstep(0.0, 0.06, age_t) * pow(1.0 - age_t, 1.35) * intensity;
+
+                for (var s_i = 0; s_i < steps; s_i = s_i + 1) {
+                    let t_cur = t0 + (f32(s_i) + 0.5) * dt_s;
+                    let p_w = ro + rd * t_cur;
+                    let q = (p_w - center) / max(r_env, 1e-4);
+
+                    let qx = dot(q, u_ax);
+                    let qy = dot(q, v_sh);
+                    let qz = dot(q, w_n);
+
+                    var q_aniso: vec3<f32>;
+                    var polar_jet = 0.0;
+                    if (regime > 1.5 && regime < 2.5) {
+                        // Grazing Hit-and-Run: curved molten tidal bridge stretching along shear tangent!
+                        let qy_c = (qy - 0.38 * qx * qx * (0.4 + age_t)) / (1.0 + 1.55 * age_t);
+                        q_aniso = vec3<f32>(qx * 0.62, qy_c, qz * 2.35);
+                    } else if (regime > 0.5 && regime < 1.5) {
+                        // Oblique Giant / Synestia: oblate swirling vapor torus + sheared crescent!
+                        let swirl = 1.65 * age_t / (0.35 + qx * qx + qy * qy);
+                        let cs = cos(swirl);
+                        let sn = sin(swirl);
+                        let rx = qx * cs - qy * sn;
+                        let ry = (qx * sn + qy * cs) / (1.0 + 1.15 * age_t);
+                        q_aniso = vec3<f32>(rx, ry, qz * 2.05);
+                        polar_jet = exp(-(qx * qx + qy * qy) * 14.0) * exp(-abs(qz) * 2.5) * (1.0 - age_t);
+                    } else {
+                        // Accretion / Erosive Shatter: expanding equatorial sheet + asymmetric lobes
+                        let stretch = 1.0 + (0.65 + 0.55 * b_param) * age_t;
+                        q_aniso = vec3<f32>(qx, qy / stretch, qz * 1.65);
+                        polar_jet = exp(-(qx * qx + qy * qy) * 16.0) * exp(-abs(qz) * 2.8) * (1.0 - age_t) * 0.7;
+                    }
+
+                    let r_aniso = length(q_aniso);
+                    if (r_aniso > 1.08 && polar_jet < 0.02) {
+                        continue;
+                    }
+
+                    // 3D domain-warped billowing tendrils & ridged incandescent shock filaments
+                    let sample_p = q_aniso * 3.1 + seed_vec - normalize(q_aniso + vec3<f32>(1e-4)) * (age_t * 1.45);
+                    let n1 = fbm3_oct(sample_p, 3);
+                    let ridged = pow(clamp(1.0 - abs(n1 * 2.0 - 1.0), 0.0, 1.0), 2.1);
+                    let radial_fall = exp(-r_aniso * r_aniso * 2.95) * smoothstep(1.08, 0.35, r_aniso);
+                    // Hollowing shell core as vapor expands outward!
+                    let shell_mod = mix(1.0, smoothstep(0.08, 0.52, r_aniso) + 0.35, smoothstep(0.15, 0.72, age_t));
+                    let dens = (radial_fall * shell_mod * (0.28 + 1.25 * ridged) + polar_jet * 0.65) * fade_env;
+                    if (dens < 0.002) {
+                        continue;
+                    }
+
+                    // Local temperature cools over age_t and drops toward outer wispy rims
+                    let local_t = clamp((1.0 - age_t * 0.94) * (1.04 - 0.54 * r_aniso) + 0.28 * ridged + polar_jet * 0.35, 0.0, 1.0);
+                    let rocky_emit = impact_blackbody(local_t);
+                    let icy_emit = mix(vec3<f32>(0.28, 0.52, 0.86), vec3<f32>(2.4, 3.3, 4.3), local_t);
+                    let emit_col = mix(rocky_emit, icy_emit, ice_f * 0.76);
+
+                    // Transition from blazing incandescent vapor -> backlit translucent silicate/ice dust smoke!
+                    let dust_phase = smoothstep(0.24, 0.68, age_t);
+                    let dust_col = mix(vec3<f32>(0.44, 0.26, 0.16), vec3<f32>(0.42, 0.56, 0.72), ice_f) * star_phase;
+                    let step_rad = emit_col * (1.0 - dust_phase * 0.72) + dust_col * dust_phase * 0.65;
+
+                    let ds = dt_s / max(r_env, 1e-4);
+                    let sigma_abs = dens * dust_phase * 0.55;
+                    let step_t = exp(-sigma_abs * ds);
+                    accum += transmittance * step_rad * dens * ds * 0.92;
+                    transmittance *= step_t;
+                    if (transmittance < 0.08) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        let quad_fade = smoothstep(3.85, 2.6, r_norm);
+        accum *= quad_fade;
+        let dust_alpha = clamp((1.0 - transmittance) * quad_fade, 0.0, 0.65);
+        if (dust_alpha < 0.002 && dot(accum, accum) < 1e-5) {
             discard;
         }
-        return vec4<f32>(glow, 0.0); // Pure HDR additive!
+        return vec4<f32>(accum, dust_alpha);
     }
 
     // === CASE 1: CENTRAL PROTOSTAR / YOUNG SUN (kind == 9) ===
@@ -468,10 +601,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let ice_crust = mix(vec3<f32>(0.42, 0.56, 0.74), vec3<f32>(0.84, 0.91, 0.98), smoothstep(0.34, 0.72, terrain * 0.7 + detail * 0.3));
             albedo = mix(metallic, ice_crust, clamp(water_f * 1.45, 0.0, 0.92));
 
-            if (excess_k > 350.0) {
-                let glow = clamp((excess_k - 350.0) / 1100.0, 0.0, 1.0);
-                let veins = pow(1.0 - abs(fbm3_oct(n_local * 7.5 + seed_off, max(octs - 1, 2)) * 2.0 - 1.0), 4.5);
-                emissive = vec3<f32>(2.4, 0.62, 0.14) * glow * veins * 1.5;
+            if (excess_k > 280.0) {
+                let glow = clamp((excess_k - 280.0) / 1100.0, 0.0, 1.0);
+                let pulse = 0.84 + 0.16 * sin(time * 0.75 + terrain * 9.0);
+                let veins = pow(1.0 - abs(fbm3_oct(n_local * 7.8 + seed_off, max(octs - 1, 2)) * 2.0 - 1.0), 4.2);
+                let bb_lava = impact_blackbody(clamp(0.28 + 0.56 * glow, 0.0, 0.90));
+                emissive = bb_lava * glow * veins * 1.85 * pulse;
+                if (excess_k > 850.0) {
+                    // Post-impact hot SiO rock-vapor atmospheric limb!
+                    let vapor_t = clamp((excess_k - 850.0) / 1500.0, 0.0, 1.0);
+                    atmo_col = mix(atmo_col, vec3<f32>(1.45, 0.50, 0.14), vapor_t);
+                    atmo_strength = max(atmo_strength, 0.62 * vapor_t);
+                }
             }
             if (kind > 4.5 && kind < 5.5) {
                 atmo_col = vec3<f32>(0.52, 0.78, 1.0);
@@ -507,10 +648,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         out = premul_over(vec4<f32>(sphere_col * s_alpha, s_alpha), out);
     }
 
-    // Pure-additive subtle atmospheric / accretion halo outside planet silhouette (never muddies background!)
-    let glow_k = clamp((body.thermal_spin.y - 380.0) / 1500.0, 0.0, 1.0);
-    let halo_s = select(0.14, 0.36, kind > 6.5) + glow_k * 0.58;
-    let halo = exp(-max(r_norm - 0.96, 0.0) * 6.8) * halo_s * (1.0 - sphere_aa * 0.85);
+    // Pure-additive dayside-weighted atmospheric / molten vapor halo outside planet silhouette
+    let glow_k = clamp((body.thermal_spin.y - 320.0) / 1450.0, 0.0, 1.0);
+    let limb_dir = safe_norm3(p_closest, vec3<f32>(1.0, 0.0, 0.0));
+    let sun_dir = safe_norm3(-center, vec3<f32>(1.0, 0.0, 0.0));
+    let day_halo = mix(0.12 + 0.88 * smoothstep(-0.22, 0.58, dot(limb_dir, sun_dir)), 1.0, glow_k);
+    let halo_s = select(0.14, 0.34, kind > 6.5) + glow_k * 0.62;
+    let halo = exp(-max(r_norm - 0.96, 0.0) * 7.6) * halo_s * day_halo * (1.0 - sphere_aa * 0.90);
     if (halo > 0.005) {
         let halo_col = select(
             select(vec3<f32>(0.42, 0.72, 1.0), vec3<f32>(0.96, 0.72, 0.42), kind > 7.5),

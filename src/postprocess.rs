@@ -464,10 +464,14 @@ impl PostProcess {
         write(&self.u_composite, w, h);
     }
 
-    pub fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: (u32, u32)) {
-        self.targets.destroy_textures();
-        self.size = size;
-        self.targets = Self::create_targets(
+    pub fn resize(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: (u32, u32),
+        bloom_strength: f32,
+    ) {
+        let new_targets = Self::create_targets(
             device,
             &self.single_layout,
             &self.bloom_combine_layout,
@@ -479,7 +483,10 @@ impl PostProcess {
             &self.u_composite,
             size,
         );
-        self.upload_level_uniforms(queue, 0.38);
+        self.size = size;
+        let mut old = std::mem::replace(&mut self.targets, new_targets);
+        old.destroy_textures();
+        self.upload_level_uniforms(queue, bloom_strength);
     }
 
     pub fn scene_view(&self) -> &wgpu::TextureView {
@@ -527,7 +534,7 @@ impl PostProcess {
                     view: target,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() }),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,
@@ -621,7 +628,7 @@ impl PostProcess {
                     view: swapchain_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() }),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,

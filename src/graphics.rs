@@ -137,6 +137,10 @@ impl Graphics {
             self.surface.configure(&self.device, &self.config);
         }
     }
+
+    pub fn max_texture_dim(&self) -> u32 {
+        self.max_tex_dim
+    }
 }
 
 fn install_error_handlers(device: &wgpu::Device, lost_flag: Arc<AtomicBool>) {

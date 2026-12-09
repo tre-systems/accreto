@@ -236,14 +236,51 @@ impl Body {
     }
 }
 
-/// Visual impact shockwave + GPU ejecta burst emitted on giant impacts & hit-and-run stripping.
+/// Physical Leinhardt & Stewart (2012) giant-impact outcome regimes driving GPU plumes & debris.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImpactRegime {
+    /// Head-on / low-energy accretionary merger with compact splash & shock-jetting sheet.
+    Accretion = 0,
+    /// High-angular-momentum oblique giant impact (Canup & Asphaug / Lock et al. 2018 synestia).
+    ObliqueGiant = 1,
+    /// Grazing high-velocity hit-and-run bounce with collimated molten tidal bridge & mantle stripping.
+    HitAndRun = 2,
+    /// Energetic erosive / catastrophic disruption ejecting a wide incandescent debris cloud.
+    ErosiveShatter = 3,
+}
+
+/// Co-orbiting astrophysical giant-impact plume & GPU ejecta burst specification.
 #[derive(Debug, Clone, Copy)]
 pub struct ImpactEvent {
     pub pos: DVec3,
     pub vel: DVec3,
+    /// Unit contact normal (big -> small) defining the shock-jetting / grazing plane.
+    pub impact_axis: DVec3,
+    /// Unit relative velocity direction defining the hit-and-run tidal tail axis.
+    pub rel_vel_dir: DVec3,
+    /// Unit collision-plane normal (`rel_pos x rel_vel`) defining the Moon-forming spiral plane.
+    pub plane_normal: DVec3,
+    pub regime: ImpactRegime,
+    /// Normalized impact parameter `b` in `[0, 1]`.
+    pub impact_param_b: f32,
+    /// Impact velocity ratio `v_imp / v_esc`.
+    pub v_ratio: f32,
+    /// Actual stripped/ejected solid+vapor mass in Earth masses.
+    pub ejecta_mass_me: f32,
+    /// Physical ballistic ejecta speed scale in code velocity units.
+    pub ejecta_speed_code: f32,
+    /// Peak contact vapor temperature (1600 - 7500 K).
+    pub peak_temp_k: f32,
+    /// Ice/volatile mass fraction in `[0, 1]` (0 = rocky silicate magma, 1 = icy steam vapor).
+    pub ice_fraction: f32,
     pub intensity: f32,
+    /// Tight proportionate volumetric plume base radius (0.045 - 0.24 AU).
     pub radius_au: f32,
-    pub age_sec: f32,
+    pub survivor_id: u32,
+    /// Normalized lifecycle age in `[0, 1]` (speed-scaled for graceful 0.30x slow motion).
+    pub age_t: f32,
+    pub duration_sec: f32,
+    pub seed: f32,
     pub ejecta_spawned: bool,
 }
 
@@ -612,13 +649,6 @@ impl Simulation {
             return (0.0, 0.0);
         }
 
-        // Age visual impact shockwaves and stellar flare
-        self.star_flare = (self.star_flare - (dt_real * 1.4) as f32).max(0.0);
-        for ev in &mut self.impact_events {
-            ev.age_sec += dt_real as f32;
-        }
-        self.impact_events.retain(|e| e.age_sec < 2.2);
-
         let m_star = self.config.star_mass_solar;
 
         // Compute innermost active orbital period P_min so Verlet NEVER violates Omega * dt < 0.32!
@@ -629,9 +659,9 @@ impl Simulation {
             }
         }
         let p_min_yr = (r_min_active.powi(3) / m_star.max(0.1)).sqrt();
-        let max_safe_dt_yr = (p_min_yr / 22.0).clamp(0.0005, 0.012);
+        let max_safe_dt_yr = (p_min_yr / 22.0).clamp(0.0002, 0.012);
 
-        // Coupled clocks: 2.6 orbital yr/s & 0.185 Myr/s secular at 1x speed
+        // Coupled clocks: 2.6 orbital yr/s & 0.185 Myr/s secular at 1x speed (0.30x default!)
         let mut orb_years_total = dt_real * 2.6 * speed_mult;
         let mut myr_total = dt_real * 0.185 * speed_mult;
 
@@ -645,6 +675,28 @@ impl Simulation {
             orb_years_total *= throttle;
             myr_total *= throttle;
         }
+
+        // Hybrid perceptual-dynamical FX aging & Keplerian co-orbiting advection of impact plumes!
+        // At 0.30x slow-motion, impacts unfold gracefully over ~5.5-7s and stay locked to their orbit!
+        let fx_scale = speed_mult.powf(0.42).clamp(0.42, 2.8);
+        let dt_fx = (dt_real * fx_scale) as f32;
+        self.star_flare = (self.star_flare - dt_fx * 1.15).max(0.0);
+        let dt_orb_frame = orb_years_total * CODE_TIME_PER_YEAR;
+        let plume_sub = substeps.clamp(1, 8);
+        let dt_p = dt_orb_frame / plume_sub as f64;
+        for ev in &mut self.impact_events {
+            ev.age_t += dt_fx / ev.duration_sec.max(1.5);
+            for _ in 0..plume_sub {
+                let r2_a = ev.pos.length_squared() + 1.0e-6;
+                let acc_a = -(m_star / (r2_a * r2_a.sqrt())) * ev.pos;
+                ev.vel += acc_a * (0.5 * dt_p);
+                ev.pos += ev.vel * dt_p;
+                let r2_b = ev.pos.length_squared() + 1.0e-6;
+                let acc_b = -(m_star / (r2_b * r2_b.sqrt())) * ev.pos;
+                ev.vel += acc_b * (0.5 * dt_p);
+            }
+        }
+        self.impact_events.retain(|e| e.age_t < 1.0);
 
         let dt_orb_code = (orb_years_total * CODE_TIME_PER_YEAR) / substeps as f64;
         let dt_myr_sub = myr_total / substeps as f64;
@@ -694,6 +746,19 @@ impl Simulation {
                 && !self.bodies.iter().any(|b| b.id == sel)
             {
                 self.selected_body_id = None;
+            }
+        }
+
+        // Re-anchor merger synestia plumes smoothly to their live surviving planet (zero drift under perturbation!)
+        for ev in &mut self.impact_events {
+            if ev.regime != ImpactRegime::HitAndRun
+                && let Some(b) = self
+                    .bodies
+                    .iter()
+                    .find(|b| b.alive && b.id == ev.survivor_id)
+            {
+                ev.pos = b.pos;
+                ev.vel = b.vel;
             }
         }
 
@@ -1087,8 +1152,11 @@ impl Simulation {
                 let b = &mut self.bodies[idx];
                 let r_p_re = b.physical_radius_earth();
                 let m_p_me = b.total_mass_me().max(0.1);
-                // XUV luminosity ~ 1e-3 L_ms during first ~100 Myr saturation epoch, decaying as (1 + t/100)^-1.23
-                let l_xuv_rel = l_ms.max(0.015) * (1.0 + self.age_myr / 80.0).powf(-1.23);
+                // Pre-main-sequence saturated XUV luminosity (Luger & Barnes 2015; Owen & Wu 2017):
+                // M-dwarfs remain XUV-saturated longer (~200-300 Myr) at elevated L_PMS relative to L_MS!
+                let tau_sat_myr = (80.0 * m_star.powf(-1.1)).clamp(45.0, 280.0);
+                let l_xuv_sat = l_ms.max(m_star.powf(1.85) * 0.65).max(0.06);
+                let l_xuv_rel = l_xuv_sat * (1.0 + self.age_myr / tau_sat_myr).powf(-1.23);
                 // Energy-limited mass-loss rate dM/dt ~ R_p^3 * L_xuv / (a^2 * M_p)
                 // Calibrated to Owen & Wu (2017): strips < 0.2 AU sub-Neptunes while preserving > 0.5 AU worlds!
                 let loss_rate_me_per_myr = 3.5e-5 * l_xuv_rel * r_p_re.powi(3) / (r * r * m_p_me);
@@ -1215,8 +1283,12 @@ impl Simulation {
 
         let m_big = self.bodies[big].total_mass_me();
         let m_small = self.bodies[small].total_mass_me();
-        let m_tot_sol = (m_big + m_small) * EARTH_MASS_IN_SOLAR;
-        let r_phys_sum = (self.phys_rad_scratch[big] + self.phys_rad_scratch[small]).max(1e-6);
+        let m_tot_me = (m_big + m_small).max(1e-9);
+        let m_tot_sol = m_tot_me * EARTH_MASS_IN_SOLAR;
+        let r_big = self.phys_rad_scratch[big].max(1e-6);
+        let r_small = self.phys_rad_scratch[small].max(1e-6);
+        let r_phys_sum = r_big + r_small;
+        let coll_sum = self.coll_rad_scratch[big] + self.coll_rad_scratch[small];
 
         // Mutual surface escape velocity v_esc = sqrt(2 G (M1 + M2) / (R1 + R2))
         let v_esc = (2.0 * m_tot_sol / r_phys_sum).sqrt();
@@ -1229,17 +1301,40 @@ impl Simulation {
         } else {
             0.0
         };
-        let b_crit = (self.phys_rad_scratch[big] / r_phys_sum).clamp(0.45, 0.85);
+        let b_crit = (r_big / r_phys_sum).clamp(0.45, 0.85);
         let mass_ratio = (m_small / m_big.max(1e-9)).clamp(0.0, 1.0);
 
-        // Leinhardt & Stewart (2012): Grazing high-velocity encounter between comparable bodies -> Hit-and-Run!
-        if b_param > b_crit && v_imp > 1.25 * v_esc && mass_ratio > 0.12 && m_big < 25.0 {
-            self.apply_hit_and_run(big, small, rel_pos, rel_vel, v_imp, v_esc);
+        // Leinhardt & Stewart (2012) Universal Law: specific impact energy Q_R vs oblique disruption Q*_RD(b)
+        let mu_red = (m_big * m_small) / m_tot_me;
+        let q_r = 0.5 * (mu_red / m_tot_me) * v_imp * v_imp;
+        let q_rd_0 = 0.57 * v_esc * v_esc; // c* = 1.9 equivalent-sphere head-on disruption energy
+        let l_overlap = (r_phys_sum * (1.0 - b_param)).clamp(0.0, 2.0 * r_small);
+        let alpha_int = ((3.0 * r_small * l_overlap * l_overlap - l_overlap.powi(3))
+            / (4.0 * r_small.powi(3)).max(1e-18))
+        .clamp(0.05, 1.0);
+        let mu_alpha = (alpha_int * m_big * m_small) / (alpha_int * m_small + m_big).max(1e-12);
+        let q_rd = (q_rd_0 * (mu_red / mu_alpha.max(1e-12)).powf(1.5)).max(1e-9);
+        let q_ratio = q_r / q_rd;
+
+        if b_param > b_crit && v_imp > 1.18 * v_esc && mass_ratio > 0.10 && m_big < 25.0 {
+            self.apply_hit_and_run(
+                big, small, rel_pos, rel_vel, v_imp, v_esc, b_param, coll_sum,
+            );
         } else {
-            self.merge_bodies(big, small, rel_pos, rel_vel, v_imp, v_esc);
+            let regime = if q_ratio >= 0.80 && m_big < 20.0 {
+                ImpactRegime::ErosiveShatter
+            } else if b_param >= 0.24 && q_ratio >= 0.18 && mass_ratio >= 0.08 && m_big < 25.0 {
+                ImpactRegime::ObliqueGiant
+            } else {
+                ImpactRegime::Accretion
+            };
+            self.merge_bodies(
+                big, small, rel_pos, rel_vel, v_imp, v_esc, b_param, q_ratio, regime,
+            );
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_hit_and_run(
         &mut self,
         big: usize,
@@ -1248,6 +1343,8 @@ impl Simulation {
         rel_vel: DVec3,
         v_imp: f64,
         v_esc: f64,
+        b_param: f64,
+        coll_sum: f64,
     ) {
         let m_big = self.bodies[big].total_mass_me();
         let m_small = self.bodies[small].total_mass_me();
@@ -1261,10 +1358,20 @@ impl Simulation {
         self.bodies[big].vel -= (impulse / m_big) * n_hat;
         self.bodies[small].vel += (impulse / m_small) * n_hat;
 
+        // COM-conserving separation nudge to 1.02 * coll_sum so mutual gravity cannot trigger multi-bounce!
+        let cur_dist = rel_pos.length();
+        let target_dist = coll_sum * 1.02;
+        if cur_dist < target_dist && n_hat.length_squared() > 0.5 {
+            let push = target_dist - cur_dist;
+            self.bodies[big].pos -= n_hat * (push * (m_small / m_tot));
+            self.bodies[small].pos += n_hat * (push * (m_big / m_tot));
+        }
+
         // Mantle & volatile stripping on the smaller runner (naturally forms iron-enriched Mercury analogs!)
-        let strip_frac = (0.15 + 0.12 * ((v_imp / v_esc.max(1e-5)) - 1.25)).clamp(0.12, 0.38);
+        let v_ratio = v_imp / v_esc.max(1e-5);
+        let strip_frac = (0.14 + 0.13 * (v_ratio - 1.18)).clamp(0.12, 0.40);
         let stripped_si = self.bodies[small].silicate_me * strip_frac;
-        let stripped_h2o = self.bodies[small].water_me * (strip_frac * 1.4).min(0.65);
+        let stripped_h2o = self.bodies[small].water_me * (strip_frac * 1.45).min(0.68);
         let stripped_gas = self.bodies[small].gas_me * 0.65;
 
         self.bodies[small].silicate_me -= stripped_si;
@@ -1274,13 +1381,17 @@ impl Simulation {
         // Return stripped rocky/icy mantle debris into the 1D DiskGrid pebble reservoir!
         let mid_pos = (self.bodies[big].pos * m_big + self.bodies[small].pos * m_small) / m_tot;
         let mid_vel = (self.bodies[big].vel * m_big + self.bodies[small].vel * m_small) / m_tot;
+        let ejecta_solids = stripped_si + stripped_h2o;
         self.disk
-            .deposit_debris(mid_pos.xz().length(), stripped_si + stripped_h2o);
+            .deposit_debris(mid_pos.xz().length(), ejecta_solids);
 
-        // Heat both bodies from grazing tidal/shock energy
-        let heat = (900.0 * (v_imp / v_esc.max(1e-5))).min(2600.0);
-        self.bodies[big].excess_heat_k = (self.bodies[big].excess_heat_k + heat * 0.7).min(3800.0);
-        self.bodies[small].excess_heat_k = (self.bodies[small].excess_heat_k + heat).min(3800.0);
+        // Thermodynamic grazing tidal/shock heating
+        let mu_frac = (m_big * m_small) / (m_tot * m_tot);
+        let dt_global = (2.07e5 * mu_frac * v_imp * v_imp).clamp(240.0, 2800.0);
+        self.bodies[big].excess_heat_k =
+            (self.bodies[big].excess_heat_k + dt_global * 0.65).min(3800.0);
+        self.bodies[small].excess_heat_k =
+            (self.bodies[small].excess_heat_k + dt_global * 1.15).min(4000.0);
         self.bodies[big].impact_count += 1;
         self.bodies[small].impact_count += 1;
         self.bodies[big].last_impact_age_myr = self.age_myr;
@@ -1290,9 +1401,34 @@ impl Simulation {
         self.total_impacts += 1;
         self.last_major_impact_myr = self.age_myr;
 
-        self.push_impact_event(mid_pos, mid_vel, m_small, m_tot);
+        let ice_frac = if ejecta_solids > 1e-9 {
+            (stripped_h2o / ejecta_solids).clamp(0.0, 1.0)
+        } else {
+            (self.bodies[small].water_me / m_small.max(1e-9)).clamp(0.0, 1.0)
+        };
+        let peak_temp_k =
+            (self.bodies[big].eq_temp_k + 1.8 * dt_global + 1400.0 * (v_ratio - 0.9).max(0.0))
+                .clamp(1700.0, 7200.0);
+        let big_id = self.bodies[big].id;
+
+        self.push_impact_event(
+            mid_pos,
+            mid_vel,
+            rel_pos,
+            rel_vel,
+            ImpactRegime::HitAndRun,
+            b_param,
+            v_ratio,
+            v_imp,
+            ejecta_solids + stripped_gas,
+            m_tot,
+            peak_temp_k,
+            ice_frac,
+            big_id,
+        );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn merge_bodies(
         &mut self,
         big: usize,
@@ -1301,6 +1437,9 @@ impl Simulation {
         rel_vel: DVec3,
         v_imp: f64,
         v_esc: f64,
+        b_param: f64,
+        q_ratio: f64,
+        regime: ImpactRegime,
     ) {
         let b_pos = self.bodies[big].pos;
         let b_vel = self.bodies[big].vel;
@@ -1316,22 +1455,20 @@ impl Simulation {
         let new_vel = (b_vel * m_big + s_vel * m_small) / m_tot;
 
         let mass_ratio = (m_small / m_big.max(1e-9)).clamp(0.0, 1.0);
-        let energy_ratio = (v_imp / v_esc.max(1e-5)).powi(2);
+        let v_ratio = v_imp / v_esc.max(1e-5);
+        let energy_ratio = v_ratio * v_ratio;
 
-        // Impact heating driven by physical (v_imp / v_esc)^2 & reduced mass fraction
-        let impact_temp_boost =
-            (650.0 + 2800.0 * mass_ratio.sqrt() * energy_ratio.sqrt()).min(4400.0);
+        // Physical thermodynamic global heating Delta T = f_heat * Q_R / c_p (f_heat ~ 0.28, c_p = 1200 J/kg/K)
+        // Gives ~2800 K magma ocean on Earth-Theia mergers and realistic ~80-200 K on tiny embryo hits!
+        let mu_frac = (m_big * m_small) / (m_tot * m_tot);
+        let impact_temp_boost = (2.07e5 * mu_frac * v_imp * v_imp).clamp(45.0, 4400.0);
 
-        // Energetic impacts strip a fraction of light H2/He gas (and trace surface volatiles if extreme)
-        let gas_retention = if m_tot < 12.0 && mass_ratio > 0.18 {
-            (1.0 - 0.45 * energy_ratio.min(1.6)).clamp(0.25, 0.90)
+        // Energetic impacts strip light H2/He gas (and erosive impacts strip outer ice/silicate mantle!)
+        let gas_retention = if m_tot < 12.0 && mass_ratio > 0.16 {
+            (1.0 - 0.45 * energy_ratio.min(1.6)).clamp(0.22, 0.90)
         } else {
             0.96
         };
-
-        // Oblique impact transfers spin & axial obliquity tilt!
-        let l_imp = rel_pos.cross(rel_vel);
-        let tilt_kick = ((l_imp.x + l_imp.z).signum() as f32) * (mass_ratio.sqrt() as f32) * 0.48;
 
         let s_iron = self.bodies[small].iron_me;
         let s_silicate = self.bodies[small].silicate_me;
@@ -1341,6 +1478,14 @@ impl Simulation {
         let small_id = self.bodies[small].id;
         let big_id = self.bodies[big].id;
 
+        // Oblique impact transfers spin & axial obliquity tilt!
+        let l_imp = rel_pos.cross(rel_vel);
+        let tilt_kick = ((l_imp.x + l_imp.z).signum() as f32) * (mass_ratio.sqrt() as f32) * 0.48;
+
+        let mut ejecta_solids = 0.0_f64;
+        let mut ejecta_water = 0.0_f64;
+        let eq_temp_big = self.bodies[big].eq_temp_k;
+
         {
             let target = &mut self.bodies[big];
             target.pos = new_pos;
@@ -1349,15 +1494,41 @@ impl Simulation {
             target.silicate_me += s_silicate;
             target.water_me += s_water;
             target.gas_me = (target.gas_me + s_gas) * gas_retention;
+
+            // Leinhardt & Stewart (2012) Erosive Shatter: strip excess mantle & volatiles back to DiskGrid
+            if regime == ImpactRegime::ErosiveShatter {
+                let lr_frac = if q_ratio >= 1.8 {
+                    (0.10 * (q_ratio / 1.8).powf(-1.5)).clamp(0.18, 0.55)
+                } else {
+                    (1.0 - 0.5 * q_ratio).clamp(0.32, 0.85)
+                };
+                let strip_total =
+                    (m_tot * (1.0 - lr_frac)).min(target.silicate_me + target.water_me);
+                let mut rem = strip_total;
+                let w_lost = rem.min(target.water_me * 0.75);
+                target.water_me -= w_lost;
+                rem -= w_lost;
+                let si_lost = rem.min(target.silicate_me * 0.65);
+                target.silicate_me -= si_lost;
+                ejecta_water = w_lost;
+                ejecta_solids = w_lost + si_lost;
+            }
+
             target.impact_count += s_impacts + 1;
             target.last_impact_age_myr = self.age_myr;
-            target.excess_heat_k = (target.excess_heat_k + impact_temp_boost).min(4400.0);
+            target.excess_heat_k = (target.excess_heat_k + impact_temp_boost).min(4500.0);
             target.spin_rate = (target.spin_rate + 0.65 * mass_ratio.sqrt()).min(4.8);
             target.axial_tilt = (target.axial_tilt + tilt_kick).clamp(-1.35, 1.35);
         }
+        if ejecta_solids > 0.0 {
+            self.disk
+                .deposit_debris(new_pos.xz().length(), ejecta_solids);
+        }
+
         self.bodies[small].alive = false;
         self.total_impacts += 1;
 
+        // Seamless follow-cam survivor handoff!
         if self.selected_body_id == Some(small_id) {
             self.selected_body_id = Some(big_id);
         }
@@ -1366,19 +1537,108 @@ impl Simulation {
             if m_tot >= 0.15 {
                 self.last_major_impact_myr = self.age_myr;
             }
-            self.push_impact_event(new_pos, new_vel, m_small, m_tot);
+            let est_ejecta = ejecta_solids.max(
+                m_small
+                    * if regime == ImpactRegime::ObliqueGiant {
+                        0.14
+                    } else {
+                        0.05
+                    },
+            );
+            let total_ice = (self.bodies[big].water_me + ejecta_water)
+                / (self.bodies[big].total_mass_me() + ejecta_solids).max(1e-9);
+            let peak_temp_k =
+                (eq_temp_big + 1.9 * impact_temp_boost + 1500.0 * (v_ratio - 0.9).max(0.0))
+                    .clamp(1600.0, 7500.0);
+            self.push_impact_event(
+                new_pos,
+                new_vel,
+                rel_pos,
+                rel_vel,
+                regime,
+                b_param,
+                v_ratio,
+                v_imp,
+                est_ejecta,
+                m_tot,
+                peak_temp_k,
+                total_ice.clamp(0.0, 1.0),
+                big_id,
+            );
         }
     }
 
-    fn push_impact_event(&mut self, pos: DVec3, vel: DVec3, m_small: f64, m_tot: f64) {
-        let intensity = (0.55 + 0.45 * (1.0 + m_small * 10.0).ln()).clamp(0.55, 2.6) as f32;
-        let radius_au = (0.14 + 0.16 * (1.0 + m_tot).ln()).clamp(0.14, 0.85) as f32;
+    #[allow(clippy::too_many_arguments)]
+    fn push_impact_event(
+        &mut self,
+        pos: DVec3,
+        vel: DVec3,
+        rel_pos: DVec3,
+        rel_vel: DVec3,
+        regime: ImpactRegime,
+        b_param: f64,
+        v_ratio: f64,
+        v_imp: f64,
+        ejecta_mass_me: f64,
+        m_tot: f64,
+        peak_temp_k: f64,
+        ice_fraction: f64,
+        survivor_id: u32,
+    ) {
+        let impact_axis = if rel_pos.length_squared() > 1e-12 {
+            rel_pos.normalize()
+        } else {
+            vel.normalize_or_zero()
+        };
+        let rel_vel_dir = if rel_vel.length_squared() > 1e-12 {
+            rel_vel.normalize()
+        } else {
+            impact_axis
+        };
+        let plane_normal = {
+            let n = rel_pos.cross(rel_vel);
+            if n.length_squared() > 1e-12 {
+                n.normalize()
+            } else {
+                DVec3::Y
+            }
+        };
+
+        let regime_boost = match regime {
+            ImpactRegime::Accretion => 0.85,
+            ImpactRegime::ObliqueGiant => 1.25,
+            ImpactRegime::HitAndRun => 1.15,
+            ImpactRegime::ErosiveShatter => 1.40,
+        };
+        let intensity = ((0.55 + 0.42 * (1.0 + ejecta_mass_me * 22.0).ln()) * regime_boost)
+            .clamp(0.50, 2.5) as f32;
+        // Tight proportionate physical plume base radius (0.045 - 0.24 AU — never a giant tennis ball!)
+        let radius_au = (0.045 + 0.056 * (1.0 + m_tot * 2.5).ln()).clamp(0.045, 0.24) as f32;
+        // Local orbital speed scaling so ejecta shears gracefully along orbits instead of flying off hyperbolically
+        let v_k = (self.config.star_mass_solar / pos.length().max(0.06)).sqrt();
+        let ejecta_speed_code = (v_imp * 0.42).clamp(0.04 * v_k, 0.34 * v_k) as f32;
+        let duration_sec = (2.8 + 1.6 * (intensity / 2.5)).clamp(2.8, 4.8);
+        let seed = ((self.total_impacts as f32) * 0.618_034).fract();
+
         self.impact_events.push(ImpactEvent {
             pos,
             vel,
+            impact_axis,
+            rel_vel_dir,
+            plane_normal,
+            regime,
+            impact_param_b: b_param as f32,
+            v_ratio: v_ratio as f32,
+            ejecta_mass_me: ejecta_mass_me as f32,
+            ejecta_speed_code,
+            peak_temp_k: peak_temp_k as f32,
+            ice_fraction: ice_fraction as f32,
             intensity,
             radius_au,
-            age_sec: 0.0,
+            survivor_id,
+            age_t: 0.0,
+            duration_sec,
+            seed,
             ejecta_spawned: false,
         });
         if self.impact_events.len() > 16 {
@@ -1817,7 +2077,17 @@ mod tests {
             + sim_a.bodies[1].total_mass_me() * sim_a.bodies[1].vel;
         let rel_pos = sim_a.bodies[1].pos - sim_a.bodies[0].pos;
         let rel_vel = sim_a.bodies[1].vel - sim_a.bodies[0].vel;
-        sim_a.merge_bodies(0, 1, rel_pos, rel_vel, 0.15, 0.12);
+        sim_a.merge_bodies(
+            0,
+            1,
+            rel_pos,
+            rel_vel,
+            0.15,
+            0.12,
+            0.2,
+            0.15,
+            ImpactRegime::Accretion,
+        );
         let p_after = sim_a.bodies[0].total_mass_me() * sim_a.bodies[0].vel;
         assert!(
             (p_after - p_before).length() < 1e-10,
@@ -1940,7 +2210,7 @@ mod tests {
         let fe_before = sim.bodies[1].iron_me / sim.bodies[1].total_mass_me();
         let rel_pos = sim.bodies[1].pos - sim.bodies[0].pos;
         let rel_vel = sim.bodies[1].vel - sim.bodies[0].vel;
-        sim.apply_hit_and_run(0, 1, rel_pos, rel_vel, 0.35, 0.18);
+        sim.apply_hit_and_run(0, 1, rel_pos, rel_vel, 0.35, 0.18, 0.78, 0.002);
 
         let fe_after = sim.bodies[1].iron_me / sim.bodies[1].total_mass_me();
         assert!(
@@ -1948,6 +2218,79 @@ mod tests {
             "hit-and-run mantle stripping must enrich iron fraction (Mercury formation): before={fe_before:.3}, after={fe_after:.3}"
         );
         assert_eq!(sim.hit_and_run_count, 1);
+        assert_eq!(
+            sim.impact_events.last().unwrap().regime,
+            ImpactRegime::HitAndRun
+        );
+        // Verify separation nudge pushed bodies outside collision threshold to prevent multi-bounce
+        assert!((sim.bodies[1].pos - sim.bodies[0].pos).length() >= 0.002);
+    }
+
+    #[test]
+    fn low_speed_03x_and_005x_co_orbit_impact_plumes_and_handoff_selection() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        sim.bodies.truncate(2);
+        let big_id = sim.bodies[0].id;
+        let small_id = sim.bodies[1].id;
+        sim.selected_body_id = Some(small_id);
+
+        sim.bodies[0].pos = DVec3::new(1.0, 0.0, 0.0);
+        sim.bodies[0].vel = DVec3::new(0.0, 0.0, -1.0);
+        sim.bodies[0].iron_me = 0.31;
+        sim.bodies[0].silicate_me = 0.69;
+        sim.bodies[0].water_me = 0.0;
+        sim.bodies[0].gas_me = 0.0;
+
+        sim.bodies[1].pos = DVec3::new(1.0005, 0.0, 0.0003);
+        sim.bodies[1].vel = DVec3::new(-0.18, 0.0, -1.05);
+        sim.bodies[1].iron_me = 0.10;
+        sim.bodies[1].silicate_me = 0.25;
+        sim.bodies[1].water_me = 0.0;
+        sim.bodies[1].gas_me = 0.0;
+
+        let rel_pos = sim.bodies[1].pos - sim.bodies[0].pos;
+        let rel_vel = sim.bodies[1].vel - sim.bodies[0].vel;
+        sim.merge_bodies(
+            0,
+            1,
+            rel_pos,
+            rel_vel,
+            0.22,
+            0.14,
+            0.42,
+            0.35,
+            ImpactRegime::ObliqueGiant,
+        );
+        sim.compute_accelerations();
+        // Follow-cam seamlessly transferred to surviving planet!
+        assert_eq!(sim.selected_body_id, Some(big_id));
+        assert_eq!(sim.impact_events.len(), 1);
+        assert_eq!(sim.impact_events[0].regime, ImpactRegime::ObliqueGiant);
+        let p0 = sim.impact_events[0].pos;
+
+        // Step smoothly at 0.30x and 0.05x default/slow-motion speeds
+        for _ in 0..30 {
+            sim.step(1.0 / 60.0, 0.30);
+        }
+        for _ in 0..20 {
+            sim.step(1.0 / 60.0, 0.05);
+        }
+        assert!(
+            !sim.impact_events.is_empty(),
+            "0.30x plume should persist across ~0.8s slow-mo"
+        );
+        let ev = sim.impact_events[0];
+        let body = sim.body_by_id(big_id).unwrap();
+        // Plume co-orbited away from initial spot and stayed near the surviving planet!
+        assert!(
+            (ev.pos - p0).length() > 0.2,
+            "impact plume must co-orbit rather than freeze in space"
+        );
+        assert!(
+            (ev.pos - body.pos).length() < 0.08,
+            "co-orbiting impact plume drifted too far from survivor: {:.4} AU",
+            (ev.pos - body.pos).length()
+        );
     }
 
     #[test]

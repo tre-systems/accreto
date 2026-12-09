@@ -34,6 +34,7 @@
     <meta name="twitter:image" content="https://accreto.tre.systems/og-card.png" />
 
     <meta name="theme-color" content="#000000" />
+    <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
@@ -133,7 +134,7 @@
             type="button"
             class="icon-btn"
             aria-label="Restart scenario"
-            title="Restart scenario (R)"
+            title="Restart scenario (Shift+R)"
           >
             ↻
           </button>
@@ -157,10 +158,10 @@
             type="range"
             min="0"
             max="100"
-            value="47"
-            step="1"
+            value="34"
+            step="0.5"
           />
-          <span id="speed-readout" class="readout">1.4×</span>
+          <span id="speed-readout" class="readout">0.30×</span>
         </div>
 
         <!-- Camera Group -->
@@ -324,6 +325,7 @@
           <span><i class="swatch seg-gas"></i>H/He <b id="comp-gas-lbl">0%</b></span>
         </div>
       </div>
+      <p class="insp-hint">Following · Esc to release</p>
     </aside>
 
     <!-- On-demand Bottom-Right Mass–Distance Diagnostic Plot (OFF by default) -->
@@ -376,11 +378,12 @@
         <div><dt><kbd>Click</kbd> planet</dt><dd>Follow &amp; inspect</dd></div>
         <div><dt><kbd>Double-click</kbd> space</dt><dd>Reset viewpoint</dd></div>
         <div><dt><kbd>Space</kbd></dt><dd>Play / Pause</dd></div>
+        <div><dt><kbd>C</kbd> / <kbd>,</kbd></dt><dd>Toggle controls</dd></div>
         <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Camera viewpoints</dd></div>
         <div><dt><kbd>A</kbd></dt><dd>Toggle Autopilot</dd></div>
         <div><dt><kbd>O</kbd> / <kbd>S</kbd> / <kbd>H</kbd> / <kbd>G</kbd></dt><dd>Orbits / Snow / HZ / Gas</dd></div>
         <div><dt><kbd>M</kbd> / <kbd>T</kbd></dt><dd>Mass Plot / Clock</dd></div>
-        <div><dt><kbd>R</kbd></dt><dd>Restart scenario</dd></div>
+        <div><dt><kbd>R</kbd> / <kbd>Shift+R</kbd></dt><dd>Reset view / Restart</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>Close panel / selection</dd></div>
       </dl>
     </div>

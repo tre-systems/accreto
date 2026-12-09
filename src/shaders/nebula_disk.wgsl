@@ -195,11 +195,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 continue;
             }
 
-            // Crisp outer framing envelope so the disk floats like an island inside pure obsidian space!
-            let inner_edge = smoothstep(r_clear, r_clear + 0.30 + 0.10 * r_clear, r);
-            let outer_edge = exp(-pow(r / (r_disk_max * 0.52), 1.55))
+            // Crisp outer framing envelope + softened inner sublimation rim (no harsh white oval!)
+            let inner_edge = smoothstep(r_clear * 0.85, r_clear * 2.25 + 0.26, r);
+            let outer_edge = exp(-pow(r / (r_disk_max * 0.54), 1.50))
                 * smoothstep(r_disk_max, r_disk_max * 0.72, r);
-            let radial_base = inner_edge * outer_edge * pow(sigma_eff + 0.02, 0.62) * pow(r + 0.45, -0.58);
+            let radial_base = inner_edge * outer_edge * pow(sigma_eff + 0.02, 0.62) * pow(r + 0.45, -0.56);
 
             // Sharp ALMA dark gaps & pressure-bump rims
             let deep_gap = pow(gap, 1.75);
@@ -242,25 +242,28 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let surface_lit = smoothstep(0.18, 1.32, abs(y_norm));
             let dust_lane = mix(mix(0.05, 1.0, surface_lit), mix(0.54, 1.0, surface_lit), view_face);
 
-            // Hue-preserving ALMA blackbody-amber / velvet-sapphire palette (NO orange-on-blue whiteout!)
-            let inner_hot = smoothstep(1.30, 0.26, r);
-            let snow_t = smoothstep(r_snow * 0.72, r_snow * 1.36, r);
-            let outer_t = smoothstep(r_snow * 1.25, r_disk_max * 0.72, r);
+            // Hue-preserving ALMA blackbody-amber -> champagne frost -> velvet-sapphire palette!
+            let inner_hot = smoothstep(1.25, 0.28, r);
+            let snow_t = smoothstep(r_snow * 0.70, r_snow * 1.42, r);
+            let frost_band = exp(-pow((r - r_snow * 1.02) / max(r_snow * 0.36, 0.35), 2.0));
+            let outer_t = smoothstep(r_snow * 1.30, r_disk_max * 0.74, r);
 
-            let hot_rim   = vec3<f32>(2.10, 1.28, 0.50);
-            let silicate  = vec3<f32>(1.04, 0.38, 0.10);
-            let frost_mid = vec3<f32>(0.20, 0.42, 0.82);
-            let outer_ice = vec3<f32>(0.042, 0.095, 0.24);
+            let hot_rim   = vec3<f32>(1.78, 1.06, 0.38);
+            let silicate  = vec3<f32>(1.08, 0.42, 0.12);
+            let champagne = vec3<f32>(0.82, 0.70, 0.54);
+            let frost_mid = vec3<f32>(0.30, 0.56, 1.06);
+            let outer_ice = vec3<f32>(0.068, 0.142, 0.34);
 
             var disk_col = mix(silicate, frost_mid, snow_t);
+            disk_col = mix(disk_col, champagne, frost_band * 0.36);
             disk_col = mix(disk_col, outer_ice, outer_t);
-            disk_col = mix(disk_col, hot_rim, inner_hot);
+            disk_col = mix(disk_col, hot_rim, inner_hot * 0.85);
 
             // Hue-preserving ALMA pressure-rim & spiral-wake highlight (warm inside snow line, crisp ice-blue outside!)
-            let rim_tint = mix(vec3<f32>(1.55, 0.90, 0.36), vec3<f32>(0.44, 0.74, 1.26), snow_t);
+            let rim_tint = mix(vec3<f32>(1.55, 0.90, 0.36), vec3<f32>(0.48, 0.78, 1.32), snow_t);
             disk_col = mix(disk_col, rim_tint, clamp(pressure_rim * 0.65 + wake_boost * 0.55, 0.0, 0.72));
 
-            let radiance = disk_col * phase * dust_lane * (1.0 + wake_boost * 0.85) * (0.58 + 0.42 * star_lum);
+            let radiance = disk_col * phase * dust_lane * (1.0 + wake_boost * 0.85) * (0.64 + 0.44 * star_lum);
 
             // Exact Beer-Lambert radiative transfer (strictly energy-conserving!)
             let sigma_t = density * 0.68;

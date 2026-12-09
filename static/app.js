@@ -1,8 +1,9 @@
 // Accreto — Browser bootstrap, pointer-reveal minimalist HUD, and WebGPU/WASM wiring.
 import init, { AccretoApp } from './pkg/accreto.js';
 
-const SPEED_MIN = 0.25;
+const SPEED_MIN = 0.05;
 const SPEED_MAX = 10.0;
+const DEFAULT_SPEED = 0.3;
 const IDLE_MS_DESKTOP = 2800;
 const IDLE_MS_TOUCH = 3500;
 const DRAG_PICK_THRESHOLD_PX = 8;
@@ -10,8 +11,8 @@ const DRAG_PICK_THRESHOLD_PX = 8;
 const EPOCH_COLORS = {
   'early-disk': '#ffc97a',
   'pebble-accretion': '#ff9d5c',
-  'gas-runaway': '#7aa2f7',
-  'giant-impacts': '#ff6b6b',
+  'giant-formation': '#7aa2f7',
+  'giant-impact-era': '#ff6b6b',
   'mature-system': '#6ee7b7',
 };
 
@@ -27,7 +28,7 @@ const INFO = {
   'scenario-select':
     'Initial protoplanetary disk and host star parameters. Every scenario runs the exact same emergent physics — switching it reseeds the nebula.',
   'speed-slider':
-    'Simulation speed multiplier (0.25×–10×). At 1×, orbital motion advances at 2.6 yr/s while secular disk evolution runs at 0.185 Myr/s.',
+    'Simulation speed multiplier (0.05×–10×, default 0.30×). At 0.30×, planets glide smoothly at ~0.8 yr/s (~1.3 s per Earth orbit) while the disk evolves calmly (~0.055 Myr/s). Slide left for slow-motion impact inspection or right to fast-forward.',
   'autopilot-toggle':
     'Gently orbits and breathes the camera so the formation plays like a living film. Dragging, pinching, or scrolling hands control straight back.',
   'view-select':
@@ -88,7 +89,14 @@ function sliderToSpeed(val) {
 
 function speedToSlider(speed) {
   const clamped = Math.max(SPEED_MIN, Math.min(SPEED_MAX, speed));
-  return Math.round((Math.log(clamped / SPEED_MIN) / Math.log(SPEED_MAX / SPEED_MIN)) * 100);
+  const raw = (Math.log(clamped / SPEED_MIN) / Math.log(SPEED_MAX / SPEED_MIN)) * 100;
+  return Math.round(raw * 2) / 2;
+}
+
+function formatSpeed(spd) {
+  if (spd < 1) return `${spd.toFixed(2)}×`;
+  if (spd < 10) return `${spd.toFixed(1)}×`;
+  return `${Math.round(spd)}×`;
 }
 
 function formatAge(myr) {
@@ -207,6 +215,7 @@ function setupControlPanel(onOpenStateChange) {
   const setCollapsed = (collapsed) => {
     opened = !collapsed;
     panel.classList.toggle('collapsed', collapsed);
+    document.body.classList.toggle('panel-open', opened);
     handle.setAttribute('aria-expanded', String(opened));
     handle.title = collapsed ? 'Show controls (drag to move)' : 'Hide controls (drag to move)';
     if (opened) {
@@ -314,8 +323,19 @@ function setupControlPanel(onOpenStateChange) {
     requestAnimationFrame(() => scheduleHide());
   });
 
-  // Global wake listeners (pointer move, tap, or keyboard navigation)
-  window.addEventListener('pointermove', () => wakeChrome(), { passive: true });
+  // Global wake listeners (2px pointermove jitter guard prevents phantom wakeups!)
+  let lastWakeX = -999;
+  let lastWakeY = -999;
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      if (Math.hypot(e.clientX - lastWakeX, e.clientY - lastWakeY) < 2) return;
+      lastWakeX = e.clientX;
+      lastWakeY = e.clientY;
+      wakeChrome();
+    },
+    { passive: true },
+  );
   window.addEventListener('pointerdown', (e) => {
     wakeChrome();
     if (opened && !panel.contains(e.target) && !e.target.closest?.('#info-popover')) {
@@ -337,6 +357,16 @@ function setupControlPanel(onOpenStateChange) {
   return {
     isOpen: () => opened,
     collapse: () => setCollapsed(true),
+    toggleFromKeyboard: () => {
+      const nextCollapsed = opened;
+      setCollapsed(nextCollapsed);
+      if (!nextCollapsed) {
+        document.getElementById('scenario-select')?.focus();
+      } else {
+        handle.focus();
+      }
+      clampIntoView();
+    },
     wake: wakeChrome,
     setInfoOpenCheck: (fn) => {
       infoOpenCheck = fn;
@@ -371,10 +401,27 @@ function setupInfoButtons(panelCtrl) {
     const r = btn.getBoundingClientRect();
     const pw = pop.offsetWidth;
     const ph = pop.offsetHeight;
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - pw - 8));
-    let top = r.bottom + 6;
-    if (top + ph > window.innerHeight - 8) {
-      top = Math.max(8, r.top - ph - 6);
+    const bodyEl = document.getElementById('controls-body');
+    let left;
+    let top;
+    // On desktop, float cleanly to the right of the panel so neighboring sliders remain unobstructed!
+    if (window.innerWidth >= 680 && bodyEl) {
+      const pr = bodyEl.getBoundingClientRect();
+      if (pr.right + 10 + pw <= window.innerWidth - 8) {
+        left = pr.right + 10;
+        top = Math.max(8, Math.min(r.top - 8, window.innerHeight - ph - 8));
+      } else if (pr.left - 10 - pw >= 8) {
+        left = pr.left - 10 - pw;
+        top = Math.max(8, Math.min(r.top - 8, window.innerHeight - ph - 8));
+      } else {
+        left = Math.max(8, Math.min(r.left, window.innerWidth - pw - 8));
+        top = r.bottom + 6;
+        if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 6);
+      }
+    } else {
+      left = Math.max(8, Math.min(r.left, window.innerWidth - pw - 8));
+      top = r.bottom + 6;
+      if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 6);
     }
     pop.style.left = `${left}px`;
     pop.style.top = `${top}px`;
@@ -408,6 +455,7 @@ function setupInfoButtons(panelCtrl) {
       close();
     }
   });
+  document.getElementById('controls-body')?.addEventListener('scroll', close, { passive: true });
   window.addEventListener('resize', close);
   panelCtrl.setInfoOpenCheck(() => !pop.hidden);
 
@@ -618,8 +666,9 @@ async function boot() {
     const syncCanvasBackingSize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = canvas.getBoundingClientRect();
-      const w = Math.max(1, Math.round((rect.width || window.innerWidth) * dpr));
-      const h = Math.max(1, Math.round((rect.height || window.innerHeight) * dpr));
+      const maxDim = app ? app.max_texture_dim() : 8192;
+      const w = Math.max(1, Math.min(maxDim, Math.round((rect.width || window.innerWidth) * dpr)));
+      const h = Math.max(1, Math.min(maxDim, Math.round((rect.height || window.innerHeight) * dpr)));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
@@ -629,10 +678,25 @@ async function boot() {
 
     syncCanvasBackingSize();
     app = await AccretoApp.create(canvas);
+    syncCanvasBackingSize();
 
     const resizeObserver = new ResizeObserver(() => syncCanvasBackingSize());
     resizeObserver.observe(canvas);
     window.addEventListener('resize', syncCanvasBackingSize);
+    if (window.matchMedia) {
+      const bindDprWatch = () => {
+        const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+        mq.addEventListener(
+          'change',
+          () => {
+            syncCanvasBackingSize();
+            bindDprWatch();
+          },
+          { once: true },
+        );
+      };
+      bindDprWatch();
+    }
 
     // Respect prefers-reduced-motion: disable automatic camera drift on boot
     const autopilotToggle = document.getElementById('autopilot-toggle');
@@ -714,9 +778,15 @@ async function boot() {
 
     syncConfigSliders(app.config_json());
 
-    // Sync initial speed slider readout (default 1.4x)
-    speedSlider.value = String(speedToSlider(1.4));
-    speedReadout.textContent = '1.4×';
+    // Sync dust slider to exact live GPU particle count (60k)
+    const liveCount = app.particle_count();
+    particlesSlider.value = String(liveCount);
+    particlesReadout.textContent = `${Math.round(liveCount / 1000)}k`;
+
+    // Sync initial speed slider & Rust engine to serene 0.30x default!
+    app.set_speed(DEFAULT_SPEED);
+    speedSlider.value = String(speedToSlider(DEFAULT_SPEED));
+    speedReadout.textContent = formatSpeed(DEFAULT_SPEED);
 
     const syncPlayPauseUi = () => {
       const paused = app.is_paused();
@@ -767,7 +837,7 @@ async function boot() {
     speedSlider.addEventListener('input', () => {
       const spd = sliderToSpeed(speedSlider.value);
       app.set_speed(spd);
-      speedReadout.textContent = `${spd < 10 ? spd.toFixed(1) : Math.round(spd)}×`;
+      speedReadout.textContent = formatSpeed(spd);
     });
 
     // Camera group
@@ -841,6 +911,10 @@ async function boot() {
     const setChartVisible = (show) => {
       toggleChart.checked = show;
       chartCard.hidden = !show;
+      if (show && window.innerWidth < 640 && !inspectorCard.hidden) {
+        app.clear_selection();
+        inspectorCard.hidden = true;
+      }
       if (show) markTelemetryDirty();
     };
 
@@ -1048,7 +1122,10 @@ async function boot() {
       }
 
       const key = e.key.toLowerCase();
-      if (key === '1') applyViewPreset('oblique');
+      if (key === 'c' || e.key === ',') {
+        e.preventDefault();
+        panelCtrl.toggleFromKeyboard();
+      } else if (key === '1') applyViewPreset('oblique');
       else if (key === '2') applyViewPreset('top');
       else if (key === '3') applyViewPreset('inner');
       else if (key === '4') applyViewPreset('edge');
@@ -1079,8 +1156,10 @@ async function boot() {
       } else if (key === 't') {
         setClockVisible(epochStamp.hidden);
         toast(!epochStamp.hidden ? 'Clock shown' : 'Clock hidden');
-      } else if (key === 'r') {
+      } else if (key === 'r' && e.shiftKey) {
         triggerRestart('Scenario restarted');
+      } else if (key === 'r') {
+        applyViewPreset('oblique');
       }
     });
 
@@ -1116,6 +1195,18 @@ async function boot() {
     const compH2oLbl = document.getElementById('comp-h2o-lbl');
     const compGasLbl = document.getElementById('comp-gas-lbl');
 
+    let lastInspectedId = null;
+    let lastInspectedImpacts = 0;
+
+    const triggerEmberFlash = (...els) => {
+      for (const el of els) {
+        if (!el) continue;
+        el.classList.remove('impact-flash');
+        void el.offsetWidth;
+        el.classList.add('impact-flash');
+      }
+    };
+
     const updateTelemetryUi = () => {
       const tel = JSON.parse(app.telemetry_json());
       const dotColor = EPOCH_COLORS[tel.epoch] || '#ffc97a';
@@ -1146,6 +1237,19 @@ async function boot() {
 
       const sel = tel.selected_body;
       if (sel) {
+        if (window.innerWidth < 640 && !chartCard.hidden) {
+          setChartVisible(false);
+        }
+        // Subtle continuity feedback if the followed world merged or took a live impact
+        if (lastInspectedId !== null && lastInspectedId !== sel.id && !inspectorCard.hidden) {
+          toast(`Merged into ${sel.label}`);
+          triggerEmberFlash(inspImpacts, inspTemp);
+        } else if (lastInspectedId === sel.id && sel.impact_count > lastInspectedImpacts) {
+          triggerEmberFlash(inspImpacts, inspTemp);
+        }
+        lastInspectedId = sel.id;
+        lastInspectedImpacts = sel.impact_count;
+
         inspectorCard.hidden = false;
         inspName.textContent = sel.label;
         inspKind.textContent = sel.kind_label;
@@ -1171,8 +1275,12 @@ async function boot() {
         compSiLbl.textContent = `${si}%`;
         compH2oLbl.textContent = `${h2o}%`;
         compGasLbl.textContent = `${gas}%`;
-      } else if (!inspectorCard.hidden) {
-        inspectorCard.hidden = true;
+      } else {
+        if (lastInspectedId !== null && !inspectorCard.hidden) {
+          inspectorCard.hidden = true;
+        }
+        lastInspectedId = null;
+        lastInspectedImpacts = 0;
       }
     };
 

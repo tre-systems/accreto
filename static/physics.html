@@ -114,12 +114,13 @@
           0.2&nbsp;Myr per frame would shatter any explicit integrator on frame one.
         </p>
         <p>
-          Accreto solves this explicitly with <strong>two coupled clocks</strong> that both scale
-          linearly with the <strong>Speed</strong> slider (default 1.4×):
+          Accreto solves this explicitly with <strong>two coupled clocks</strong> that scale linearly
+          with the <strong>Speed</strong> slider (default <strong>0.30×</strong> for serene orbital
+          viewing, adjustable from <strong>0.05×</strong> slow motion up to <strong>10×</strong> fast-forward):
         </p>
         <ul>
-          <li><strong>Dynamical orbital clock:</strong> <code>2.6</code> orbital years per real second at 1× — fast enough to watch resonant locks, perturbations, and scattering unfold smoothly.</li>
-          <li><strong>Secular evolution clock:</strong> <code>0.185</code>&nbsp;Myr per real second at 1× — driving viscous disk diffusion, pebble drift, gas accretion, migration, photoevaporation, and magma cooling across an entire 10&nbsp;Myr lifetime in under a minute.</li>
+          <li><strong>Dynamical orbital clock:</strong> <code>2.6</code> orbital years per real second at 1× — at the default <strong>0.30×</strong>, a 1&nbsp;AU Earth analog completes one graceful revolution every ~1.3 seconds.</li>
+          <li><strong>Secular evolution clock:</strong> <code>0.185</code>&nbsp;Myr per real second at 1× (<code>0.0555</code>&nbsp;Myr/s at 0.30×) — letting a 4.8&nbsp;Myr gas disk unfold calmly over ~86 seconds at default pace, or in ~15–30 seconds when sped up to 2×–4×.</li>
         </ul>
         <p>
           Each frame integrates gravity with a symplectic <strong>Velocity Verlet</strong>
@@ -159,8 +160,8 @@
         <p>
           Rather than evaluating a frozen analytic power law, Accreto maintains a live, mass-conserving
           <strong>128-bin logarithmic 1D disk grid</strong> (<code>DiskGrid</code>) spanning from the
-          stellar magnetospheric truncation cavity <var>r</var><sub>mag</sub> ≈ 0.045&nbsp;(<var>M</var><sub>★</sub>/<var>M</var><sub>☉</sub>)<sup>1/3</sup>&nbsp;AU
-          out to 52&nbsp;AU. Every bin tracks gas surface density Σ<sub>g</sub>(<var>r</var>,&nbsp;<var>t</var>),
+          stellar magnetospheric truncation cavity <var>r</var><sub>mag</sub> ≈ 0.055&nbsp;(<var>M</var><sub>★</sub>/<var>M</var><sub>☉</sub>)<sup>1/3</sup>&nbsp;AU
+          out to 52&nbsp;(<var>M</var><sub>★</sub>/<var>M</var><sub>☉</sub>)<sup>1/2</sup>&nbsp;AU (18–72&nbsp;AU). Every bin tracks gas surface density Σ<sub>g</sub>(<var>r</var>,&nbsp;<var>t</var>),
           pebble surface density Σ<sub>p</sub>(<var>r</var>,&nbsp;<var>t</var>), midplane temperature
           <var>T</var>(<var>r</var>,&nbsp;<var>t</var>), flared aspect ratio <var>H</var>/<var>r</var>,
           pressure gradient <var>η</var>(<var>r</var>), and Birnstiel Stokes number St(<var>r</var>).
@@ -187,7 +188,7 @@
         <p>
           As the young pre-main-sequence star contracts along its Hayashi track and viscous heating
           decays with Σ<sub>g</sub>, the disk cools and four condensation fronts march inward:
-          <strong>silicate sublimation</strong> (1400&nbsp;K), the <strong>H<sub>2</sub>O water snow line</strong>
+          <strong>silicate sublimation</strong> (1450&nbsp;K), the <strong>H<sub>2</sub>O water snow line</strong>
           (170&nbsp;K), <strong>CO<sub>2</sub></strong> (70&nbsp;K), and <strong>CO</strong> (25&nbsp;K).
           Outside the snow line, water freezes onto grains, roughly doubling the available solid
           surface density and shifting embryo chemistry from iron-rich Mercury rock (&gt;&nbsp;900&nbsp;K)
@@ -212,7 +213,7 @@
             <!-- Plot area: x=[68..728] (log10(0.05)..log10(50), 3 decades -> 220px/dec), y=[24..258] (log10(2000)..log10(20), 2 decades -> 117px/dec) -->
             <!-- Habitable Zone band (1 Msun: 0.95..1.68 AU -> x=350..404) -->
             <rect x="350" y="24" width="54" height="234" fill="url(#hz-band)"/>
-            <text x="377" y="40" text-anchor="middle" fill="#6ee7b7" font-size="10" font-weight="700" letter-spacing="0.06em">HZ (1 M☉)</text>
+            <text x="377" y="56" text-anchor="middle" fill="#6ee7b7" font-size="10" font-weight="700" letter-spacing="0.06em">HZ (1 M☉)</text>
 
             <!-- Gridlines (vertical: 0.1, 1, 10 AU) -->
             <g stroke="rgba(255,255,255,0.08)" stroke-width="1">
@@ -226,8 +227,8 @@
 
             <!-- Condensation fronts -->
             <g stroke-dasharray="4 4" stroke-width="1.2">
-              <!-- Silicate 1400 K: y = 24 + 117*(log10(2000)-log10(1400)) = 42 -->
-              <line x1="68" y1="42" x2="728" y2="42" stroke="#ff9e7a" stroke-opacity="0.65"/>
+              <!-- Silicate 1450 K: y = 24 + 117*(log10(2000)-log10(1450)) = 40 -->
+              <line x1="68" y1="40" x2="728" y2="40" stroke="#ff9e7a" stroke-opacity="0.65"/>
               <!-- H2O Snow Line 170 K: y = 24 + 117*1.0706 = 149 -->
               <line x1="68" y1="149" x2="728" y2="149" stroke="#79d6ff" stroke-opacity="0.82"/>
               <!-- CO2 70 K: y = 24 + 117*1.4559 = 194 -->
@@ -238,10 +239,10 @@
 
             <!-- Front Labels -->
             <g font-size="10.5" font-weight="600">
-              <text x="724" y="38" text-anchor="end" fill="#ff9e7a">Silicates · 1400 K</text>
+              <text x="724" y="36" text-anchor="end" fill="#ff9e7a">Silicates · 1450 K</text>
               <text x="724" y="144" text-anchor="end" fill="#79d6ff">H₂O Snow Line · 170 K</text>
               <text x="724" y="189" text-anchor="end" fill="#7aa2f7">CO₂ Ice · 70 K</text>
-              <text x="724" y="232" text-anchor="end" fill="#b794ff">CO Ice · 25 K</text>
+              <text x="530" y="242" text-anchor="end" fill="#b794ff">CO Ice · 25 K</text>
             </g>
 
             <!-- Curve 1: 1.0 Msun, t=0 Myr (viscous + flared irradiation) -->
@@ -259,9 +260,9 @@
             <circle cx="394" cy="149" r="4" fill="#7aa2f7" stroke="#05060d" stroke-width="1.5"/>
             <circle cx="305" cy="149" r="4" fill="#ff8a7a" stroke="#05060d" stroke-width="1.5"/>
             <!-- Inward sweep arrow -->
-            <path d="M 455,137 L 403,137" stroke="#79d6ff" stroke-width="1.4" marker-end="none"/>
-            <polygon points="402,137 409,133.5 409,140.5" fill="#79d6ff"/>
-            <text x="429" y="131" text-anchor="middle" fill="#79d6ff" font-size="9.5">snow line cools inward</text>
+            <path d="M 455,162 L 403,162" stroke="#79d6ff" stroke-width="1.4"/>
+            <polygon points="402,162 409,158.5 409,165.5" fill="#79d6ff"/>
+            <text x="429" y="174" text-anchor="middle" fill="#79d6ff" font-size="9.5">snow line cools inward</text>
 
             <!-- Axes -->
             <g stroke="rgba(199,210,254,0.35)" stroke-width="1.2">
@@ -499,9 +500,9 @@
               <line x1="173" y1="30" x2="173" y2="236"/>
               <line x1="289" y1="30" x2="289" y2="236"/>
             </g>
-            <!-- Critical core mass line (~7 Me -> y ~ 146) -->
+            <!-- Critical core mass line (6.5 Me -> y ~ 146) -->
             <line x1="56" y1="146" x2="406" y2="146" stroke="rgba(255,201,122,0.45)" stroke-dasharray="4 3"/>
-            <text x="274" y="139" text-anchor="end" fill="#ffc97a" font-size="9.5">KH runaway threshold (~7 M⊕)</text>
+            <text x="402" y="160" text-anchor="end" fill="#ffc97a" font-size="9.5">KH onset (6.5 M⊕)</text>
 
             <!-- Gas Giant track (0.2 -> 10 Me by 1.6 Myr -> runaway to 260 Me by 3.2 Myr -> flattens as gap & disk clear) -->
             <path d="M 56,222 C 110,196 142,162 162,144 C 178,128 190,82 222,56 C 258,44 320,42 406,42"
@@ -536,7 +537,7 @@
             </g>
 
             <!-- Right Panel: Kanagawa gap depth x=[466..736], y=[30..236] -->
-            <text x="466" y="18" fill="#c7d2fe" font-size="11" font-weight="700" letter-spacing="0.06em">KANAGAWA GAP DEPTH Σ_min / Σ_0</text>
+            <text x="466" y="18" fill="#c7d2fe" font-size="11" font-weight="700" letter-spacing="0.06em">KANAGAWA GAP DEPTH Σ<tspan dy="3" font-size="8">min</tspan><tspan dy="-3"> / Σ</tspan><tspan dy="3" font-size="8">0</tspan></text>
             <g stroke="rgba(255,255,255,0.08)" stroke-width="1">
               <line x1="466" y1="30" x2="736" y2="30"/>
               <line x1="466" y1="133" x2="736" y2="133"/>
@@ -572,7 +573,7 @@
           </svg>
           <figcaption>
             <strong>Figure 3 — Core accretion &amp; gap opening.</strong> Left: a core near the snow
-            line crosses ~7&nbsp;M⊕ early and undergoes runaway gas capture; an outer core grows
+            line crosses 6.5&nbsp;M⊕ early and undergoes runaway gas capture; an outer core grows
             slower and freezes out as an ice giant; low-metallicity disks stay below threshold. Right:
             higher viscosity <var>α</var> keeps gaps shallower (allowing faster inward migration),
             whereas lower <var>α</var> carves deep gaps that enable resonant outward tacks.
@@ -609,13 +610,13 @@
         <ul>
           <li>
             <strong>Hot Jupiter migration:</strong> In a massive, higher-viscosity disk
-            (<var>α</var> = 1.25×10<sup>−3</sup>), an early giant migrates rapidly inward across
-            several AU until the steep inner magnetospheric cavity edge (<var>r</var><sub>mag</sub> ≈ 0.05&nbsp;AU)
+            (<var>α</var><sub>visc</sub> = 1.25×10<sup>−3</sup>, <var>α</var><sub>gap</sub> = 3.5&nbsp;<var>α</var><sub>visc</sub>), an early giant migrates rapidly inward across
+            several AU until the steep inner magnetospheric cavity edge (<var>r</var><sub>mag</sub> ≈ 0.057&nbsp;AU)
             flips <var>Γ</var><sub>asym</sub> positive and parks it cleanly in a scorching short-period orbit.
           </li>
           <li>
             <strong>Emergent Grand Tack:</strong> In a lower-viscosity resonant disk
-            (<var>α</var> = 5.5×10<sup>−4</sup>), Jupiter carves a deep gap and marches inward first.
+            (<var>α</var><sub>visc</sub> = 5.5×10<sup>−4</sup>), Jupiter carves a deep gap and marches inward first.
             When a second giant (Saturn) grows behind it and opens an overlapping outer gap,
             <var>g</var><sub>out</sub> drops sharply below ½&nbsp;<var>g</var><sub>in</sub> — flipping
             the inner giant's net torque <strong>outward</strong>, just as in Masset &amp; Snellgrove
@@ -631,7 +632,7 @@
           Protoplanetary gas disks do not fade exponentially forever — astronomical surveys show a
           classic <strong>two-timescale dispersal</strong>: disks persist for ~2–6&nbsp;Myr while
           slowly accreting onto the star, then vanish rapidly in a few hundred thousand years
-          <a href="#r20">[20]</a>. Accreto models both phases directly on <code>DiskGrid</code>:
+          <a href="#r22">[22]</a>. Accreto models both phases directly on <code>DiskGrid</code>:
         </p>
         <ol>
           <li>
@@ -739,19 +740,25 @@
           <li>
             <strong>Hill-bounded cross-sections:</strong> Every body's collision radius is bounded
             below one-quarter of its gravitational Hill sphere,
-            <var>R</var><sub>coll</sub> = min(<var>f</var><sub>exp</sub><var>R</var><sub>phys</sub>,&nbsp;0.25&nbsp;<var>R</var><sub>H</sub>),
+            <var>R</var><sub>coll</sub> = min(<var>f</var><sub>exp</sub><var>R</var><sub>phys</sub>,&nbsp;0.25&nbsp;<var>R</var><sub>H</sub>)
+            (Kokubo–Ida expansion <var>f</var><sub>exp</sub> = 12× in gas, 26× gas-free),
             so close-in super-Earths never artificially sweep up neighboring orbits.
           </li>
           <li>
-            <strong>Leinhardt &amp; Stewart (2012) impact regimes <a href="#r23">[23]</a>:</strong>
-            Head-on or low-speed encounters merge with exact linear-momentum conservation, converting
-            impact kinetic energy into a glowing magma ocean (tracked via Stefan–Boltzmann radiative
-            cooling) and launching an expanding debris shockwave into the GPU particle swarm. Grazing
-            high-speed encounters (<var>b</var> &gt; <var>b</var><sub>crit</sub>,
-            <var>v</var><sub>imp</sub> &gt; 1.25&nbsp;<var>v</var><sub>esc</sub>) execute a
-            <strong>hit-and-run bounce</strong> that strips silicate mantle and volatile ice off the
-            smaller body — returning debris to <code>DiskGrid</code> and naturally producing
-            iron-enriched Mercury analogs.
+            <strong>Four Leinhardt &amp; Stewart (2012) impact regimes <a href="#r23">[23]</a>:</strong>
+            Using exact specific impact energy <var>Q</var><sub>R</sub> versus the oblique disruption
+            threshold <var>Q</var><sub>RD</sub>*(<var>b</var>), encounters branch into
+            <strong>Accretion</strong>, high-angular-momentum <strong>Oblique Giant</strong> mergers
+            (forging glowing synestia-like vapor tori <a href="#r27">[27]</a> and planar Moon-forming
+            debris ribbons), <strong>Erosive Shatter</strong> (stripping outer ice and silicate back
+            into <code>DiskGrid</code>), and grazing <strong>Hit-and-Run</strong> bounces
+            (<var>b</var> &gt; <var>b</var><sub>crit</sub>, <var>v</var><sub>imp</sub> &gt; 1.18&nbsp;<var>v</var><sub>esc</sub>)
+            that pull a collimated molten tidal bridge off the runner to forge iron-enriched Mercury
+            analogs. Impact heating follows thermodynamic Δ<var>T</var> = <var>f</var><sub>heat</sub><var>Q</var><sub>R</sub>/<var>c</var><sub>p</sub>,
+            cooling exponentially over greenhouse-blanketed Myr timescales
+            (<var>τ</var> = 2.0 + 1.6&nbsp;<var>M</var><sup>1/3</sup>&nbsp;Myr) combined in <var>T</var><sup>4</sup>
+            quadrature with disk temperature — driving animated magma-ocean crust fissures and
+            Keplerian-sheared incandescent debris arcs.
           </li>
         </ul>
         <p>
@@ -773,32 +780,35 @@
       <section id="s09">
         <h2><span class="num">09</span>Hybrid CPU <code>f64</code> + WebGPU <code>f32</code> architecture</h2>
         <p>
-          Planetary dynamics needs double-precision stability for ~130 gravitating embryos, while a
-          nebula needs tens of thousands of dust grains to look like a real astrophysical disk.
+          Planetary dynamics needs double-precision stability for ~200 seeded gravitating embryos
+          (196 background planetesimals + 6 snow-line streaming-instability winners <a href="#r20">[20]</a>),
+          while a nebula needs tens of thousands of dust grains to look like a real astrophysical disk.
           Accreto splits the work cleanly across Rust/WASM and WebGPU:
         </p>
         <ul>
           <li>
             <strong>CPU (<code>f64</code> Rust → WebAssembly):</strong> Advances the 128-bin
             <code>DiskGrid</code>, all-pairs barycentric Verlet integration, pebble/gas accretion,
-            XUV photoevaporation, and Leinhardt–Stewart impacts — then uploads a compact snapshot
-            each frame (128 packed disk bins, top 16 gravitating perturbers, up to 160 planets, and
-            live impact bursts).
+            XUV photoevaporation, and 4-regime Leinhardt–Stewart impacts — then uploads a compact
+            snapshot each frame (128 packed disk bins, top 32 gravitating perturbers, up to 256
+            bodies, and up to 4 simultaneous co-orbiting impact bursts).
           </li>
           <li>
             <strong>GPU Compute (<code>f32</code> WGSL):</strong> Evolves <strong>60,000</strong>
             (configurable 20k–100k) dust and planetesimal tracer particles in a single fused-substep
-            compute pass, integrating host-star gravity, the 16 heaviest planets' gravitational wakes,
-            physically correct aerodynamic Stokes damping (∝ Ω<sub>K</sub> / St) and radial drift
-            toward live pressure bumps, plus giant-impact ejecta bursts.
+            compute pass with workgroup-cached top-32 planet gravity, physically correct aerodynamic
+            Stokes damping (∝ Ω<sub>K</sub> / St) with radial and vertical turbulent diffusion, and
+            workgroup-aligned anisotropic giant-impact debris plumes that shear along Keplerian orbits.
           </li>
           <li>
             <strong>GPU HDR Rendering (<code>Rgba16Float</code>):</strong> Composites a half-resolution
-            Beer–Lambert volumetric gas disk (with Henyey–Greenstein forward scattering and dark
-            edge-on dust absorption), anti-aliased 3-vertex diamond-core dust sprites, procedural
-            raycast planetary spheres (with warm PDS&nbsp;70c-style circumplanetary sub-disks that
-            cool into icy Cassini rings), and a 3-level progressive Karis bloom pyramid mapped to sRGB
-            through Troy Sobotka's <strong>AgX</strong> filmic tone curve.
+            Beer–Lambert volumetric gas disk (co-rotating on the orbital clock with Henyey–Greenstein
+            forward scattering and dark edge-on dust absorption), anti-aliased 3-vertex diamond-core
+            dust sprites with blackbody-cooling impact sparks, raycast planetary spheres (with
+            animated magma fissures and warm PDS&nbsp;70c-style circumplanetary sub-disks that cool
+            into icy Cassini rings), 3D volumetric domain-warped impact vapor plumes, and a 3-level
+            progressive Karis bloom pyramid mapped to sRGB through Troy Sobotka's <strong>AgX</strong>
+            filmic tone curve.
           </li>
         </ul>
 
@@ -806,44 +816,44 @@
         <figure class="diagram">
           <svg viewBox="0 0 760 278" role="img" aria-labelledby="d5-title d5-desc">
             <title id="d5-title">Hybrid CPU/WebGPU Pipeline and Spatial Scale Ruler</title>
-            <desc id="d5-desc">Top diagram shows data flow from CPU double-precision Rust/WASM N-body and 1D DiskGrid to GPU single-precision compute tracers and HDR Beer-Lambert, raycast planet, bloom, and AgX passes. Bottom ruler contrasts true physical planet radii against enlarged visual display radii across logarithmic AU scales.</desc>
+            <desc id="d5-desc">Top diagram shows data flow from CPU double-precision Rust/WASM N-body and 1D DiskGrid to GPU single-precision compute tracers and HDR Beer-Lambert, raycast planet, volumetric impact plume, bloom, and AgX passes. Bottom ruler contrasts true physical planet radii against enlarged visual display radii across logarithmic AU scales.</desc>
 
             <!-- Top Pipeline -->
             <text x="16" y="20" fill="#9aa6c8" font-size="10.5" font-weight="700" letter-spacing="0.08em">HYBRID SIMULATION &amp; RENDERING PIPELINE</text>
 
-            <!-- Box 1: CPU -->
-            <rect x="16" y="32" width="212" height="94" rx="10" fill="rgba(122,162,247,0.12)" stroke="#7aa2f7" stroke-width="1.3"/>
-            <text x="122" y="52" text-anchor="middle" fill="#f3f6ff" font-size="11.5" font-weight="700">CPU · Rust / WASM (f64)</text>
-            <text x="122" y="70" text-anchor="middle" fill="#c7d2fe" font-size="10">128-bin DiskGrid (Thomas PDE)</text>
-            <text x="122" y="86" text-anchor="middle" fill="#c7d2fe" font-size="10">Adaptive Verlet + Indirect Term</text>
-            <text x="122" y="102" text-anchor="middle" fill="#c7d2fe" font-size="10">Accretion · Migration · Impacts</text>
-            <text x="122" y="117" text-anchor="middle" fill="#79d6ff" font-size="9.5">~130 gravitating macro-bodies</text>
+            <!-- Box 1: CPU (x=16..216, width=200) -->
+            <rect x="16" y="32" width="200" height="94" rx="10" fill="rgba(122,162,247,0.12)" stroke="#7aa2f7" stroke-width="1.3"/>
+            <text x="116" y="52" text-anchor="middle" fill="#f3f6ff" font-size="11.5" font-weight="700">CPU · Rust / WASM (f64)</text>
+            <text x="116" y="70" text-anchor="middle" fill="#c7d2fe" font-size="10">128-bin DiskGrid (Thomas PDE)</text>
+            <text x="116" y="86" text-anchor="middle" fill="#c7d2fe" font-size="10">Adaptive Verlet + Indirect Term</text>
+            <text x="116" y="102" text-anchor="middle" fill="#c7d2fe" font-size="10">Accretion · Migration · Impacts</text>
+            <text x="116" y="117" text-anchor="middle" fill="#79d6ff" font-size="9.5">~200 seeded macro-bodies</text>
 
-            <!-- Arrow 1->2 -->
-            <line x1="228" y1="79" x2="270" y2="79" stroke="#79d6ff" stroke-width="1.6"/>
-            <polygon points="274,79 266,75 266,83" fill="#79d6ff"/>
-            <text x="251" y="67" text-anchor="middle" fill="#9aa6c8" font-size="8.2">UBO/SSBO</text>
+            <!-- Arrow 1->2 (x=216..280, wide 64px gap!) -->
+            <line x1="216" y1="79" x2="274" y2="79" stroke="#79d6ff" stroke-width="1.6"/>
+            <polygon points="278,79 270,75 270,83" fill="#79d6ff"/>
+            <text x="247" y="67" text-anchor="middle" fill="#9aa6c8" font-size="9">UBO / SSBO</text>
 
-            <!-- Box 2: GPU Compute -->
-            <rect x="276" y="32" width="212" height="94" rx="10" fill="rgba(183,148,255,0.12)" stroke="#b794ff" stroke-width="1.3"/>
-            <text x="382" y="52" text-anchor="middle" fill="#f3f6ff" font-size="11.5" font-weight="700">GPU Compute · WGSL (f32)</text>
-            <text x="382" y="70" text-anchor="middle" fill="#c7d2fe" font-size="10">60k–100k dust &amp; pebble tracers</text>
-            <text x="382" y="86" text-anchor="middle" fill="#c7d2fe" font-size="10">Top-16 planet tidal wakes</text>
-            <text x="382" y="102" text-anchor="middle" fill="#c7d2fe" font-size="10">Ω_K/St drag + pressure trapping</text>
-            <text x="382" y="117" text-anchor="middle" fill="#b794ff" font-size="9.5">Fused substeps + impact ejecta</text>
+            <!-- Box 2: GPU Compute (x=280..480, width=200) -->
+            <rect x="280" y="32" width="200" height="94" rx="10" fill="rgba(183,148,255,0.12)" stroke="#b794ff" stroke-width="1.3"/>
+            <text x="380" y="52" text-anchor="middle" fill="#f3f6ff" font-size="11.5" font-weight="700">GPU Compute · WGSL (f32)</text>
+            <text x="380" y="70" text-anchor="middle" fill="#c7d2fe" font-size="10">20k–100k tracers (default 60k)</text>
+            <text x="380" y="86" text-anchor="middle" fill="#c7d2fe" font-size="10">Top-32 planet tidal wakes</text>
+            <text x="380" y="102" text-anchor="middle" fill="#c7d2fe" font-size="10">Ω<tspan dy="2.5" font-size="7.5">K</tspan><tspan dy="-2.5">/St drag + pressure trapping</tspan></text>
+            <text x="380" y="117" text-anchor="middle" fill="#b794ff" font-size="9.5">Fused substeps + sheared ejecta</text>
 
-            <!-- Arrow 2->3 -->
-            <line x1="488" y1="79" x2="530" y2="79" stroke="#ffc97a" stroke-width="1.6"/>
-            <polygon points="534,79 526,75 526,83" fill="#ffc97a"/>
-            <text x="511" y="69" text-anchor="middle" fill="#9aa6c8" font-size="9">HDR 16F</text>
+            <!-- Arrow 2->3 (x=480..544, wide 64px gap!) -->
+            <line x1="480" y1="79" x2="538" y2="79" stroke="#ffc97a" stroke-width="1.6"/>
+            <polygon points="542,79 534,75 534,83" fill="#ffc97a"/>
+            <text x="511" y="67" text-anchor="middle" fill="#9aa6c8" font-size="9">HDR 16F</text>
 
-            <!-- Box 3: GPU Render -->
-            <rect x="536" y="32" width="208" height="94" rx="10" fill="rgba(255,201,122,0.11)" stroke="#ffc97a" stroke-width="1.3"/>
-            <text x="640" y="52" text-anchor="middle" fill="#f3f6ff" font-size="11.5" font-weight="700">GPU HDR · WebGPU Render</text>
-            <text x="640" y="70" text-anchor="middle" fill="#c7d2fe" font-size="10">½-res Beer–Lambert gas nebula</text>
-            <text x="640" y="86" text-anchor="middle" fill="#c7d2fe" font-size="10">Diamond-core sprites + raycast worlds</text>
-            <text x="640" y="102" text-anchor="middle" fill="#c7d2fe" font-size="10">3-level Karis bloom + AgX curve</text>
-            <text x="640" y="117" text-anchor="middle" fill="#ffc97a" font-size="9.5">60 FPS · deep obsidian contrast</text>
+            <!-- Box 3: GPU Render (x=544..744, width=200) -->
+            <rect x="544" y="32" width="200" height="94" rx="10" fill="rgba(255,201,122,0.11)" stroke="#ffc97a" stroke-width="1.3"/>
+            <text x="644" y="52" text-anchor="middle" fill="#f3f6ff" font-size="11.5" font-weight="700">GPU HDR · WebGPU Render</text>
+            <text x="644" y="70" text-anchor="middle" fill="#c7d2fe" font-size="10">½-res Beer–Lambert gas nebula</text>
+            <text x="644" y="86" text-anchor="middle" fill="#c7d2fe" font-size="10">Sprites · raycast worlds · plumes</text>
+            <text x="644" y="102" text-anchor="middle" fill="#c7d2fe" font-size="10">3-level Karis bloom + AgX curve</text>
+            <text x="644" y="117" text-anchor="middle" fill="#ffc97a" font-size="9.5">60 FPS · deep obsidian contrast</text>
 
             <!-- Divider -->
             <line x1="16" y1="148" x2="744" y2="148" stroke="rgba(141,162,255,0.16)"/>
@@ -901,8 +911,8 @@
             <strong>Figure 5 — Architecture &amp; honest scale compression.</strong> A true-scale Earth
             (4.26×10<sup>−5</sup>&nbsp;AU) would be smaller than a thousandth of a pixel across a
             30&nbsp;AU view. Accreto renders planets at logarithmic display radii (0.05&nbsp;AU for
-            Earth, 0.16&nbsp;AU for Jupiter), while the physics engine strictly uses physical
-            Hill-bounded radii for gravity, accretion, and collisions.
+            Earth, 0.16&nbsp;AU for Jupiter), while the physics engine uses physical radii for gravity
+            and Hill-bounded Kokubo–Ida cross-sections (≤&nbsp;0.25&nbsp;<var>R</var><sub>H</sub>) for collisions.
           </figcaption>
         </figure>
       </section>
@@ -992,7 +1002,7 @@
             </g>
 
             <!-- Right Panel: Fulton Radius Valley (x=524..740, y=30..242) -->
-            <text x="524" y="18" fill="#c7d2fe" font-size="11" font-weight="700" letter-spacing="0.06em">XUV RADIUS VALLEY (R_p vs a)</text>
+            <text x="524" y="18" fill="#c7d2fe" font-size="11" font-weight="700" letter-spacing="0.06em">XUV RADIUS VALLEY (R<tspan dy="3" font-size="8">p</tspan><tspan dy="-3"> vs </tspan><tspan font-style="italic">a</tspan>)</text>
             <!-- Shaded valley diagonal -->
             <polygon points="524,132 740,180 740,204 524,158" fill="rgba(255,123,123,0.14)"/>
             <line x1="524" y1="145" x2="740" y2="192" stroke="#ff9e7a" stroke-width="1.6" stroke-dasharray="4 3"/>
@@ -1070,7 +1080,7 @@
               <tr>
                 <td><strong>Core &amp; gas accretion</strong></td>
                 <td><span class="badge badge-param">Calibrated</span></td>
-                <td>Ormel–Liu 2D/3D pebble capture up to Bitsch <var>M</var><sub>iso</sub>, Ikoma KH cooling, and gap-limited Tanigawa–Tanaka / viscous runaway.</td>
+                <td>6 unbiased snow-line SI seeds + 196 embryos; Ormel–Liu 2D/3D pebble capture (0.04× drift &amp; 0.012× capture scaling) up to Bitsch <var>M</var><sub>iso</sub>, Ikoma KH cooling, and gap-limited Tanigawa–Tanaka / viscous runaway.</td>
               </tr>
               <tr>
                 <td><strong>Migration &amp; Grand Tack</strong></td>
@@ -1080,17 +1090,17 @@
               <tr>
                 <td><strong>Giant impacts &amp; XUV</strong></td>
                 <td><span class="badge badge-param">Calibrated</span></td>
-                <td>Hill-bounded Leinhardt–Stewart mergers &amp; mantle-stripping hit-and-run bounces; Owen–Wu energy-limited XUV envelope escape.</td>
+                <td>4-regime Hill-bounded Leinhardt–Stewart collisions (accretion, oblique synestia, hit-and-run mantle stripping, erosive shatter); Owen–Wu PMS-saturated XUV escape.</td>
               </tr>
               <tr>
                 <td><strong>Dual-clock speed ratio</strong></td>
                 <td><span class="badge badge-visual">Approximation</span></td>
-                <td>Secular evolution runs 71,154× faster than orbital motion so a 10&nbsp;Myr solar system forms in ~45 seconds of real time.</td>
+                <td>Secular evolution runs 71,154× faster than orbital motion (<code>0.185&nbsp;Myr</code> per <code>2.6&nbsp;yr</code> at 1×): at the serene <strong>0.30×</strong> default, a 10&nbsp;Myr system unfolds in ~3 minutes (or ~15–30 seconds at 2×–4×).</td>
               </tr>
               <tr>
                 <td><strong>3D rendering &amp; scales</strong></td>
                 <td><span class="badge badge-visual">Visual</span></td>
-                <td>Planetary display spheres are logarithmically enlarged (0.05–0.16&nbsp;AU) for visibility; GPU particles are passive tracers of the 16 heaviest bodies + live <code>DiskGrid</code>.</td>
+                <td>Planetary spheres are logarithmically enlarged (0.05–0.16&nbsp;AU); GPU particles are passive tracers of the top 32 bodies + <code>DiskGrid</code>; impact vapor plumes, magma fissures, and Keplerian debris arcs are physically cued shaders rather than 3D SPH hydrodynamics.</td>
               </tr>
             </tbody>
           </table>
@@ -1138,6 +1148,7 @@
           <li id="r24"><cite>Zeng, L., Sasselov, D. D. &amp; Jacobsen, S. B.</cite> (2016). <a href="https://ui.adsabs.harvard.edu/abs/2016ApJ...819..127Z">“Mass-radius relation for rocky planets based on PREM.”</a> <em>ApJ</em> 819, 127.</li>
           <li id="r25"><cite>Lopez, E. D. &amp; Fortney, J. J.</cite> (2014). <a href="https://ui.adsabs.harvard.edu/abs/2014ApJ...792....1L">“Understanding the mass-radius relation for sub-Neptunes.”</a> <em>ApJ</em> 792, 1.</li>
           <li id="r26"><cite>Owen, J. E. &amp; Wu, Y.</cite> (2017). <a href="https://ui.adsabs.harvard.edu/abs/2017ApJ...847...29O">“The evaporation valley in the Kepler planets.”</a> <em>ApJ</em> 847, 29.</li>
+          <li id="r27"><cite>Lock, S. J. et al.</cite> (2018). <a href="https://ui.adsabs.harvard.edu/abs/2018JGRE..123..910L">“The origin of the Moon within a terrestrial synestia.”</a> <em>JGR Planets</em> 123, 910.</li>
         </ol>
       </section>
 

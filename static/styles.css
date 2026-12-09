@@ -273,6 +273,13 @@ body {
   outline: none;
 }
 
+#controls-toggle:focus-visible,
+.icon-btn:focus-visible,
+.close-btn:focus-visible,
+.doclink:focus-visible {
+  box-shadow: 0 0 0 2px rgba(122, 162, 247, 0.55);
+}
+
 #controls-toggle:active {
   cursor: grabbing;
 }
@@ -336,6 +343,9 @@ body {
   color: var(--ink-strong);
   font-weight: 600;
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pulse-metrics {
@@ -724,7 +734,7 @@ body {
   opacity: 0.4;
 }
 
-/* Bottom-left Planet Inspector (zero collision with bottom-right Mass Plot!) */
+/* Bottom-left Planet Inspector (nudges cleanly past open controls drawer on desktop!) */
 #inspector-card {
   position: fixed;
   left: calc(14px + env(safe-area-inset-left));
@@ -735,6 +745,35 @@ body {
   flex-direction: column;
   gap: 9px;
   z-index: 160;
+  transition: left 0.18s ease;
+}
+
+@media (min-width: 720px) {
+  body.panel-open #inspector-card {
+    left: calc(362px + env(safe-area-inset-left));
+  }
+}
+
+.insp-hint {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--ink-dim);
+  letter-spacing: 0.02em;
+}
+
+@keyframes ember-pulse {
+  0% {
+    color: #fff6dc;
+    text-shadow: 0 0 12px rgba(255, 178, 72, 0.85);
+  }
+  100% {
+    color: var(--ink-strong);
+    text-shadow: none;
+  }
+}
+
+.impact-flash {
+  animation: ember-pulse 1.2s ease-out;
 }
 
 .card-head {
@@ -972,16 +1011,17 @@ kbd {
   color: var(--ink-strong);
 }
 
-/* Coarse touch targets (WCAG / mobile ergonomics >= 44x44px) */
+/* Coarse touch targets (WCAG / mobile ergonomics >= 40-44px) */
 @media (pointer: coarse) {
   #controls-toggle {
     width: 44px;
     height: 44px;
   }
 
-  .icon-btn {
-    width: 34px;
-    height: 34px;
+  .icon-btn,
+  .close-btn {
+    min-width: 40px;
+    min-height: 40px;
   }
 
   .control input[type="range"] {
@@ -1015,16 +1055,18 @@ kbd {
 
 /* Respect reduced motion across all CSS transitions & animations */
 @media (prefers-reduced-motion: reduce) {
-  .loader {
+  .loader,
+  .impact-flash {
     animation: none;
   }
 
   #controls,
-  #controls.chrome-hidden.collapsed:not(:focus-within),
+  #controls.chrome-hidden.collapsed:not(:has(:focus-visible)),
+  #inspector-card,
   #status-toast,
   .loading,
   .switch,
   .switch::after {
-    transition: none;
+    transition: none !important;
   }
 }

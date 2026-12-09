@@ -99,6 +99,7 @@ const required = [
   'app.js',
   'favicon.svg',
   'manifest.json',
+  'og-card.png',
   'pkg/accreto.js',
   'pkg/accreto_bg.wasm',
 ];
