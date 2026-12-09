@@ -676,6 +676,48 @@ body.encounter-active #status-toast {
   flex: 1;
 }
 
+/* Planet visual scale segmented pills (Adaptive vs True Scale) inside settings drawer */
+.scale-pills {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(8, 12, 24, 0.55);
+  border: 1px solid rgba(154, 178, 255, 0.20);
+}
+
+.scale-pill {
+  appearance: none;
+  -webkit-appearance: none;
+  min-block-size: 26px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-dim);
+  font: 600 10.5px/1.2 inherit;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.scale-pill:hover,
+.scale-pill:focus-visible {
+  color: #fff;
+  background: rgba(141, 162, 255, 0.14);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.scale-pill.active,
+.scale-pill[aria-pressed='true'] {
+  background: rgba(122, 162, 247, 0.24);
+  border-color: rgba(141, 162, 255, 0.58);
+  color: #fff;
+}
+
 /* Cosmic Events 2-up action row inside settings drawer */
 .event-row {
   display: grid;
@@ -1013,6 +1055,13 @@ body.lineup-open #controls-body {
   outline: none;
 }
 
+.insp-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .hz-badge {
   align-self: flex-start;
   padding: 2px 8px;
@@ -1026,8 +1075,20 @@ body.lineup-open #controls-body {
   text-transform: uppercase;
 }
 
-.hz-badge[hidden] {
+.hz-badge[hidden],
+.scale-badge[hidden] {
   display: none;
+}
+
+.scale-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(141, 162, 255, 0.12);
+  border: 1px solid rgba(141, 162, 255, 0.30);
+  color: var(--ink);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
 }
 
 .insp-origin {

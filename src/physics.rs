@@ -16,9 +16,9 @@ use crate::disk::{DiskGrid, DiskPerturber, GRID_BINS};
 use crate::scenarios::{ScenarioId, SimConfig};
 use crate::units::{
     CO2_ICE_LINE_K, CODE_TIME_PER_YEAR, EARTH_MASS_IN_SOLAR, EARTH_MASSES_PER_JUPITER,
-    EARTH_RADIUS_IN_AU, SNOW_LINE_TEMP_K, compute_orbital_elements, effective_luminosity,
-    habitable_zone_au, hill_radius_au, planet_radius_earth, star_effective_temp_k,
-    visual_radius_au,
+    EARTH_RADIUS_IN_AU, PlanetScaleMode, SNOW_LINE_TEMP_K, adaptive_zoom_scale,
+    compute_orbital_elements, effective_luminosity, habitable_zone_au, hill_radius_au,
+    planet_radius_earth, star_effective_temp_k, star_radius_au, visual_radius_au,
 };
 use glam::{DVec3, Vec3Swizzles};
 use rand::rngs::StdRng;
@@ -226,20 +226,70 @@ impl Body {
         (5.514 * self.total_mass_me() / (r * r * r)).clamp(0.05, 16.0)
     }
 
+    pub fn physical_radius_au(&self) -> f64 {
+        self.physical_radius_earth() * EARTH_RADIUS_IN_AU
+    }
+
     pub fn visual_radius(&self) -> f64 {
         visual_radius_au(self.total_mass_me(), self.physical_radius_earth())
     }
 
-    /// Scale-safe 3D display radius in AU that smoothly compresses inside tight inner orbits
-    /// AND stays strictly smaller than the host star's visual radius (zero planet-larger-than-star inversion!).
+    /// Scale-safe 3D display radius in AU at reference scale (`zoom_scale = 1.0`, `Adaptive` mode).
     pub fn display_radius_au(&self, star_vis_rad: f64, has_rings: bool) -> f64 {
-        let base = self.visual_radius();
+        self.display_radius_for_view(
+            star_vis_rad,
+            has_rings,
+            1.0,
+            PlanetScaleMode::Adaptive,
+            false,
+            0.0,
+        )
+    }
+
+    /// Semantic-zoom 3D display radius (AU) unifying:
+    /// - `PlanetScaleMode::Adaptive`: sublinear distance-adaptive sizing in free-cam (shrinking toward
+    ///   physical AU as the camera zooms in so planets keep a clean, readable screen size) with a
+    ///   smooth handoff (`focus_blend`: `0 -> 1`) to full close-up inspection radius when focused.
+    /// - `PlanetScaleMode::TrueScale`: exact 1:1 physical AU radius in free-cam (assisted by starlit
+    ///   photometric glints in `planets.wgsl`), smoothly transitioning into inspection view when focused.
+    pub fn display_radius_for_view(
+        &self,
+        star_vis_rad: f64,
+        has_rings: bool,
+        free_zoom_scale: f64,
+        scale_mode: PlanetScaleMode,
+        is_focused: bool,
+        focus_blend: f64,
+    ) -> f64 {
+        let phys = self.physical_radius_au().max(1e-6);
         let r = self.pos.length().max(0.015);
         let clearance = (r - star_vis_rad).max(0.004);
         let frac = if has_rings { 0.32 } else { 0.48 };
-        base.min(clearance * frac)
-            .min(star_vis_rad * 0.62)
-            .max(0.0032)
+        let t = if is_focused {
+            let c = focus_blend.clamp(0.0, 1.0);
+            c * c * (3.0 - 2.0 * c)
+        } else {
+            0.0
+        };
+
+        match scale_mode {
+            PlanetScaleMode::TrueScale => {
+                if !is_focused || t <= 1e-4 {
+                    phys
+                } else {
+                    let focus_r = self.visual_radius().min(clearance * frac).max(phys);
+                    (phys + (focus_r - phys) * t).max(phys)
+                }
+            }
+            PlanetScaleMode::Adaptive => {
+                let eff_scale = free_zoom_scale + (1.0 - free_zoom_scale) * t;
+                let scaled = (self.visual_radius() * eff_scale).max(phys);
+                scaled
+                    .min(clearance * frac)
+                    .min(star_vis_rad * 0.66)
+                    .max(phys)
+            }
+        }
     }
 
     /// Transient incandescent Roche-limit molten debris ring (Canup & Asphaug / Lock et al. 2018 synestia)
@@ -610,6 +660,8 @@ pub struct SystemTelemetry {
     pub rogue_dist_au: f64,
     pub selected_id: Option<u32>,
     pub selected_body: Option<PlanetSnapshot>,
+    pub planet_scale_mode: PlanetScaleMode,
+    pub selected_visual_scale: Option<f64>,
     pub chart_bodies: Vec<PlanetSnapshot>,
     pub belts: Vec<BeltSnapshot>,
     pub impacts: Vec<ImpactSnapshot>,
@@ -2864,25 +2916,36 @@ impl Simulation {
     /// Majestic 0.13-0.21 AU in wide observatory views, smoothly shrinking when zooming into
     /// the inner system or whenever a Hot Jupiter / TRAPPIST-1 planet orbits inside < 0.5 AU so
     /// NO planet ever overlaps or clips the stellar photosphere!
+    /// Dynamic host-star display radius in AU at reference `Adaptive` mode.
     pub fn star_visual_radius(&self, cam_dist: f64) -> f64 {
-        let base =
-            (0.12 + 0.052 * self.config.star_mass_solar.powf(0.45) + 0.022 * self.gas_fraction)
-                .clamp(0.08, 0.21);
+        self.star_visual_radius_for_mode(cam_dist, PlanetScaleMode::Adaptive)
+    }
+
+    /// Dynamic host-star display radius in AU for the active `PlanetScaleMode`:
+    /// - `TrueScale`: physical main-sequence / Hayashi-inflated stellar photosphere (`R_star` in AU).
+    /// - `Adaptive`: coherent sublinear distance-adaptive radius matching planets on free-cam zoom,
+    ///   while guaranteeing clearance from the closest major planet orbit.
+    pub fn star_visual_radius_for_mode(&self, cam_dist: f64, mode: PlanetScaleMode) -> f64 {
+        let phys_star = star_radius_au(self.config.star_mass_solar, self.age_myr);
         let mut r_closest_major = 2.0_f64;
         for b in &self.bodies {
             if b.alive && !b.is_rogue && b.total_mass_me() >= 0.12 {
                 r_closest_major = r_closest_major.min(b.pos.length().max(0.015));
             }
         }
-        // Only compress the star when close-in planets need clearance or camera is near the star;
-        // never crush the host star smaller than its orbiting planets!
-        let orbit_cap = (r_closest_major * 0.38).clamp(0.014, 0.21);
-        let zoom_cap = if self.selected_body_id.is_some() {
+        if mode == PlanetScaleMode::TrueScale {
+            return phys_star.min(r_closest_major * 0.45).max(0.0004);
+        }
+        let base =
+            (0.14 + 0.062 * self.config.star_mass_solar.powf(0.45) + 0.022 * self.gas_fraction)
+                .clamp(0.09, 0.23);
+        let orbit_cap = (r_closest_major * 0.38).clamp(phys_star.max(0.004), 0.55);
+        let zoom_r = if self.selected_body_id.is_some() {
             base
         } else {
-            (cam_dist * 0.048).clamp(0.014, 0.25)
+            base * adaptive_zoom_scale(cam_dist)
         };
-        base.min(zoom_cap).min(orbit_cap).max(0.014)
+        zoom_r.min(orbit_cap).max(phys_star)
     }
 
     pub fn snapshot(&self) -> SystemTelemetry {
@@ -3085,6 +3148,8 @@ impl Simulation {
             rogue_dist_au,
             selected_id: self.selected_body_id,
             selected_body,
+            planet_scale_mode: PlanetScaleMode::Adaptive,
+            selected_visual_scale: None,
             chart_bodies,
             belts,
             impacts,
@@ -4006,6 +4071,122 @@ mod tests {
         assert!(
             planet_r < star_r * 0.70,
             "close-in Hot Jupiter display radius ({planet_r:.4}) must stay strictly below host star ({star_r:.4})"
+        );
+    }
+
+    #[test]
+    fn adaptive_and_true_scale_modes_behave_consistently_across_zoom_and_focus() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        sim.age_myr = 50.0;
+        sim.gas_fraction = 0.0;
+        sim.bodies.truncate(2);
+
+        // Body 0: Earth analog at 1.0 AU
+        sim.bodies[0].pos = DVec3::new(1.0, 0.0, 0.0);
+        sim.bodies[0].iron_me = 0.32;
+        sim.bodies[0].silicate_me = 0.68;
+        sim.bodies[0].water_me = 0.0005;
+        sim.bodies[0].gas_me = 0.0;
+
+        // Body 1: Jupiter analog at 5.2 AU
+        sim.bodies[1].pos = DVec3::new(5.2, 0.0, 0.0);
+        sim.bodies[1].iron_me = 3.0;
+        sim.bodies[1].silicate_me = 7.0;
+        sim.bodies[1].water_me = 2.0;
+        sim.bodies[1].gas_me = 306.0;
+
+        // 1. Adaptive free-cam: zooming in 15x (30 AU -> 2 AU) shrinks AU radius significantly
+        //    so screen-space angular size stays similar (grows < 2.2x rather than 15x!)
+        let d_far = 30.0_f64;
+        let d_near = 2.0_f64;
+        let star_far = sim.star_visual_radius_for_mode(d_far, PlanetScaleMode::Adaptive);
+        let star_near = sim.star_visual_radius_for_mode(d_near, PlanetScaleMode::Adaptive);
+        let earth_far = sim.bodies[0].display_radius_for_view(
+            star_far,
+            false,
+            adaptive_zoom_scale(d_far),
+            PlanetScaleMode::Adaptive,
+            false,
+            0.0,
+        );
+        let earth_near = sim.bodies[0].display_radius_for_view(
+            star_near,
+            false,
+            adaptive_zoom_scale(d_near),
+            PlanetScaleMode::Adaptive,
+            false,
+            0.0,
+        );
+        let jup_near = sim.bodies[1].display_radius_for_view(
+            star_near,
+            false,
+            adaptive_zoom_scale(d_near),
+            PlanetScaleMode::Adaptive,
+            false,
+            0.0,
+        );
+        assert!(
+            earth_near < earth_far * 0.20,
+            "Adaptive zoom-in must shrink Earth AU radius >5x: far={earth_far:.5}, near={earth_near:.5}"
+        );
+        let ang_ratio = (earth_near / d_near) / (earth_far / d_far);
+        assert!(
+            ang_ratio > 1.2 && ang_ratio < 2.2,
+            "Adaptive 15x zoom should grow apparent angular size gently (1.2-2.2x), got {ang_ratio:.2}x"
+        );
+        assert!(
+            jup_near > earth_near && star_near > jup_near,
+            "Hierarchy star > Jupiter > Earth must hold at 2 AU: star={star_near:.5}, jup={jup_near:.5}, earth={earth_near:.5}"
+        );
+
+        // 2. True Scale mode: exact 1:1 physical radii in free-cam, smooth semantic focus blend
+        let star_true = sim.star_visual_radius_for_mode(d_far, PlanetScaleMode::TrueScale);
+        let earth_true = sim.bodies[0].display_radius_for_view(
+            star_true,
+            false,
+            adaptive_zoom_scale(d_far),
+            PlanetScaleMode::TrueScale,
+            false,
+            0.0,
+        );
+        let earth_phys = sim.bodies[0].physical_radius_au();
+        assert!(
+            (star_true - crate::units::SOLAR_RADIUS_IN_AU).abs() < 0.0005,
+            "Main-sequence 1 M_sun True Scale star should match 1 R_sun (0.00465 AU), got {star_true:.6}"
+        );
+        assert!(
+            (earth_true - earth_phys).abs() < 1e-8,
+            "True Scale unfocused Earth must equal exact physical AU radius ({earth_phys:.8}), got {earth_true:.8}"
+        );
+        let focus_start = sim.bodies[0].display_radius_for_view(
+            star_true,
+            false,
+            adaptive_zoom_scale(d_far),
+            PlanetScaleMode::TrueScale,
+            true,
+            0.0,
+        );
+        let focus_mid = sim.bodies[0].display_radius_for_view(
+            star_true,
+            false,
+            adaptive_zoom_scale(d_far),
+            PlanetScaleMode::TrueScale,
+            true,
+            0.5,
+        );
+        let focus_end = sim.bodies[0].display_radius_for_view(
+            star_true,
+            false,
+            adaptive_zoom_scale(d_far),
+            PlanetScaleMode::TrueScale,
+            true,
+            1.0,
+        );
+        assert!(
+            (focus_start - earth_phys).abs() < 1e-8
+                && focus_mid > focus_start
+                && focus_end > focus_mid,
+            "True Scale focus blend must rise monotonically from physical radius: {focus_start:.6} -> {focus_mid:.6} -> {focus_end:.6}"
         );
     }
 }

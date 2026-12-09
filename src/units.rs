@@ -9,7 +9,39 @@
 //! - Right-handed frame: +X right, +Y up (prograde angular momentum +Y), +Z toward viewer.
 
 use glam::DVec3;
+use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
+
+/// Visual display scaling mode for planets and the host star in the 3D WebGPU viewport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanetScaleMode {
+    /// Sublinear distance-adaptive representative sizing in free-cam (planets stay a readable,
+    /// comfortable screen size across zoom while shrinking toward physical AU as you zoom in)
+    /// and smooth semantic-zoom handoff to close-up perspective when inspecting a planet.
+    #[default]
+    Adaptive,
+    /// Physically faithful 1:1 planetary and stellar radii relative to AU, assisted by crisp
+    /// starlit photometric glints at system distances and smooth close-up inspection on click.
+    TrueScale,
+}
+
+impl PlanetScaleMode {
+    pub fn from_str_id(s: &str) -> Option<Self> {
+        match s {
+            "adaptive" => Some(Self::Adaptive),
+            "true_scale" | "true-scale" | "true" => Some(Self::TrueScale),
+            _ => None,
+        }
+    }
+
+    pub fn as_str_id(self) -> &'static str {
+        match self {
+            Self::Adaptive => "adaptive",
+            Self::TrueScale => "true_scale",
+        }
+    }
+}
 
 /// Earth mass expressed in Solar masses (M_earth / M_sun).
 pub const EARTH_MASS_IN_SOLAR: f64 = 3.003_489_6e-6;
@@ -69,6 +101,26 @@ pub fn star_effective_temp_k(star_mass_solar: f64, age_myr: f64) -> f64 {
     };
     let hayashi_cool = 1.0 - 0.18 * (-age_myr / 1.5).exp();
     (t_ms * hayashi_cool).clamp(2550.0, 11000.0)
+}
+
+/// Physical stellar photosphere radius in AU from mass (M_sun) and age (Myr),
+/// combining the empirical main-sequence mass-radius relation (R ~ M^0.80) with
+/// pre-main-sequence Hayashi contraction inflation.
+pub fn star_radius_au(star_mass_solar: f64, age_myr: f64) -> f64 {
+    let m = star_mass_solar.clamp(0.09, 3.0);
+    let r_ms_solar = m.powf(0.80).max(0.11);
+    let tau_hayashi = (1.6 / m.clamp(0.10, 2.0).powf(0.75)).clamp(0.9, 10.5);
+    let hayashi_inflate = 1.0 + 0.85 * (-age_myr.max(0.0) / tau_hayashi).exp();
+    SOLAR_RADIUS_IN_AU * r_ms_solar * hayashi_inflate
+}
+
+/// Sublinear distance-adaptive visual scale multiplier for free-camera exploration.
+/// Using exponent `0.80` around `d_ref = 26 AU`:
+/// - Zooming in 10x shrinks representative planet radii ~6.3x in AU so they grow only ~1.6x on screen,
+///   opening up inner orbits cleanly without losing natural 3D depth feedback.
+/// - Zooming out to 60–115 AU keeps terrestrial worlds comfortably above sub-pixel aliasing.
+pub fn adaptive_zoom_scale(cam_dist_au: f64) -> f64 {
+    (cam_dist_au.max(0.05) / 26.0).powf(0.80).clamp(0.030, 2.25)
 }
 
 /// Universal smooth inner magnetospheric truncation radius in AU (no discontinuity across 0.20 M_sun).

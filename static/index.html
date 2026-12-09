@@ -284,6 +284,31 @@
             <input id="particles-slider" type="range" min="20000" max="100000" step="5000" value="60000" />
             <span id="particles-readout" class="readout">60k</span>
           </div>
+          <div class="control">
+            <label id="scale-mode-label">Scale</label>
+            <div class="scale-pills" role="group" aria-labelledby="scale-mode-label">
+              <button
+                id="scale-adaptive"
+                type="button"
+                class="scale-pill active"
+                data-scale="adaptive"
+                aria-pressed="true"
+                title="Planets stay a readable screen size across zoom while shrinking toward physical AU as you zoom in"
+              >
+                Adaptive
+              </button>
+              <button
+                id="scale-true"
+                type="button"
+                class="scale-pill"
+                data-scale="true_scale"
+                aria-pressed="false"
+                title="1:1 true physical planet and star radii relative to AU with starlit photometric glints"
+              >
+                True Scale
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- Interactive Cosmic Perturbation Sandbox -->
@@ -364,7 +389,15 @@
           ✕
         </button>
       </div>
-      <div id="insp-hz-badge" class="hz-badge" hidden>In Habitable Zone</div>
+      <div class="insp-badges">
+        <div id="insp-hz-badge" class="hz-badge" hidden>In Habitable Zone</div>
+        <span
+          id="insp-scale-badge"
+          class="scale-badge tabular"
+          title="Visual display radius relative to true physical planet radius"
+          hidden
+        ></span>
+      </div>
       <p id="insp-origin" class="insp-origin" hidden></p>
       <dl class="insp-grid">
         <div><dt>Orbit</dt><dd id="insp-orbit">—</dd></div>

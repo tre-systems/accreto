@@ -108,9 +108,20 @@ fn vs_main(
     }
 
     // Clip-space frustum & behind-camera billboard culling (avoids rasterizing offscreen quads!)
-    let quad_half = billboard_rad * scale;
     let c_rel = billboard_center - scene.camera_pos.xyz;
     let z_cam = dot(c_rel, scene.camera_forward.xyz);
+    var quad_half = billboard_rad * scale;
+    if (z_cam > 0.02) {
+        if (kind > 8.5 && kind < 9.5) {
+            // Preserve full stellar HDR corona & diffraction spikes even at 1:1 true physical photosphere scale
+            quad_half = max(quad_half, z_cam * 0.042);
+        } else if (kind >= 1.5 && kind < 8.5) {
+            // Guarantee sub-pixel true-scale planets rasterize cleanly as starlit photometric glints
+            quad_half = max(quad_half, z_cam * 0.0082);
+        } else if (kind < 1.5) {
+            quad_half = max(quad_half, z_cam * 0.0046);
+        }
+    }
     var cull = z_cam < -quad_half * 1.35;
     if (!cull && z_cam > quad_half * 1.25) {
         let cc = scene.view_proj * vec4<f32>(billboard_center, 1.0);
@@ -277,7 +288,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let t_closest = max(-b, 0.0);
     let p_closest = oc + rd * t_closest;
     let d_perp = length(p_closest);
-    let r_norm = d_perp / max(rad, 1e-5);
+    let r_norm = d_perp / max(rad, 1e-6);
     let fw = max(fwidth(r_norm), 0.0025);
     let sphere_aa = 1.0 - smoothstep(1.0 - fw * 1.35, 1.0, r_norm);
 
@@ -637,18 +648,24 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let cam_dist_s = max(length(oc), 0.05);
 
         // Pure-additive radial corona + animated streamers + zoom-fading 4-point JWST/Hubble diffraction glints!
-        let sx = dot(p_closest, scene.camera_right.xyz) / max(rad, 1e-5);
-        let sy = dot(p_closest, scene.camera_up.xyz) / max(rad, 1e-5);
+        // In True Scale mode, corona_rad preserves a sharp optical stellar PSF around the true physical photosphere.
+        let corona_rad = max(rad, cam_dist_s * 0.0052);
+        let r_corona = d_perp / corona_rad;
+        let core_ratio = clamp(rad / corona_rad, 0.0, 1.0);
+        let sx = dot(p_closest, scene.camera_right.xyz) / corona_rad;
+        let sy = dot(p_closest, scene.camera_up.xyz) / corona_rad;
         let ang_s = atan2(sy, sx);
         let streamer = 0.82 + 0.18 * sin(ang_s * 6.0 + time * 0.6) * cos(ang_s * 3.0 - time * 0.35);
 
-        let quad_fade = smoothstep(5.8, 2.2, r_norm);
-        let corona_inner = exp(-max(r_norm - 0.86, 0.0) * 2.55) * 1.25 * streamer;
-        let corona_outer = exp(-max(r_norm - 0.90, 0.0) * 0.78) * (0.18 + 0.15 * gas) * quad_fade;
+        let quad_fade = smoothstep(5.8, 2.2, r_corona);
+        let r_edge_start = 0.86 * core_ratio;
+        let core_boost = mix(1.95, 1.0, core_ratio);
+        let corona_inner = exp(-max(r_corona - r_edge_start, 0.0) * 2.55) * 1.25 * core_boost * streamer;
+        let corona_outer = exp(-max(r_corona - r_edge_start, 0.0) * 0.78) * (0.18 + 0.15 * gas) * quad_fade;
         let spike_h = exp(-abs(sy) * 15.0) * exp(-abs(sx) * 0.52);
         let spike_v = exp(-abs(sx) * 15.0) * exp(-abs(sy) * 0.52);
-        let spike_zoom_fade = smoothstep(0.18, 0.04, rad / cam_dist_s);
-        let spikes = (spike_h + spike_v) * 0.34 * smoothstep(0.65, 1.4, r_norm) * quad_fade * spike_zoom_fade;
+        let spike_zoom_fade = smoothstep(0.18, 0.04, corona_rad / cam_dist_s);
+        let spikes = (spike_h + spike_v) * 0.34 * smoothstep(0.55 * core_ratio + 0.10, 1.4, r_corona) * quad_fade * spike_zoom_fade;
 
         let corona_col = star_rgb * (corona_inner + corona_outer + spikes) * flare;
 
@@ -680,7 +697,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         if (!is_flyby && scene.flags.x > 0.5 && gas > 0.20) {
             let edge_on = smoothstep(0.18, 0.03, abs(rd.y)) * smoothstep(0.20, 0.65, gas);
             if (edge_on > 0.005) {
-                let y_band = abs(p_closest.y) / max(rad * (0.28 + 0.24 * gas), 1e-4);
+                let y_band = abs(p_closest.y) / max(corona_rad * (0.28 + 0.24 * gas), 1e-4);
                 let cam_plane = smoothstep(1.2, 0.15, abs(ro.y) / max(cam_dist_s * 0.25, 0.5));
                 let lane_profile = exp(-y_band * y_band * 2.2) * cam_plane;
                 dust_lane_t = 1.0 - edge_on * lane_profile * 0.86;
@@ -695,24 +712,62 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(out_rgb, sphere_aa);
     }
 
-    // === CASE 2: CONTINUOUS DISTANCE-LOD GLINT-TO-SPHERE EMERGENCE (Zero popping at 0.12 M_earth!) ===
+    // === CASE 2: CONTINUOUS DISTANCE-LOD GLINT-TO-SPHERE EMERGENCE & TRUE-SCALE PHOTOMETRIC GLINTS ===
     let cam_dist = max(length(oc), 0.05);
     let ang_rad = rad / cam_dist;
-    // Driven purely by projected angular size (never a discrete BodyKind cliff!) so growing
-    // protoplanets condense smoothly out of luminous starlit clumps into solid 3D spheres.
-    let solid_blend = select(smoothstep(0.00058, 0.00148, ang_rad), 1.0, selected > 0.5);
+    let ang_off = d_perp / cam_dist;
+    // Driven purely by projected angular size so growing protoplanets condense smoothly out of
+    // luminous starlit clumps into solid 3D spheres, and True Scale planets shine as crisp pinpoints.
+    let solid_blend = select(smoothstep(0.00058, 0.00148, ang_rad), 1.0, selected > 0.5 && ang_rad > 0.00045);
     let glint_weight = 1.0 - solid_blend;
 
     var embryo_glint = vec3<f32>(0.0);
     if (glint_weight > 0.01) {
-        let g_core = exp(-r_norm * r_norm * 3.8);
-        let g_halo = exp(-r_norm * 1.9) * 0.28;
-        let g_edge = smoothstep(2.15, 1.35, r_norm);
+        let is_planet = kind >= 1.5;
+        let temp_g = body.thermal_spin.x;
+        let excess_g = body.thermal_spin.y;
         let ice_w = clamp(body.comp.z * 1.5, 0.0, 1.0);
-        let magma_w = clamp((body.thermal_spin.y - 400.0) / 1200.0, 0.0, 1.0);
+        let magma_w = clamp((max(excess_g, temp_g - 900.0) - 380.0) / 1200.0, 0.0, 1.0);
+
+        // Angular PSF size (rad) scales cleanly by planetary tier so giants stand out over rocky Pale Blue Dots
+        var glint_ang = max(ang_rad, 0.00105);
         var glint_col = mix(vec3<f32>(1.15, 0.74, 0.36), vec3<f32>(0.58, 0.86, 1.32), ice_w);
-        glint_col = mix(glint_col, vec3<f32>(2.4, 0.95, 0.28), magma_w);
-        embryo_glint = glint_col * (g_core + g_halo) * g_edge * (0.42 + 0.58 * magma_w) * glint_weight;
+        var glint_gain = 0.42 + 0.58 * magma_w;
+        if (is_planet) {
+            if (kind > 7.5) {
+                glint_ang = max(ang_rad, 0.00255);
+                let hot_j = smoothstep(850.0, 1500.0, temp_g);
+                glint_col = mix(vec3<f32>(1.42, 1.16, 0.80), vec3<f32>(2.15, 0.74, 0.34), hot_j);
+                glint_gain = 1.25;
+            } else if (kind > 6.5) {
+                glint_ang = max(ang_rad, 0.00215);
+                glint_col = vec3<f32>(0.56, 0.92, 1.45);
+                glint_gain = 1.12;
+            } else if (kind > 5.5) {
+                glint_ang = max(ang_rad, 0.00195);
+                glint_col = vec3<f32>(0.84, 0.98, 1.32);
+                glint_gain = 1.02;
+            } else if (kind > 3.5 && kind < 4.5) {
+                glint_ang = max(ang_rad, 0.00175);
+                glint_col = vec3<f32>(0.62, 0.96, 1.52);
+                glint_gain = 1.08;
+            } else if (kind > 2.5 && kind < 3.5) {
+                glint_ang = max(ang_rad, 0.00180);
+                glint_col = vec3<f32>(2.35, 0.98, 0.34);
+                glint_gain = 1.18;
+            } else {
+                glint_ang = max(ang_rad, 0.00165);
+                glint_col = mix(vec3<f32>(1.24, 0.96, 0.68), vec3<f32>(0.82, 1.05, 1.36), ice_w * 0.55);
+                glint_gain = 0.95;
+            }
+        }
+        glint_col = mix(glint_col, vec3<f32>(2.45, 1.02, 0.32), magma_w * select(1.0, 0.65, is_planet));
+
+        let g_r = ang_off / glint_ang;
+        let g_core = exp(-g_r * g_r * 3.1);
+        let g_halo = exp(-g_r * 1.55) * 0.28;
+        let g_edge = smoothstep(2.6, 1.35, g_r);
+        embryo_glint = glint_col * (g_core + g_halo) * g_edge * glint_gain * glint_weight;
     }
 
     if (solid_blend < 0.02) {

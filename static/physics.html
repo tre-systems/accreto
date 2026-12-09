@@ -883,7 +883,11 @@
             orbital clock with Henyey–Greenstein forward scattering, energy-conserving vertical
             anti-moiré, and an edge-on HH&nbsp;30 dark equatorial dust lane bisecting the protostar),
             anti-aliased 3-vertex diamond-core dust sprites with blackbody-cooling impact sparks,
-            frustum-culled raycast planetary spheres with continuous angular <strong>glint-to-sphere
+            frustum-culled raycast planetary spheres with <strong>sublinear distance-adaptive
+            semantic zoom</strong> (shrinking representative world radii smoothly as
+            <var>d</var><sup>0.80</sup> when zooming in freely so inner orbits open up cleanly,
+            plus an opt-in <strong>1:1 True Scale</strong> mode with telescope-style photometric
+            glints and seamless close-up inspection on click), continuous angular <strong>glint-to-sphere
             emergence</strong> (so growing protoplanets condense seamlessly without popping),
             tangent-space surface relief, deep Cassini nightsides, warm PDS&nbsp;70c-style
             circumplanetary sub-disks that cool into opposition-surged icy Cassini rings, transient
@@ -1199,7 +1203,7 @@
               <tr>
                 <td><strong>3D rendering &amp; scales</strong></td>
                 <td><span class="badge badge-visual">Visual</span></td>
-                <td>Logarithmic display spheres with continuous glint-to-sphere emergence, scale-adaptive star/planet clearance on tight orbits, edge-on HH&nbsp;30 dark dust lane, tangent-space relief, deep Cassini nightsides, opposition-surged icy rings, transient ridged molten synestia rings, 360°-occluded XUV cometary tails, 3D Keplerian orbiting moons (paused or &lt;&nbsp;0.18×, with 1-click slow-mo toggle), bottom log-scale lineup + 1600×540 poster export, and 60,032 GPU dust tracers under AgX Punchy tone mapping.</td>
+                <td>Distance-adaptive semantic zoom (<var>r</var><sub>vis</sub> ∝ <var>d</var><sup>0.80</sup> in free-cam, full perspective close-up on click) plus opt-in 1:1 True Scale photometric glints, continuous glint-to-sphere emergence, scale-adaptive star/planet clearance on tight orbits, edge-on HH&nbsp;30 dark dust lane, tangent-space relief, deep Cassini nightsides, opposition-surged icy rings, transient ridged molten synestia rings, 360°-occluded XUV cometary tails, 3D Keplerian orbiting moons (paused or &lt;&nbsp;0.18×, with 1-click slow-mo toggle), bottom log-scale lineup + 1600×540 poster export, and 60,032 GPU dust tracers under AgX Punchy tone mapping.</td>
               </tr>
             </tbody>
           </table>

@@ -2635,6 +2635,7 @@ async function boot() {
     const toggleChart = document.getElementById('toggle-chart');
     const toggleClock = document.getElementById('toggle-clock');
     const toggleLineup = document.getElementById('toggle-lineup');
+    const scalePills = Array.from(document.querySelectorAll('.scale-pill'));
     const lineupRefBtn = document.getElementById('lineup-ref-btn');
     const btnRoguePlanet = document.getElementById('btn-rogue-planet');
     const btnStarFlyby = document.getElementById('btn-star-flyby');
@@ -2991,6 +2992,27 @@ async function boot() {
     toggleChart.addEventListener('change', () => setChartVisible(toggleChart.checked));
     toggleClock.addEventListener('change', () => setClockVisible(toggleClock.checked));
     toggleLineup?.addEventListener('change', () => setLineupVisible(toggleLineup.checked));
+
+    const applyPlanetScaleMode = (mode, announce = true) => {
+      const normalized = mode === 'true_scale' ? 'true_scale' : 'adaptive';
+      app.set_planet_scale_mode(normalized);
+      for (const pill of scalePills) {
+        const active = pill.dataset.scale === normalized;
+        pill.classList.toggle('active', active);
+        pill.setAttribute('aria-pressed', String(active));
+      }
+      markTelemetryDirty();
+      if (announce) {
+        toast(
+          normalized === 'true_scale'
+            ? 'True 1:1 scale · starlit photometric glints (click to inspect)'
+            : 'Adaptive scale · planets stay readable across zoom',
+        );
+      }
+    };
+    for (const pill of scalePills) {
+      pill.addEventListener('click', () => applyPlanetScaleMode(pill.dataset.scale, true));
+    }
     lineupRefBtn?.addEventListener('click', () => {
       setSolarRefVisible(!solarRefOn);
       toast(solarRefOn ? 'Solar System reference shown' : 'Solar System reference hidden');
@@ -3385,6 +3407,7 @@ async function boot() {
     const inspName = document.getElementById('insp-name');
     const inspKind = document.getElementById('insp-kind');
     const inspHzBadge = document.getElementById('insp-hz-badge');
+    const inspScaleBadge = document.getElementById('insp-scale-badge');
     const inspOrigin = document.getElementById('insp-origin');
     const inspOrbit = document.getElementById('insp-orbit');
     const inspEcc = document.getElementById('insp-ecc');
@@ -3501,6 +3524,22 @@ async function boot() {
         inspName.textContent = sel.label;
         inspKind.textContent = sel.kind_label;
         inspHzBadge.hidden = !sel.in_habitable_zone;
+        if (inspScaleBadge) {
+          const mult = tel.selected_visual_scale;
+          if (Number.isFinite(mult) && mult > 0) {
+            const rounded = mult >= 100 ? Math.round(mult).toLocaleString('en-US') : mult.toFixed(mult >= 10 ? 0 : 1);
+            if (mult <= 1.15) {
+              inspScaleBadge.textContent = '1:1 True Scale';
+            } else if (tel.planet_scale_mode === 'true_scale') {
+              inspScaleBadge.textContent = `Close-up ×${rounded}`;
+            } else {
+              inspScaleBadge.textContent = `Visual ×${rounded}`;
+            }
+            inspScaleBadge.hidden = false;
+          } else {
+            inspScaleBadge.hidden = true;
+          }
+        }
         if (inspOrigin) {
           if (sel.origin_summary) {
             inspOrigin.textContent = sel.origin_summary;

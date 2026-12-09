@@ -2,7 +2,8 @@
 //! planet follow-cam, preset viewpoints, and exact screen-ray picking.
 
 use crate::physics::Body;
-use glam::{Mat4, Vec3, Vec4};
+use crate::units::{PlanetScaleMode, adaptive_zoom_scale};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +46,7 @@ pub struct Camera {
     pub auto_orbit: bool,
     autopilot_phase: f32,
     focus_lock: f32,
+    pub scale_blend: f32,
     min_distance: f32,
     pre_focus_distance: Option<f32>,
 }
@@ -66,6 +68,7 @@ impl Camera {
             auto_orbit: true,
             autopilot_phase: 0.0,
             focus_lock: 0.0,
+            scale_blend: 0.0,
             min_distance: 1.65,
             pre_focus_distance: None,
         };
@@ -224,6 +227,10 @@ impl Camera {
         self.yaw += (self.target_yaw - self.yaw) * k;
         self.pitch += (self.target_pitch - self.pitch) * k;
         self.distance += (self.target_distance - self.distance) * k;
+        let scale_goal = if is_following { 1.0_f32 } else { 0.0_f32 };
+        let scale_k = 1.0 - (-dt_sec * 7.5).exp();
+        self.scale_blend =
+            (self.scale_blend + (scale_goal - self.scale_blend) * scale_k).clamp(0.0, 1.0);
         if is_following {
             // Smoothly transition into a rock-steady zero-lag lock so fast close-in Hot Jupiters
             // stay dead-center without camera jitter!
@@ -279,16 +286,18 @@ impl Camera {
         (right, up, forward)
     }
 
-    /// Ray-pick the closest clickable planet/embryo under normalized screen coordinates `(ndc_x, ndc_y)` in `[-1, 1]`.
+    /// Ray-pick the closest clickable planet/embryo under normalized screen coordinates `ndc` in `[-1, 1]`.
     pub fn pick_body(
         &self,
-        ndc_x: f32,
-        ndc_y: f32,
+        ndc: Vec2,
         bodies: &[Body],
         star_vis_rad: f64,
         gas_fraction: f64,
+        scale_mode: PlanetScaleMode,
+        selected_id: Option<u32>,
     ) -> Option<u32> {
         let vp = self.view_proj_matrix();
+        let free_scale = adaptive_zoom_scale(self.eye_position().length() as f64);
         let mut best_id = None;
         let mut best_score = f32::INFINITY;
 
@@ -303,12 +312,20 @@ impl Camera {
             }
             let sx = clip.x / clip.w;
             let sy = clip.y / clip.w;
-            let dx = (sx - ndc_x) * self.aspect;
-            let dy = sy - ndc_y;
+            let dx = (sx - ndc.x) * self.aspect;
+            let dy = sy - ndc.y;
             let screen_dist = (dx * dx + dy * dy).sqrt();
 
             let has_r = b.has_rings(gas_fraction) > 0.05;
-            let vis_r = b.display_radius_au(star_vis_rad, has_r) as f32;
+            let is_focused = selected_id == Some(b.id);
+            let vis_r = b.display_radius_for_view(
+                star_vis_rad,
+                has_r,
+                free_scale,
+                scale_mode,
+                is_focused,
+                self.scale_blend as f64,
+            ) as f32;
             let proj_r = (vis_r / clip.w) * 1.65;
             let hit_r = proj_r.max(0.044);
 
@@ -351,11 +368,12 @@ mod tests {
             );
         assert!(clip.w > 0.0);
         let picked = cam.pick_body(
-            clip.x / clip.w,
-            clip.y / clip.w,
+            Vec2::new(clip.x / clip.w, clip.y / clip.w),
             &sim.bodies,
             sim.star_visual_radius(cam.distance as f64),
             sim.gas_fraction,
+            PlanetScaleMode::Adaptive,
+            None,
         );
         assert!(
             picked.is_some(),

@@ -26,7 +26,8 @@ use crate::graphics::Graphics;
 use crate::physics::Simulation;
 use crate::renderer::{DEFAULT_PARTICLE_COUNT, Renderer, VisualSettings};
 use crate::scenarios::{ScenarioId, SimConfig};
-use glam::Vec3;
+use crate::units::{PlanetScaleMode, adaptive_zoom_scale};
+use glam::{Vec2, Vec3};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -108,7 +109,9 @@ impl AccretoApp {
         };
 
         let eye_dist = self.camera.eye_position().length() as f64;
-        let star_r_f64 = self.sim.star_visual_radius(eye_dist);
+        let star_r_f64 = self
+            .sim
+            .star_visual_radius_for_mode(eye_dist, self.visual.scale_mode);
         let followed = self
             .sim
             .selected_body_id
@@ -117,7 +120,16 @@ impl AccretoApp {
             let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
                 || b.synestia_ring_strength(self.sim.age_myr, self.sim.config.star_mass_solar)
                     > 0.05;
-            let disp_r = b.display_radius_au(star_r_f64, has_r) as f32;
+            // Lock camera min_distance to the target close-up radius (focus_blend = 1.0) so there is
+            // zero zoom-floor oscillation while the sphere smoothly glides into inspection scale.
+            let disp_r = b.display_radius_for_view(
+                star_r_f64,
+                has_r,
+                1.0,
+                self.visual.scale_mode,
+                true,
+                1.0,
+            ) as f32;
             let min_d = if has_r {
                 (disp_r * 5.6).clamp(0.055, 2.2)
             } else {
@@ -128,9 +140,15 @@ impl AccretoApp {
                 min_d,
             )
         } else {
-            let star_min = (1.65 * (self.sim.config.star_mass_solar as f32).sqrt())
-                .clamp(0.45, 2.2)
-                .max(star_r_f64 as f32 * 7.0);
+            let m_sqrt = (self.sim.config.star_mass_solar as f32).sqrt();
+            let star_min = match self.visual.scale_mode {
+                PlanetScaleMode::TrueScale => (0.55 * m_sqrt)
+                    .clamp(0.25, 0.90)
+                    .max(star_r_f64 as f32 * 8.0),
+                PlanetScaleMode::Adaptive => (1.15 * m_sqrt)
+                    .clamp(0.45, 1.8)
+                    .max(star_r_f64 as f32 * 7.0),
+            };
             (None, star_min)
         };
         self.camera.set_min_distance(min_cam_dist);
@@ -195,7 +213,30 @@ impl AccretoApp {
 
     /// Return a JSON snapshot of current epoch, stellar parameters, counts, selected body, and Mass-Distance chart data.
     pub fn telemetry_json(&self) -> String {
-        serde_json::to_string(&self.sim.snapshot()).unwrap_or_else(|_| "{}".to_string())
+        let mut snap = self.sim.snapshot();
+        snap.planet_scale_mode = self.visual.scale_mode;
+        if let Some(id) = self.sim.selected_body_id
+            && let Some(b) = self.sim.body_by_id(id)
+        {
+            let eye_dist = self.camera.eye_position().length() as f64;
+            let star_r = self
+                .sim
+                .star_visual_radius_for_mode(eye_dist, self.visual.scale_mode);
+            let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
+                || b.synestia_ring_strength(self.sim.age_myr, self.sim.config.star_mass_solar)
+                    > 0.05;
+            let disp_r = b.display_radius_for_view(
+                star_r,
+                has_r,
+                adaptive_zoom_scale(eye_dist),
+                self.visual.scale_mode,
+                true,
+                1.0,
+            );
+            let phys_r = b.physical_radius_au().max(1e-6);
+            snap.selected_visual_scale = Some((disp_r / phys_r).max(1.0));
+        }
+        serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string())
     }
 
     /// Return current simulation configuration as JSON.
@@ -393,6 +434,16 @@ impl AccretoApp {
         self.visual.show_orbits = show;
     }
 
+    pub fn set_planet_scale_mode(&mut self, mode_id: &str) {
+        if let Some(mode) = PlanetScaleMode::from_str_id(mode_id) {
+            self.visual.scale_mode = mode;
+        }
+    }
+
+    pub fn planet_scale_mode(&self) -> String {
+        self.visual.scale_mode.as_str_id().to_string()
+    }
+
     // === Camera & Interactive Planet Picking ===
 
     pub fn orbit_camera(&mut self, dx: f32, dy: f32) {
@@ -427,15 +478,17 @@ impl AccretoApp {
     }
 
     pub fn pick_at_ndc(&mut self, ndc_x: f32, ndc_y: f32) -> u32 {
-        let star_r = self
-            .sim
-            .star_visual_radius(self.camera.eye_position().length() as f64);
+        let star_r = self.sim.star_visual_radius_for_mode(
+            self.camera.eye_position().length() as f64,
+            self.visual.scale_mode,
+        );
         if let Some(id) = self.camera.pick_body(
-            ndc_x,
-            ndc_y,
+            Vec2::new(ndc_x, ndc_y),
             &self.sim.bodies,
             star_r,
             self.sim.gas_fraction,
+            self.visual.scale_mode,
+            self.sim.selected_body_id,
         ) {
             self.select_body(id);
             id
@@ -448,12 +501,27 @@ impl AccretoApp {
     pub fn select_body(&mut self, id: u32) {
         if let Some(b) = self.sim.body_by_id(id) {
             let pos = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
-            let star_r = self.sim.star_visual_radius((pos.length() * 2.5) as f64);
             let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
                 || b.synestia_ring_strength(self.sim.age_myr, self.sim.config.star_mass_solar)
                     > 0.05;
-            let rad = b.display_radius_au(star_r, has_r) as f32;
             self.sim.selected_body_id = Some(id);
+            let star_r = self
+                .sim
+                .star_visual_radius_for_mode((pos.length() * 2.5) as f64, self.visual.scale_mode);
+            let rad = self
+                .sim
+                .body_by_id(id)
+                .map(|body| {
+                    body.display_radius_for_view(
+                        star_r,
+                        has_r,
+                        1.0,
+                        self.visual.scale_mode,
+                        true,
+                        1.0,
+                    ) as f32
+                })
+                .unwrap_or(0.05);
             self.camera.focus_body(pos, rad, has_r);
         }
     }

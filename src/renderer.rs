@@ -19,7 +19,10 @@ use crate::camera::Camera;
 use crate::disk::GRID_BINS;
 use crate::physics::{BodyKind, MAX_GPU_BODIES, MoonComposition, Simulation};
 use crate::postprocess::{HDR_FORMAT, PostProcess};
-use crate::units::{blackbody_rgb, effective_luminosity, hill_radius_au, star_effective_temp_k};
+use crate::units::{
+    PlanetScaleMode, adaptive_zoom_scale, blackbody_rgb, effective_luminosity, hill_radius_au,
+    star_effective_temp_k, star_radius_au,
+};
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec3, Vec3Swizzles, Vec4};
 use rand::rngs::StdRng;
@@ -149,6 +152,7 @@ pub struct VisualSettings {
     pub show_habitable_zone: bool,
     pub show_orbits: bool,
     pub bloom_strength: f32,
+    pub scale_mode: PlanetScaleMode,
 }
 
 impl Default for VisualSettings {
@@ -161,6 +165,7 @@ impl Default for VisualSettings {
             show_habitable_zone: false,
             show_orbits: false,
             bloom_strength: 0.38,
+            scale_mode: PlanetScaleMode::Adaptive,
         }
     }
 }
@@ -209,6 +214,7 @@ pub struct Renderer {
     moon_phase_sec: f32,
     ejecta_cursor: u32,
     compute_dirty: bool,
+    last_focused_body_id: Option<u32>,
 }
 
 impl Renderer {
@@ -750,6 +756,7 @@ impl Renderer {
             moon_phase_sec: 0.0,
             ejecta_cursor: 0,
             compute_dirty: true,
+            last_focused_body_id: None,
         }
     }
 
@@ -855,8 +862,17 @@ impl Renderer {
                 .total_cmp(&sim.bodies[a].total_mass_me())
         });
 
+        if sim.selected_body_id.is_some() {
+            self.last_focused_body_id = sim.selected_body_id;
+        } else if camera.scale_blend < 0.005 {
+            self.last_focused_body_id = None;
+        }
+        let blend_focus_id = sim.selected_body_id.or(self.last_focused_body_id);
+
         let eye = camera.eye_position();
-        let star_vis_rad_f64 = sim.star_visual_radius(eye.length() as f64);
+        let eye_dist = eye.length() as f64;
+        let free_zoom_scale = adaptive_zoom_scale(eye_dist);
+        let star_vis_rad_f64 = sim.star_visual_radius_for_mode(eye_dist, visual.scale_mode);
         let star_vis_rad = star_vis_rad_f64 as f32;
 
         // Precompute giant azimuths & wake weights on CPU (hoists atan2 & log out of raymarch loop!)
@@ -952,10 +968,9 @@ impl Renderer {
                 }
                 let r = b.pos.length().max(0.05);
                 let rh = hill_radius_au(r, b.total_mass_me(), sim.config.star_mass_solar) as f32;
-                let ring_s = b.has_rings(sim.gas_fraction);
-                let disp_r = b.display_radius_au(star_vis_rad_f64, ring_s > 0.05) as f32;
-                // Trojan-preserving capture & softening radii (strictly <= 0.20 * R_H, extra smooth near close-in giants!)
-                let r_cap = (rh * 0.18).min(disp_r * 0.45).max(0.005);
+                let ref_r = b.visual_radius() as f32;
+                // Trojan-preserving capture & softening radii (strictly <= 0.20 * R_H, invariant to camera zoom!)
+                let r_cap = (rh * 0.18).min(ref_r * 0.45).max(0.005);
                 let soft = (rh * 0.25).max(0.014);
                 grav_bodies[grav_count] = GpuGravBody {
                     pos_mass: [
@@ -1108,8 +1123,15 @@ impl Renderer {
                 sim.flyby_star.pos.z as f32,
             );
             let fly_rgb = blackbody_rgb(sim.flyby_star.temp_k);
-            let fly_rad =
-                (0.11 + 0.045 * (sim.flyby_star.mass_solar as f32).powf(0.45)).clamp(0.08, 0.17);
+            let phys_fly_rad = star_radius_au(sim.flyby_star.mass_solar, 100.0) as f32;
+            let fly_rad = match visual.scale_mode {
+                PlanetScaleMode::TrueScale => phys_fly_rad.max(0.0005),
+                PlanetScaleMode::Adaptive => {
+                    let base_fly = (0.11 + 0.045 * (sim.flyby_star.mass_solar as f32).powf(0.45))
+                        .clamp(0.08, 0.17);
+                    (base_fly * free_zoom_scale as f32).max(phys_fly_rad)
+                }
+            };
             self.planet_scratch.push((
                 (fp - eye).length_squared(),
                 GpuPlanet {
@@ -1149,8 +1171,16 @@ impl Renderer {
                 0.0
             };
             let has_any_ring = encoded_ring.abs() > 0.05;
-            let disp_rad = b.display_radius_au(star_vis_rad_f64, has_any_ring) as f32;
             let is_selected = sim.selected_body_id == Some(b.id);
+            let is_focus_blended = blend_focus_id == Some(b.id);
+            let disp_rad = b.display_radius_for_view(
+                star_vis_rad_f64,
+                has_any_ring,
+                free_zoom_scale,
+                visual.scale_mode,
+                is_focus_blended,
+                camera.scale_blend as f64,
+            ) as f32;
             let selected = if is_selected { 1.0 } else { 0.0 };
             self.planet_scratch.push((
                 (pos - eye).length_squared(),
@@ -1177,6 +1207,7 @@ impl Renderer {
             let body_dist = (pos - eye).length().max(0.05);
             let moon_proj = (disp_rad * 0.24) / body_dist;
             if moon_vis > 0.01
+                && disp_rad >= 0.0018
                 && !b.moons.is_empty()
                 && moon_slots_used < 64
                 && (is_selected || moon_proj >= 0.00055)
@@ -1219,7 +1250,7 @@ impl Renderer {
                     let m_pos = pos + (u_eq * theta.cos() - v_eq * theta.sin()) * m_orb_r;
                     let m_rad = (disp_rad
                         * (0.13 + 0.12 * (moon.radius_re as f32 / 0.42).clamp(0.35, 1.15)))
-                    .clamp(0.0024, disp_rad * 0.26);
+                    .clamp(disp_rad * 0.11, disp_rad * 0.26);
                     let comp_code = match moon.composition {
                         MoonComposition::Rocky => 0.0_f32,
                         MoonComposition::Volcanic => 1.0_f32,
@@ -1242,7 +1273,7 @@ impl Renderer {
 
             // Close-In XUV Atmospheric Photoevaporation Cometary Tail (kind = 12.0)!
             // Sorted slightly in front of host planet so shader clips rays cleanly against planet front hemisphere!
-            if b.xuv_tail_strength > 0.12 && tail_slots_used < 12 {
+            if b.xuv_tail_strength > 0.12 && disp_rad >= 0.0018 && tail_slots_used < 12 {
                 let r_body = pos.length().max(0.03);
                 let anti_star = pos / r_body;
                 let vel_dir =
@@ -1556,10 +1587,19 @@ impl Renderer {
         {
             let (right, up, _) = camera.basis_vectors();
             let center = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
-            let star_vis_rad_f64 = sim.star_visual_radius(camera.eye_position().length() as f64);
+            let eye_dist = camera.eye_position().length() as f64;
+            let free_zoom_scale = adaptive_zoom_scale(eye_dist);
+            let star_vis_rad_f64 = sim.star_visual_radius_for_mode(eye_dist, visual.scale_mode);
             let has_r = b.has_rings(sim.gas_fraction) > 0.05
                 || b.synestia_ring_strength(sim.age_myr, sim.config.star_mass_solar) > 0.05;
-            let disp_rad = b.display_radius_au(star_vis_rad_f64, has_r) as f32;
+            let disp_rad = b.display_radius_for_view(
+                star_vis_rad_f64,
+                has_r,
+                free_zoom_scale,
+                visual.scale_mode,
+                true,
+                camera.scale_blend as f64,
+            ) as f32;
             let ring_mult = if has_r { 3.15 } else { 2.15 };
             let r_ret = (disp_rad * ring_mult).max(0.025);
             let col = Vec4::new(0.48, 0.88, 1.18, 0.82);

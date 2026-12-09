@@ -2,6 +2,13 @@
 
 All notable changes to Accreto are documented in this file.
 
+## [Unreleased]
+
+### Visualization & Multiscale Rendering
+- Added **sublinear distance-adaptive semantic zoom** (`r_vis ∝ d^0.80` in free-cam, smooth handoff to true perspective close-up on planet focus) so planets keep a clean, comfortable screen size across zoom while shrinking toward true physical AU to reveal inner orbits and dust wakes.
+- Added an opt-in **1:1 True Scale** mode (`Scale: Adaptive | True Scale` in the `⚙` drawer) rendering exact physical planetary and stellar radii with telescope-style photometric glints and optical stellar corona at system scale, plus seamless close-up inspection on click.
+- Added an unobtrusive live visual magnification badge (`Visual ×N` / `Close-up ×N`) inside the Planet Inspector and synced `/physics` documentation.
+
 ## [0.6.0] — 2026-12-09
 
 ### Astrophysics & Performance
