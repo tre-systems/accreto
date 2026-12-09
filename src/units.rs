@@ -61,19 +61,25 @@ pub fn effective_luminosity(star_mass_solar: f64, age_myr: f64, gas_fraction: f6
 
 /// Stellar effective photosphere temperature (K) from mass (M_sun) and age (Myr).
 pub fn star_effective_temp_k(star_mass_solar: f64, age_myr: f64) -> f64 {
-    let m = star_mass_solar.clamp(0.1, 3.0);
+    let m = star_mass_solar.clamp(0.09, 3.0);
     let t_ms = if m < 0.5 {
         5778.0 * (0.5_f64.powf(0.505)) * (m / 0.5).powf(0.32)
     } else {
         5778.0 * m.powf(0.505)
     };
     let hayashi_cool = 1.0 - 0.18 * (-age_myr / 1.5).exp();
-    (t_ms * hayashi_cool).clamp(2700.0, 11000.0)
+    (t_ms * hayashi_cool).clamp(2550.0, 11000.0)
 }
 
 /// Universal inner magnetospheric truncation radius in AU (scales as M_star^(1/3)).
+/// Allows ultra-cool TRAPPIST-1 dwarfs (< 0.20 M_sun) to truncate down to ~0.018-0.024 AU
+/// while preserving exact solar-to-M-dwarf scaling for >= 0.20 M_sun.
 pub fn magnetospheric_cavity_au(star_mass_solar: f64) -> f64 {
-    (0.055 * star_mass_solar.clamp(0.15, 2.5).cbrt()).clamp(0.036, 0.085)
+    if star_mass_solar < 0.20 {
+        (0.042 * star_mass_solar.clamp(0.09, 0.20).cbrt()).clamp(0.018, 0.032)
+    } else {
+        (0.055 * star_mass_solar.clamp(0.15, 2.5).cbrt()).clamp(0.036, 0.085)
+    }
 }
 
 /// Kopparapu et al. (2014) T_eff-dependent liquid-water Habitable Zone (inner Runaway Greenhouse,
@@ -227,7 +233,7 @@ pub fn compute_orbital_elements(
 
     let bound = energy < -1e-9 && ecc < 0.995;
     let semi_major_axis_au = if bound {
-        (-mu / (2.0 * energy)).clamp(0.02, 500.0)
+        (-mu / (2.0 * energy)).clamp(0.012, 500.0)
     } else {
         r
     };

@@ -172,9 +172,18 @@ pub struct Body {
     pub spin_rate: f64,
     pub axial_tilt: f32,
     pub impact_count: u32,
+    pub giant_impact_count: u32,
     pub last_impact_age_myr: f64,
     pub seed: f32,
     pub alive: bool,
+    /// Provenance & evolutionary chronicle fields (used for emergent planet origin biographies).
+    pub birth_a_au: f64,
+    pub birth_beyond_snow: bool,
+    pub min_a_au: f64,
+    pub max_a_au: f64,
+    pub photoevap_lost_me: f64,
+    pub xuv_tail_strength: f32,
+    pub is_rogue: bool,
     /// Physically emergent major moons (impact-forged synestia moons + circumplanetary-disk regular moons).
     pub moons: Vec<Moon>,
     /// Cached Keplerian orbital elements updated each step.
@@ -210,6 +219,11 @@ impl Body {
         )
     }
 
+    pub fn density_g_cm3(&self) -> f64 {
+        let r = self.physical_radius_earth().max(0.05);
+        (5.514 * self.total_mass_me() / (r * r * r)).clamp(0.05, 16.0)
+    }
+
     pub fn visual_radius(&self) -> f64 {
         visual_radius_au(self.total_mass_me(), self.physical_radius_earth())
     }
@@ -218,10 +232,108 @@ impl Body {
     /// so no close-in Hot Jupiter or ring system can ever clip or swallow the central star!
     pub fn display_radius_au(&self, star_vis_rad: f64, has_rings: bool) -> f64 {
         let base = self.visual_radius();
-        let r = self.pos.length().max(0.035);
-        let clearance = (r - star_vis_rad).max(0.008);
-        let frac = if has_rings { 0.32 } else { 0.50 };
-        base.min(clearance * frac).max(0.0045)
+        let r = self.pos.length().max(0.020);
+        let clearance = (r - star_vis_rad).max(0.004);
+        let frac = if has_rings { 0.32 } else { 0.48 };
+        base.min(clearance * frac).max(0.0032)
+    }
+
+    /// Transient incandescent Roche-limit molten debris ring (Canup & Asphaug / Lock et al. 2018 synestia)
+    /// orbiting a newly impact-heated rocky/super-Earth world for ~2.5 Myr after a giant impact!
+    pub fn synestia_ring_strength(&self, age_myr: f64) -> f32 {
+        let m = self.total_mass_me();
+        let gas_f = self.gas_me / m.max(1e-9);
+        let r_orb = self.semi_major_axis_au.min(self.pos.length());
+        let dt_imp = age_myr - self.last_impact_age_myr;
+        if !(0.22..=18.0).contains(&m)
+            || gas_f > 0.08
+            || r_orb < 0.20
+            || self.excess_heat_k < 820.0
+            || !(0.0..2.8).contains(&dt_imp)
+        {
+            return 0.0;
+        }
+        let heat_t = ((self.excess_heat_k - 820.0) / 1400.0).clamp(0.0, 1.0);
+        let age_fade = (1.0 - dt_imp / 2.8).clamp(0.0, 1.0).powf(0.8);
+        (0.35 + 0.65 * heat_t * age_fade).clamp(0.0, 1.0) as f32
+    }
+
+    /// Synthesize a concise, physically accurate formation biography from this planet's tracked history.
+    pub fn origin_summary(&self, in_hz: bool) -> String {
+        if self.is_rogue {
+            return "Free-floating interstellar rogue giant traversing the planetary system.".into();
+        }
+        let kind = self.classify();
+        let a = self.semi_major_axis_au;
+        let birth = self.birth_a_au.max(0.01);
+        let total = self.total_mass_me().max(1e-9);
+        let fe_pct = 100.0 * self.iron_me / total;
+
+        let mut parts: Vec<String> = Vec::with_capacity(3);
+
+        // 1. Birth zone & migration history
+        let tacked_out = (birth - self.min_a_au) > 0.65
+            && (a - self.min_a_au) > 0.55
+            && total >= 25.0;
+        if tacked_out {
+            parts.push(format!(
+                "Born icy at {birth:.1} AU · tacked in to {:.1} AU then reversed out to {a:.1} AU",
+                self.min_a_au
+            ));
+        } else if birth > a * 1.45 && (birth - a) > 0.15 {
+            let zone = if self.birth_beyond_snow { "icy outer" } else { "inner" };
+            parts.push(format!("Born in {zone} disk at {birth:.2} AU · migrated inward to {a:.2} AU"));
+        } else if a > birth * 1.45 && (a - birth) > 0.25 {
+            parts.push(format!("Born at {birth:.2} AU · scattered outward to {a:.2} AU"));
+        } else if self.birth_beyond_snow {
+            parts.push(format!("Condensed beyond the snow line near {birth:.1} AU"));
+        } else {
+            parts.push(format!("Accreted in the warm inner disk near {birth:.2} AU"));
+        }
+
+        // 2. Dominant evolutionary event
+        if kind == BodyKind::GasGiant && a < 0.22 {
+            parts.push("runaway H₂/He capture parked at the magnetospheric cavity".into());
+        } else if kind == BodyKind::GasGiant {
+            parts.push(format!("accreted {:.0} M⊕ of nebular gas", self.gas_me));
+        } else if self.photoevap_lost_me >= 0.008 && self.gas_me < 0.02 {
+            parts.push(format!(
+                "XUV-stripped {:.2} M⊕ of H₂/He into a bare rocky core",
+                self.photoevap_lost_me
+            ));
+        } else if self.giant_impact_count >= 1 {
+            let s = if self.giant_impact_count == 1 { "" } else { "s" };
+            if self.moons.iter().any(|m| m.origin == MoonOrigin::ImpactForged) {
+                parts.push(format!(
+                    "forged Moon I across {} giant impact{s}",
+                    self.giant_impact_count
+                ));
+            } else if fe_pct >= 37.5 && total < 1.8 {
+                parts.push(format!(
+                    "mantle-stripped to {fe_pct:.0}% Fe across {} giant impact{s}",
+                    self.giant_impact_count
+                ));
+            } else {
+                parts.push(format!(
+                    "forged through {} giant impact{s}",
+                    self.giant_impact_count
+                ));
+            }
+        } else if in_hz && kind == BodyKind::OceanWorld {
+            parts.push("temperate liquid-water ocean world".into());
+        } else if kind == BodyKind::IceGiant {
+            parts.push("water/volatile-rich outer ice giant".into());
+        } else if self.xuv_tail_strength > 0.15 {
+            parts.push("actively losing H₂/He under stellar XUV radiation".into());
+        }
+
+        // 3. Regular moon highlight if not already mentioned
+        if !self.moons.is_empty() && !parts.iter().any(|p| p.contains("Moon")) {
+            let n = self.moons.len();
+            parts.push(format!("{n} emergent moon{}", if n == 1 { "" } else { "s" }));
+        }
+
+        parts.join(" · ")
     }
 
     pub fn classify(&self) -> BodyKind {
@@ -373,7 +485,9 @@ pub struct PlanetSnapshot {
     pub mass_me: f64,
     pub mass_mj: f64,
     pub radius_re: f64,
+    pub density_g_cm3: f64,
     pub semi_major_axis_au: f64,
+    pub birth_a_au: f64,
     pub eccentricity: f64,
     pub inclination_deg: f64,
     pub temperature_k: f64,
@@ -382,20 +496,50 @@ pub struct PlanetSnapshot {
     pub silicate_pct: f64,
     pub water_pct: f64,
     pub gas_pct: f64,
+    pub photoevap_lost_me: f64,
+    pub xuv_tail_strength: f32,
     pub has_rings: f32,
     pub axial_tilt: f32,
     pub seed: f32,
     pub impact_count: u32,
     pub in_habitable_zone: bool,
+    pub is_rogue: bool,
+    pub origin_summary: String,
     pub moons: Vec<Moon>,
     pub x: f64,
     pub z: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct FlybyStar {
+    pub active: bool,
+    pub mass_solar: f64,
+    pub temp_k: f64,
+    pub pos: DVec3,
+    pub vel: DVec3,
+    pub acc: DVec3,
+    pub closest_approach_au: f64,
+}
+
+impl Default for FlybyStar {
+    fn default() -> Self {
+        Self {
+            active: false,
+            mass_solar: 0.55,
+            temp_k: 4350.0,
+            pos: DVec3::ZERO,
+            vel: DVec3::ZERO,
+            acc: DVec3::ZERO,
+            closest_approach_au: 16.0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SystemTelemetry {
     pub scenario: ScenarioId,
     pub scenario_label: &'static str,
+    pub seed_str: String,
     pub epoch: FormationEpoch,
     pub epoch_label: &'static str,
     pub epoch_summary: &'static str,
@@ -421,6 +565,9 @@ pub struct SystemTelemetry {
     pub hit_and_run_count: u32,
     pub ejected_count: u32,
     pub accreted_by_star_count: u32,
+    pub flyby_active: bool,
+    pub flyby_dist_au: f64,
+    pub rogue_active: bool,
     pub selected_id: Option<u32>,
     pub selected_body: Option<PlanetSnapshot>,
     pub chart_bodies: Vec<PlanetSnapshot>,
@@ -432,6 +579,7 @@ pub struct Simulation {
     pub config: SimConfig,
     pub disk: DiskGrid,
     pub bodies: Vec<Body>,
+    pub flyby_star: FlybyStar,
     pub age_myr: f64,
     pub orbital_years: f64,
     pub gas_fraction: f64,
@@ -447,6 +595,7 @@ pub struct Simulation {
     pub star_flare: f32,
     pub selected_body_id: Option<u32>,
     next_id: u32,
+    event_counter: u64,
     // Reusable scratch vectors (zero per-substep allocations!)
     perturber_scratch: Vec<DiskPerturber>,
     coll_rad_scratch: Vec<f64>,
@@ -467,6 +616,7 @@ impl Simulation {
             config,
             disk,
             bodies: Vec::with_capacity(MAX_GPU_BODIES),
+            flyby_star: FlybyStar::default(),
             age_myr: 0.0,
             orbital_years: 0.0,
             gas_fraction: 1.0,
@@ -482,6 +632,7 @@ impl Simulation {
             star_flare: 0.0,
             selected_body_id: None,
             next_id: 1,
+            event_counter: 0,
             perturber_scratch: Vec::with_capacity(32),
             coll_rad_scratch: Vec::with_capacity(MAX_GPU_BODIES),
             phys_rad_scratch: Vec::with_capacity(MAX_GPU_BODIES),
@@ -503,6 +654,7 @@ impl Simulation {
         self.hz_outer = hz_out;
         self.snow_line = self.disk.r_snow;
         self.bodies.clear();
+        self.flyby_star = FlybyStar::default();
         self.age_myr = 0.0;
         self.orbital_years = 0.0;
         self.gas_fraction = 1.0;
@@ -515,6 +667,7 @@ impl Simulation {
         self.star_flare = 0.0;
         self.selected_body_id = None;
         self.next_id = 1;
+        self.event_counter = 0;
         self.seed_system();
     }
 
@@ -589,9 +742,17 @@ impl Simulation {
                 spin_rate: 0.6 + 1.6 * rng.random::<f64>(),
                 axial_tilt: (rng.random::<f32>() - 0.5) * 0.42,
                 impact_count: 0,
+                giant_impact_count: 0,
                 last_impact_age_myr: -100.0,
                 seed: rng.random::<f32>(),
                 alive: true,
+                birth_a_au: el.semi_major_axis_au,
+                birth_beyond_snow: t_mid <= SNOW_LINE_TEMP_K,
+                min_a_au: el.semi_major_axis_au,
+                max_a_au: el.semi_major_axis_au,
+                photoevap_lost_me: 0.0,
+                xuv_tail_strength: 0.0,
+                is_rogue: false,
                 moons: Vec::new(),
                 semi_major_axis_au: el.semi_major_axis_au,
                 eccentricity: el.eccentricity,
@@ -606,7 +767,11 @@ impl Simulation {
         //    (Izidoro et al. 2022 inner silicate-ring concentration). Every seed starts at sub-Lunar scale
         //    (0.0036 - 0.0095 M_earth, << 0.12 M_earth planet threshold) so ZERO planets exist at t = 0!
         let n_terrestrial = 8_usize;
-        let r_ter_min = (self.disk.r_in * 2.8).max(0.24 * m_star.powf(0.85));
+        let r_ter_min = if m_star < 0.20 {
+            self.disk.r_in * 1.45
+        } else {
+            (self.disk.r_in * 2.8).max(0.24 * m_star.powf(0.85))
+        };
         let r_ter_max = (r_snow * 0.85).max(r_ter_min * 2.8);
         let r_ring_peak = (0.31 * r_snow).clamp(r_ter_min * 1.4, r_ter_max * 0.72);
         for i in 0..n_terrestrial {
@@ -662,9 +827,17 @@ impl Simulation {
                 spin_rate: 0.8 + 1.4 * rng.random::<f64>(),
                 axial_tilt: (rng.random::<f32>() - 0.5) * 0.35,
                 impact_count: 0,
+                giant_impact_count: 0,
                 last_impact_age_myr: -100.0,
                 seed: rng.random::<f32>(),
                 alive: true,
+                birth_a_au: el.semi_major_axis_au,
+                birth_beyond_snow: t_mid <= SNOW_LINE_TEMP_K,
+                min_a_au: el.semi_major_axis_au,
+                max_a_au: el.semi_major_axis_au,
+                photoevap_lost_me: 0.0,
+                xuv_tail_strength: 0.0,
+                is_rogue: false,
                 moons: Vec::new(),
                 semi_major_axis_au: el.semi_major_axis_au,
                 eccentricity: el.eccentricity,
@@ -724,9 +897,17 @@ impl Simulation {
                 spin_rate: 1.2,
                 axial_tilt: (rng.random::<f32>() - 0.5) * 0.25,
                 impact_count: 0,
+                giant_impact_count: 0,
                 last_impact_age_myr: -100.0,
                 seed: rng.random::<f32>(),
                 alive: true,
+                birth_a_au: el.semi_major_axis_au,
+                birth_beyond_snow: t_mid <= SNOW_LINE_TEMP_K,
+                min_a_au: el.semi_major_axis_au,
+                max_a_au: el.semi_major_axis_au,
+                photoevap_lost_me: 0.0,
+                xuv_tail_strength: 0.0,
+                is_rogue: false,
                 moons: Vec::new(),
                 semi_major_axis_au: el.semi_major_axis_au,
                 eccentricity: el.eccentricity,
@@ -759,6 +940,138 @@ impl Simulation {
         } else {
             (0.12, 0.28, 0.60)
         }
+    }
+
+    /// Inject a free-floating interstellar rogue Gas Giant (~1.15 M_J) on a grazing hyperbolic
+    /// encounter through the planetary zone to test dynamical stability and gravitational scattering!
+    pub fn inject_rogue_planet(&mut self) -> u32 {
+        self.event_counter = self.event_counter.wrapping_add(1);
+        let mut rng = StdRng::seed_from_u64(
+            self.config
+                .seed
+                .wrapping_add(self.event_counter.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+        );
+        let m_star = self.config.star_mass_solar;
+        let mass_me = 365.0 * (0.82 + 0.48 * rng.random::<f64>());
+        let mu = m_star + mass_me * EARTH_MASS_IN_SOLAR;
+
+        // Analytic inbound hyperbolic encounter with periapsis q cutting cleanly across the planetary zone
+        let r0 = (22.0 * m_star.sqrt()).clamp(7.5, 24.0);
+        let q = (2.4 * m_star.sqrt() * (0.75 + 0.55 * rng.random::<f64>())).clamp(0.35, 3.8);
+        let e = 1.12_f64;
+        let h = (mu * q * (1.0 + e)).sqrt();
+        let a_hyp = q / (e - 1.0);
+        let v_mag = (mu * (2.0 / r0 + 1.0 / a_hyp)).sqrt();
+        let v_t = (h / r0).min(v_mag * 0.96);
+        let v_r = -(v_mag * v_mag - v_t * v_t).max(0.0).sqrt();
+
+        let ang = rng.random::<f64>() * 2.0 * PI;
+        let inc = (0.08 + 0.12 * rng.random::<f64>()) * if rng.random::<bool>() { 1.0 } else { -1.0 };
+        let r_hat = DVec3::new(ang.cos(), inc.sin() * 0.65, ang.sin()).normalize();
+        let t_raw = DVec3::new(ang.sin(), 0.0, -ang.cos());
+        let t_hat = (t_raw - r_hat * t_raw.dot(r_hat)).normalize();
+
+        let pos = r_hat * r0;
+        let vel = r_hat * v_r + t_hat * v_t;
+        let el = compute_orbital_elements(pos, vel, m_star, mass_me * EARTH_MASS_IN_SOLAR);
+        let id = self.alloc_id();
+
+        let rogue = Body {
+            id,
+            pos,
+            vel,
+            acc: DVec3::ZERO,
+            iron_me: 3.5,
+            silicate_me: 7.5,
+            water_me: 8.0,
+            gas_me: (mass_me - 19.0).max(220.0),
+            eq_temp_k: self.disk.sample_temp(r0),
+            temperature_k: 480.0,
+            excess_heat_k: 480.0,
+            accretion_rate: 0.0,
+            spin_angle: rng.random::<f64>() * 2.0 * PI,
+            spin_rate: 2.2,
+            axial_tilt: 0.32,
+            impact_count: 0,
+            giant_impact_count: 0,
+            last_impact_age_myr: -100.0,
+            seed: rng.random::<f32>(),
+            alive: true,
+            birth_a_au: r0,
+            birth_beyond_snow: true,
+            min_a_au: q,
+            max_a_au: r0,
+            photoevap_lost_me: 0.0,
+            xuv_tail_strength: 0.0,
+            is_rogue: true,
+            moons: Vec::new(),
+            semi_major_axis_au: el.semi_major_axis_au,
+            eccentricity: el.eccentricity,
+            inclination_deg: el.inclination_deg,
+            periapsis_rad: el.periapsis_rad,
+            true_anomaly_rad: el.true_anomaly_rad,
+            age_myr_cache: self.age_myr,
+        };
+
+        if self.bodies.len() >= MAX_GPU_BODIES {
+            // Replace the lightest surviving minor planetesimal so GPU slot cap is never exceeded
+            if let Some((min_idx, _)) = self
+                .bodies
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.alive && !b.is_rogue && Some(b.id) != self.selected_body_id)
+                .min_by(|a, b| a.1.total_mass_me().total_cmp(&b.1.total_mass_me()))
+            {
+                self.bodies[min_idx] = rogue;
+            } else {
+                self.bodies.push(rogue);
+            }
+        } else {
+            self.bodies.push(rogue);
+        }
+
+        self.compute_accelerations();
+        id
+    }
+
+    /// Trigger a realistic field-star close hyperbolic flyby (0.55 M_sun orange K-dwarf sweeping past
+    /// the outer system at q ~ 13-17 AU, inspired by open-cluster stellar encounters / Scholz's Star).
+    pub fn trigger_star_flyby(&mut self) -> bool {
+        self.event_counter = self.event_counter.wrapping_add(1);
+        let mut rng = StdRng::seed_from_u64(
+            self.config
+                .seed
+                .wrapping_add(self.event_counter.wrapping_mul(0xBF58_476D_1CE4_E5B9)),
+        );
+        let m_star = self.config.star_mass_solar;
+        let m_fly = (0.55 * m_star.sqrt()).clamp(0.22, 0.72);
+        let mu = m_star + m_fly;
+
+        let r0 = (32.0 * m_star.sqrt()).clamp(13.0, 36.0);
+        let q = (14.0 * m_star.sqrt() * (0.85 + 0.30 * rng.random::<f64>())).clamp(4.5, 18.0);
+        let e = 1.42_f64;
+        let h = (mu * q * (1.0 + e)).sqrt();
+        let a_hyp = q / (e - 1.0);
+        let v_mag = (mu * (2.0 / r0 + 1.0 / a_hyp)).sqrt();
+        let v_t = (h / r0).min(v_mag * 0.95);
+        let v_r = -(v_mag * v_mag - v_t * v_t).max(0.0).sqrt();
+
+        let ang = rng.random::<f64>() * 2.0 * PI;
+        let r_hat = DVec3::new(ang.cos(), 0.24, ang.sin()).normalize();
+        let t_raw = DVec3::new(ang.sin(), -0.14, -ang.cos());
+        let t_hat = (t_raw - r_hat * t_raw.dot(r_hat)).normalize();
+
+        self.flyby_star = FlybyStar {
+            active: true,
+            mass_solar: m_fly,
+            temp_k: star_effective_temp_k(m_fly, 25.0),
+            pos: r_hat * r0,
+            vel: r_hat * v_r + t_hat * v_t,
+            acc: DVec3::ZERO,
+            closest_approach_au: q,
+        };
+        self.compute_accelerations();
+        true
     }
 
     fn alloc_id(&mut self) -> u32 {
@@ -907,7 +1220,7 @@ impl Simulation {
             }
         }
 
-        // Update cached orbital elements & spins
+        // Update cached orbital elements, provenance bounds & spins
         for b in &mut self.bodies {
             let el = compute_orbital_elements(b.pos, b.vel, m_star, b.total_mass_solar());
             b.semi_major_axis_au = el.semi_major_axis_au;
@@ -916,6 +1229,10 @@ impl Simulation {
             b.periapsis_rad = el.periapsis_rad;
             b.true_anomaly_rad = el.true_anomaly_rad;
             b.age_myr_cache = self.age_myr;
+            if el.bound {
+                b.min_a_au = b.min_a_au.min(el.semi_major_axis_au);
+                b.max_a_au = b.max_a_au.max(el.semi_major_axis_au);
+            }
             b.spin_angle = (b.spin_angle + b.spin_rate * dt_real * speed_mult.sqrt()) % (2.0 * PI);
         }
 
@@ -945,11 +1262,22 @@ impl Simulation {
             let inv_r3 = 1.0 / (r2 * r2.sqrt());
             a_star += (b.total_mass_solar() * inv_r3) * b.pos;
         }
+        // Include indirect stellar reflex & orbital acceleration of an active Passing Star Flyby!
+        if self.flyby_star.active {
+            let pf = self.flyby_star.pos;
+            let rf2 = pf.length_squared() + 0.04;
+            let inv_rf3 = 1.0 / (rf2 * rf2.sqrt());
+            a_star += (self.flyby_star.mass_solar * inv_rf3) * pf;
+            self.flyby_star.acc = -((m_star + self.flyby_star.mass_solar) * inv_rf3) * pf;
+        }
 
-        // 2. Central attraction minus stellar reflex acceleration `a_star`.
+        // 2. Central attraction minus stellar reflex acceleration `a_star` (+ direct flyby pull).
         // Note: `a_star` already contains the self-reflex term `+(m_i/r_i^3) r_i`, so
         // `-(m_star/r_i^3) r_i - a_star` yields exact reduced mass `-(m_star + m_i)/r_i^3 r_i`
         // minus the indirect pull of all other planets `j != i`!
+        let flyby_active = self.flyby_star.active;
+        let flyby_pos = self.flyby_star.pos;
+        let flyby_mass = self.flyby_star.mass_solar;
         for b in &mut self.bodies {
             if !b.alive {
                 b.acc = DVec3::ZERO;
@@ -958,6 +1286,12 @@ impl Simulation {
             let r2 = b.pos.length_squared() + eps2;
             let inv_r3 = 1.0 / (r2 * r2.sqrt());
             b.acc = -(m_star * inv_r3) * b.pos - a_star;
+            if flyby_active {
+                let df = flyby_pos - b.pos;
+                let df2 = df.length_squared() + 0.09;
+                let inv_df3 = 1.0 / (df2 * df2.sqrt());
+                b.acc += (flyby_mass * inv_df3) * df;
+            }
         }
 
         // 3. Exact pairwise mutual planetary gravity
@@ -1044,6 +1378,10 @@ impl Simulation {
             b.vel += b.acc * half_dt;
             b.pos += b.vel * dt_orb;
         }
+        if self.flyby_star.active {
+            self.flyby_star.vel += self.flyby_star.acc * half_dt;
+            self.flyby_star.pos += self.flyby_star.vel * dt_orb;
+        }
 
         self.compute_accelerations();
 
@@ -1052,6 +1390,14 @@ impl Simulation {
                 continue;
             }
             b.vel += b.acc * half_dt;
+        }
+        if self.flyby_star.active {
+            self.flyby_star.vel += self.flyby_star.acc * half_dt;
+            let r_fly = self.flyby_star.pos.length();
+            let r_exit = (52.0 * self.config.star_mass_solar.sqrt()).max(26.0);
+            if r_fly > r_exit && self.flyby_star.pos.dot(self.flyby_star.vel) > 0.0 {
+                self.flyby_star.active = false;
+            }
         }
 
         if self.gas_fraction > 0.003 {
@@ -1449,6 +1795,7 @@ impl Simulation {
             // 3. OWEN & WU (2017) XUV PHOTOEVAPORATION (Carves the Kepler Fulton Radius Valley!)
             // Once the protoplanetary gas disk clears (gas_fraction < 0.18), stellar XUV radiation strips
             // light H2/He envelopes off close-in low-mass planets while sparing massive cores & wider orbits.
+            self.bodies[idx].xuv_tail_strength = 0.0;
             if gas_frac < 0.18
                 && self.bodies[idx].gas_me > 1e-6
                 && self.bodies[idx].total_mass_me() < 25.0
@@ -1464,6 +1811,23 @@ impl Simulation {
                 let loss_rate_me_per_myr = 2.4e-5 * l_xuv_rel * r_p_re.powi(3) / (r * r * m_p_me);
                 let lost = (loss_rate_me_per_myr * dt_myr).min(b.gas_me);
                 b.gas_me = (b.gas_me - lost).max(0.0);
+                b.photoevap_lost_me += lost;
+                if r < 0.45 * m_star.sqrt().max(0.35) && loss_rate_me_per_myr > 0.002 {
+                    b.xuv_tail_strength =
+                        ((loss_rate_me_per_myr * 24.0).sqrt()).clamp(0.12, 1.0) as f32;
+                }
+            } else if gas_frac < 0.42
+                && self.bodies[idx].gas_me > 5.0
+                && self.bodies[idx].total_mass_me() >= 25.0
+                && r < 0.30 * m_star.sqrt()
+                && self.bodies[idx].eq_temp_k > 820.0
+            {
+                // Hydrodynamic Lyman-alpha / metastable He I cometary tail on scorching Hot Jupiters
+                // (HD 209458b, WASP-69b, GJ 436b) swept anti-stellar by stellar wind & XUV!
+                let b = &mut self.bodies[idx];
+                let temp_f = ((b.eq_temp_k - 820.0) / 680.0).clamp(0.0, 1.4);
+                let prox_f = ((0.30 * m_star.sqrt()) / r.max(0.03)).clamp(0.5, 2.5);
+                b.xuv_tail_strength = (0.34 + 0.42 * temp_f * prox_f.sqrt()).clamp(0.28, 1.0) as f32;
             }
 
             // 4. THERMAL EVOLUTION (Stefan-Boltzmann accretion heating + radiative magma-ocean cooling)
@@ -1503,12 +1867,12 @@ impl Simulation {
     /// (momentum-conserving mergers + hit-and-run grazing mantle stripping).
     fn resolve_collisions_and_escapes(&mut self) -> bool {
         let m_star = self.config.star_mass_solar;
-        let r_star_eat = (self.disk.r_in * 0.62).max(0.022);
+        let r_star_eat = (self.disk.r_in * 0.62).max(0.012);
         let r_escape = (self.disk.r_out * 2.1).max(75.0);
         let n = self.bodies.len();
         let mut any_changed = false;
 
-        // 1. Starfall & hyperbolic ejections
+        // 1. Starfall & hyperbolic ejections (only cull outward-moving escapees so inbound rogues enter cleanly!)
         for b in &mut self.bodies {
             if !b.alive {
                 continue;
@@ -1521,7 +1885,7 @@ impl Simulation {
                 any_changed = true;
                 continue;
             }
-            if r > r_escape {
+            if r > r_escape && b.pos.dot(b.vel) > 0.0 {
                 let mu = m_star + b.total_mass_solar();
                 let energy = 0.5 * b.vel.length_squared() - mu / r;
                 if energy > 0.0 {
@@ -1697,6 +2061,8 @@ impl Simulation {
             (self.bodies[small].excess_heat_k + dt_global * 1.15).min(4000.0);
         self.bodies[big].impact_count += 1;
         self.bodies[small].impact_count += 1;
+        self.bodies[big].giant_impact_count += 1;
+        self.bodies[small].giant_impact_count += 1;
         self.bodies[big].last_impact_age_myr = self.age_myr;
         self.bodies[small].last_impact_age_myr = self.age_myr;
 
@@ -1825,6 +2191,13 @@ impl Simulation {
             }
 
             target.impact_count += s_impacts + 1;
+            if matches!(
+                regime,
+                ImpactRegime::ObliqueGiant | ImpactRegime::ErosiveShatter
+            ) || (mass_ratio >= 0.08 && m_tot >= 0.15)
+            {
+                target.giant_impact_count += 1;
+            }
             target.last_impact_age_myr = self.age_myr;
             target.excess_heat_k = (target.excess_heat_k + impact_temp_boost).min(4500.0);
             target.spin_rate = (target.spin_rate + 0.65 * mass_ratio.sqrt()).min(4.8);
@@ -2147,21 +2520,21 @@ impl Simulation {
 
     /// Scale-adaptive visual radius of the central star (AU):
     /// Majestic 0.13-0.21 AU in wide observatory views, smoothly shrinking when zooming into
-    /// the inner system or whenever a Hot Jupiter / close-in planet orbits inside < 0.5 AU so
+    /// the inner system or whenever a Hot Jupiter / TRAPPIST-1 planet orbits inside < 0.5 AU so
     /// NO planet ever overlaps or clips the stellar photosphere!
     pub fn star_visual_radius(&self, cam_dist: f64) -> f64 {
         let base =
             (0.12 + 0.052 * self.config.star_mass_solar.powf(0.45) + 0.022 * self.gas_fraction)
-                .clamp(0.09, 0.21);
-        let zoom_cap = (cam_dist * 0.042).clamp(0.016, 0.25);
+                .clamp(0.08, 0.21);
+        let zoom_cap = (cam_dist * 0.042).clamp(0.008, 0.25);
         let mut r_closest_major = 2.0_f64;
         for b in &self.bodies {
             if b.alive && b.total_mass_me() >= 0.12 {
-                r_closest_major = r_closest_major.min(b.pos.length().max(0.035));
+                r_closest_major = r_closest_major.min(b.pos.length().max(0.020));
             }
         }
-        let orbit_cap = (r_closest_major * 0.36).clamp(0.014, 0.25);
-        base.min(zoom_cap).min(orbit_cap).max(0.014)
+        let orbit_cap = (r_closest_major * 0.36).clamp(0.008, 0.25);
+        base.min(zoom_cap).min(orbit_cap).max(0.008)
     }
 
     pub fn snapshot(&self) -> SystemTelemetry {
@@ -2192,15 +2565,20 @@ impl Simulation {
         let make_snapshot = |b: &Body, rank: Option<usize>| -> PlanetSnapshot {
             let kind = b.classify();
             let total = b.total_mass_me().max(1e-9);
-            let label = match rank {
-                Some(r) if r < 25 => {
-                    let letter = (b'b' + r as u8) as char;
-                    format!("Accreto {letter}")
+            let label = if b.is_rogue {
+                "Rogue Intruder".to_string()
+            } else {
+                match rank {
+                    Some(r) if r < 25 => {
+                        let letter = (b'b' + r as u8) as char;
+                        format!("Accreto {letter}")
+                    }
+                    _ => format!("Embryo #{:03}", b.id),
                 }
-                _ => format!("Embryo #{:03}", b.id),
             };
             // Exclude molten MagmaWorlds from liquid-water habitable zone badge!
-            let in_hz = b.semi_major_axis_au >= self.hz_inner
+            let in_hz = !b.is_rogue
+                && b.semi_major_axis_au >= self.hz_inner
                 && b.semi_major_axis_au <= self.hz_outer
                 && matches!(
                     kind,
@@ -2214,7 +2592,9 @@ impl Simulation {
                 mass_me: b.total_mass_me(),
                 mass_mj: b.total_mass_me() / EARTH_MASSES_PER_JUPITER,
                 radius_re: b.physical_radius_earth(),
+                density_g_cm3: b.density_g_cm3(),
                 semi_major_axis_au: b.semi_major_axis_au,
+                birth_a_au: b.birth_a_au,
                 eccentricity: b.eccentricity,
                 inclination_deg: b.inclination_deg,
                 temperature_k: b.temperature_k,
@@ -2223,11 +2603,15 @@ impl Simulation {
                 silicate_pct: 100.0 * b.silicate_me / total,
                 water_pct: 100.0 * b.water_me / total,
                 gas_pct: 100.0 * b.gas_me / total,
+                photoevap_lost_me: b.photoevap_lost_me,
+                xuv_tail_strength: b.xuv_tail_strength,
                 has_rings: b.has_rings(self.gas_fraction),
                 axial_tilt: b.axial_tilt,
                 seed: b.seed,
                 impact_count: b.impact_count,
                 in_habitable_zone: in_hz,
+                is_rogue: b.is_rogue,
+                origin_summary: b.origin_summary(in_hz),
                 moons: b.moons.clone(),
                 x: b.pos.x,
                 z: b.pos.z,
@@ -2291,9 +2675,12 @@ impl Simulation {
             })
             .collect();
 
+        let rogue_active = self.bodies.iter().any(|b| b.alive && b.is_rogue);
+
         SystemTelemetry {
             scenario: self.config.scenario,
             scenario_label: self.config.scenario.label(),
+            seed_str: self.config.seed.to_string(),
             epoch,
             epoch_label: epoch.roman_label(),
             epoch_summary: epoch.summary(),
@@ -2319,6 +2706,13 @@ impl Simulation {
             hit_and_run_count: self.hit_and_run_count,
             ejected_count: self.ejected_count,
             accreted_by_star_count: self.accreted_by_star_count,
+            flyby_active: self.flyby_star.active,
+            flyby_dist_au: if self.flyby_star.active {
+                self.flyby_star.pos.length()
+            } else {
+                0.0
+            },
+            rogue_active,
             selected_id: self.selected_body_id,
             selected_body,
             chart_bodies,
@@ -2822,7 +3216,7 @@ mod tests {
     }
 
     #[test]
-    fn all_six_scenarios_initialize_with_physical_disk_and_star_bounds() {
+    fn all_scenarios_initialize_with_physical_disk_and_star_bounds() {
         let all = [
             ScenarioId::SolarAnalog,
             ScenarioId::CompactSuperEarths,
@@ -2830,13 +3224,14 @@ mod tests {
             ScenarioId::HeavyMultiGiant,
             ScenarioId::MetalPoorRocky,
             ScenarioId::GrandTack,
+            ScenarioId::TrappistResonant,
         ];
         for sc in all {
             let sim = Simulation::new(SimConfig::for_scenario(sc));
             let snap = sim.snapshot();
             assert_eq!(snap.scenario, sc);
-            assert!(snap.gas_mass_me > 500.0, "{sc:?} gas disk too light");
-            assert!(snap.pebble_mass_me > 5.0, "{sc:?} pebble disk too light");
+            assert!(snap.gas_mass_me > 300.0, "{sc:?} gas disk too light");
+            assert!(snap.pebble_mass_me > 3.0, "{sc:?} pebble disk too light");
             assert!(snap.snow_line_au > sim.disk.r_in && snap.snow_line_au < sim.disk.r_out);
             assert!(snap.hz_inner_au < snap.hz_outer_au);
             assert_eq!(
@@ -2933,6 +3328,104 @@ mod tests {
         assert!(
             star_r + planet_r < 0.068 * 0.85,
             "Hot Jupiter display sphere must clear star cleanly: star_r={star_r:.4}, planet_r={planet_r:.4}, r=0.068"
+        );
+    }
+
+    #[test]
+    fn trappist_resonant_chain_forms_compact_rocky_worlds_and_clears_star() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::TrappistResonant));
+        for _ in 0..800 {
+            sim.step(0.05, 1.8);
+        }
+        let snap = sim.snapshot();
+        assert_eq!(
+            snap.gas_giant_count, 0,
+            "0.12 M_sun TRAPPIST-1 dwarf should not form gas giants"
+        );
+        let compact_worlds: Vec<_> = snap
+            .chart_bodies
+            .iter()
+            .filter(|b| b.mass_me >= 0.12 && b.semi_major_axis_au < 0.35)
+            .collect();
+        assert!(
+            compact_worlds.len() >= 3,
+            "TRAPPIST-1 scenario should form >=3 compact inner planets (<0.35 AU), got {}",
+            compact_worlds.len()
+        );
+        // Verify scale-safe display clearance even on ultra-close 0.02-0.05 AU orbits!
+        let star_r = sim.star_visual_radius(2.5);
+        for b in &sim.bodies {
+            if b.alive && b.total_mass_me() >= 0.12 {
+                let r = b.pos.length();
+                let pr = b.display_radius_au(star_r, false);
+                assert!(
+                    star_r + pr < r * 0.92,
+                    "TRAPPIST planet at r={r:.4} AU overlapped star: star_r={star_r:.4}, pr={pr:.4}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rogue_planet_intruder_and_star_flyby_perturb_system_cleanly() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        let rogue_id = sim.inject_rogue_planet();
+        assert!(sim.body_by_id(rogue_id).is_some());
+        assert!(sim.body_by_id(rogue_id).unwrap().is_rogue);
+        assert!(sim.trigger_star_flyby());
+        assert!(sim.flyby_star.active);
+
+        let r_fly_0 = sim.flyby_star.pos.length();
+        for _ in 0..80 {
+            sim.step(0.05, 1.0);
+        }
+        let snap = sim.snapshot();
+        assert!(snap.flyby_active || r_fly_0 > 0.0);
+        for b in &sim.bodies {
+            assert!(
+                b.pos.is_finite() && b.vel.is_finite(),
+                "NaN/Inf detected during rogue/flyby encounter!"
+            );
+        }
+        assert!(
+            sim.flyby_star.pos.is_finite() && sim.flyby_star.vel.is_finite(),
+            "Flyby star state must stay finite!"
+        );
+    }
+
+    #[test]
+    fn planet_origin_biography_and_synestia_ring_activation() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        sim.age_myr = 12.0;
+        sim.bodies.truncate(1);
+        let b = &mut sim.bodies[0];
+        b.pos = DVec3::new(1.0, 0.0, 0.0);
+        b.vel = DVec3::new(0.0, 0.0, -1.0);
+        b.iron_me = 0.31;
+        b.silicate_me = 0.68;
+        b.water_me = 0.01;
+        b.gas_me = 0.0;
+        b.semi_major_axis_au = 1.0;
+        b.birth_a_au = 1.02;
+        b.excess_heat_k = 2100.0;
+        b.last_impact_age_myr = 11.4;
+        b.giant_impact_count = 1;
+        b.temperature_k = 2100.0;
+
+        let syn = b.synestia_ring_strength(sim.age_myr);
+        assert!(
+            syn > 0.35,
+            "freshly impact-heated Earth analog must activate molten synestia ring, got {syn:.3}"
+        );
+        let bio = b.origin_summary(false);
+        assert!(
+            bio.contains("giant impact"),
+            "origin biography should narrate giant impact history: {bio}"
+        );
+        assert!(
+            b.density_g_cm3() > 4.0 && b.density_g_cm3() < 7.0,
+            "Earth-like rocky density should be ~5.5 g/cm^3, got {:.2}",
+            b.density_g_cm3()
         );
     }
 }

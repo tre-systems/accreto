@@ -59,7 +59,20 @@ const INFO = {
     'Optional corner stamp showing the current formation epoch, elapsed Myr, and remaining protoplanetary gas fraction.',
   'toggle-lineup':
     'Bottom logarithmic-scale portrait of the live solar system — showing the host star, planets, rings, emergent moons, and asteroid/Kuiper belts with real AU distances. Click any world to follow it.',
+  'toggle-solar-ref':
+    'Overlay translucent ghost markers of our real Solar System (Mercury through Neptune) onto the bottom log-scale lineup for instant scale comparison.',
 };
+
+const SOLAR_SYSTEM_REF = [
+  { tag: 'Me', name: 'Mercury', a: 0.387, re: 0.38 },
+  { tag: 'V', name: 'Venus', a: 0.723, re: 0.95 },
+  { tag: 'E', name: 'Earth', a: 1.0, re: 1.0 },
+  { tag: 'Ma', name: 'Mars', a: 1.524, re: 0.53 },
+  { tag: 'J', name: 'Jupiter', a: 5.204, re: 11.2 },
+  { tag: 'S', name: 'Saturn', a: 9.582, re: 9.45 },
+  { tag: 'U', name: 'Uranus', a: 19.2, re: 4.01 },
+  { tag: 'N', name: 'Neptune', a: 30.05, re: 3.88 },
+];
 
 const isCoarsePointer = () =>
   window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
@@ -186,11 +199,12 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
   let hoveredTarget = null;
   let lastTel = null;
   let kbdIdx = -1;
+  let showSolarRef = false;
 
-  const drawRingHalf = (x, y, rx, ry, tilt, isFront, isIce, seed) => {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(tilt);
+  const drawRingHalf = (c, x, y, rx, ry, tilt, isFront, isIce, seed) => {
+    c.save();
+    c.translate(x, y);
+    c.rotate(tilt);
     const startA = isFront ? 0 : Math.PI;
     const endA = isFront ? Math.PI : Math.PI * 2;
     const bands = isIce
@@ -209,17 +223,17 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     const alphaScale = isFront ? 1.0 : 0.72;
     const jitter = 0.94 + 0.12 * hash01(seed * 31.3);
     for (const band of bands) {
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx * band.f * jitter, ry * band.f * jitter, 0, startA, endA);
-      ctx.strokeStyle = band.col;
-      ctx.globalAlpha = alphaScale;
-      ctx.lineWidth = Math.max(0.9, band.w * (rx / 18));
-      ctx.stroke();
+      c.beginPath();
+      c.ellipse(0, 0, rx * band.f * jitter, ry * band.f * jitter, 0, startA, endA);
+      c.strokeStyle = band.col;
+      c.globalAlpha = alphaScale;
+      c.lineWidth = Math.max(0.9, band.w * (rx / 18));
+      c.stroke();
     }
-    ctx.restore();
+    c.restore();
   };
 
-  const drawPlanetSphere = (x, y, r, b) => {
+  const drawPlanetSphereOn = (c, x, y, r, b) => {
     const seed = b.seed || 0.3;
     const hasRings = (b.has_rings || 0) > 0.22 && r >= 9;
     const isIceRing = b.kind === 'ice-giant' || b.kind === 'sub-neptune';
@@ -227,19 +241,19 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     const ringRy = r * 0.27;
 
     if (hasRings) {
-      drawRingHalf(x, y, r, ringRy, ringTilt, false, isIceRing, seed);
+      drawRingHalf(c, x, y, r, ringRy, ringTilt, false, isIceRing, seed);
     }
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.clip();
+    c.save();
+    c.beginPath();
+    c.arc(x, y, r, 0, Math.PI * 2);
+    c.clip();
 
     // 1. Base surface + procedural planetary aesthetics by physical class
     if (b.kind === 'gas-giant') {
       const isHot = (b.temperature_k || 120) > 820;
       const saturnLike = !isHot && hasRings && b.mass_me < 195;
-      const g = ctx.createLinearGradient(x, y - r, x, y + r);
+      const g = c.createLinearGradient(x, y - r, x, y + r);
       if (isHot) {
         g.addColorStop(0.0, '#2a1d3d');
         g.addColorStop(0.24, '#6e323c');
@@ -264,33 +278,33 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
         g.addColorStop(0.90, '#b88358');
         g.addColorStop(1.0, '#5a6882');
       }
-      ctx.fillStyle = g;
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      c.fillStyle = g;
+      c.fillRect(x - r, y - r, r * 2, r * 2);
 
       // Subtle atmospheric storm stripes & Great Red Spot oval
-      ctx.globalAlpha = saturnLike ? 0.16 : 0.26;
+      c.globalAlpha = saturnLike ? 0.16 : 0.26;
       for (let k = -3; k <= 3; k++) {
         const by = y + (k / 4.2) * r;
-        ctx.fillStyle = isHot
+        c.fillStyle = isHot
           ? k % 2 === 0
             ? '#ff9d4a'
             : '#26142e'
           : k % 2 === 0
             ? '#fff6e4'
             : '#9c5228';
-        ctx.fillRect(x - r, by - r * 0.06, r * 2, r * 0.11);
+        c.fillRect(x - r, by - r * 0.06, r * 2, r * 0.11);
       }
       if (!saturnLike && !isHot && r >= 13) {
-        ctx.globalAlpha = 0.62;
-        ctx.fillStyle = '#cf6a3c';
-        ctx.beginPath();
-        ctx.ellipse(x - r * 0.14, y + r * 0.22, r * 0.24, r * 0.13, -0.06, 0, Math.PI * 2);
-        ctx.fill();
+        c.globalAlpha = 0.62;
+        c.fillStyle = '#cf6a3c';
+        c.beginPath();
+        c.ellipse(x - r * 0.14, y + r * 0.22, r * 0.24, r * 0.13, -0.06, 0, Math.PI * 2);
+        c.fill();
       }
-      ctx.globalAlpha = 1;
+      c.globalAlpha = 1;
     } else if (b.kind === 'ice-giant') {
       const neptuneDeep = seed > 0.45 || b.semi_major_axis_au > 18;
-      const g = ctx.createRadialGradient(x - r * 0.32, y - r * 0.24, r * 0.1, x, y, r * 1.12);
+      const g = c.createRadialGradient(x - r * 0.32, y - r * 0.24, r * 0.1, x, y, r * 1.12);
       if (neptuneDeep) {
         g.addColorStop(0.0, '#88bfff');
         g.addColorStop(0.45, '#467ef0');
@@ -300,71 +314,66 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
         g.addColorStop(0.48, '#6ccbd4');
         g.addColorStop(1.0, '#2e7d91');
       }
-      ctx.fillStyle = g;
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
-      // Faint methane cloud bands
-      ctx.globalAlpha = 0.22;
-      ctx.fillStyle = '#e6f8ff';
-      ctx.fillRect(x - r, y - r * 0.22, r * 2, r * 0.11);
-      ctx.fillRect(x - r, y + r * 0.24, r * 2, r * 0.08);
-      ctx.globalAlpha = 1;
+      c.fillStyle = g;
+      c.fillRect(x - r, y - r, r * 2, r * 2);
+      c.globalAlpha = 0.22;
+      c.fillStyle = '#e6f8ff';
+      c.fillRect(x - r, y - r * 0.22, r * 2, r * 0.11);
+      c.fillRect(x - r, y + r * 0.24, r * 2, r * 0.08);
+      c.globalAlpha = 1;
     } else if (b.kind === 'sub-neptune') {
-      const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.22, r * 0.1, x, y, r * 1.1);
+      const g = c.createRadialGradient(x - r * 0.3, y - r * 0.22, r * 0.1, x, y, r * 1.1);
       g.addColorStop(0.0, '#a8ecff');
       g.addColorStop(0.50, '#4ea6d8');
       g.addColorStop(1.0, '#1f4e84');
-      ctx.fillStyle = g;
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
-      ctx.globalAlpha = 0.2;
-      ctx.fillStyle = '#d8f6ff';
-      ctx.fillRect(x - r, y - r * 0.1, r * 2, r * 0.14);
-      ctx.globalAlpha = 1;
+      c.fillStyle = g;
+      c.fillRect(x - r, y - r, r * 2, r * 2);
+      c.globalAlpha = 0.2;
+      c.fillStyle = '#d8f6ff';
+      c.fillRect(x - r, y - r * 0.1, r * 2, r * 0.14);
+      c.globalAlpha = 1;
     } else if (b.kind === 'ocean-world') {
-      const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.25, r * 0.1, x, y, r * 1.15);
+      const g = c.createRadialGradient(x - r * 0.35, y - r * 0.25, r * 0.1, x, y, r * 1.15);
       g.addColorStop(0.0, '#62b6ff');
       g.addColorStop(0.5, '#1f64c8');
       g.addColorStop(1.0, '#0d2c6b');
-      ctx.fillStyle = g;
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      c.fillStyle = g;
+      c.fillRect(x - r, y - r, r * 2, r * 2);
 
-      // Emerald & warm tan continents
-      ctx.fillStyle = '#4e9c63';
-      ctx.globalAlpha = 0.78;
-      ctx.beginPath();
-      ctx.ellipse(x - r * 0.22, y - r * 0.12, r * 0.34, r * 0.24, 0.4, 0, Math.PI * 2);
-      ctx.ellipse(x + r * 0.16, y + r * 0.24, r * 0.28, r * 0.2, -0.3, 0, Math.PI * 2);
-      ctx.fill();
+      c.fillStyle = '#4e9c63';
+      c.globalAlpha = 0.78;
+      c.beginPath();
+      c.ellipse(x - r * 0.22, y - r * 0.12, r * 0.34, r * 0.24, 0.4, 0, Math.PI * 2);
+      c.ellipse(x + r * 0.16, y + r * 0.24, r * 0.28, r * 0.2, -0.3, 0, Math.PI * 2);
+      c.fill();
 
-      // Delicate white cloud wisps & polar cap
-      ctx.fillStyle = '#eef8ff';
-      ctx.globalAlpha = 0.55;
-      ctx.beginPath();
-      ctx.ellipse(x - r * 0.12, y - r * 0.36, r * 0.42, r * 0.12, 0.15, 0, Math.PI * 2);
-      ctx.ellipse(x + r * 0.05, y + r * 0.05, r * 0.38, r * 0.11, -0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
+      c.fillStyle = '#eef8ff';
+      c.globalAlpha = 0.55;
+      c.beginPath();
+      c.ellipse(x - r * 0.12, y - r * 0.36, r * 0.42, r * 0.12, 0.15, 0, Math.PI * 2);
+      c.ellipse(x + r * 0.05, y + r * 0.05, r * 0.38, r * 0.11, -0.2, 0, Math.PI * 2);
+      c.fill();
+      c.globalAlpha = 1;
     } else if (b.kind === 'magma-world' || (b.excess_heat_k || 0) > 600) {
-      const g = ctx.createRadialGradient(x - r * 0.25, y - r * 0.2, r * 0.1, x, y, r * 1.1);
+      const g = c.createRadialGradient(x - r * 0.25, y - r * 0.2, r * 0.1, x, y, r * 1.1);
       g.addColorStop(0.0, '#6c3a2c');
       g.addColorStop(0.6, '#341e1b');
       g.addColorStop(1.0, '#180c0c');
-      ctx.fillStyle = g;
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
-      // Glowing molten fissures
-      ctx.strokeStyle = '#ff9838';
-      ctx.lineWidth = Math.max(0.8, r * 0.11);
-      ctx.beginPath();
-      ctx.moveTo(x - r * 0.55, y - r * 0.25);
-      ctx.quadraticCurveTo(x - r * 0.05, y + r * 0.12, x + r * 0.48, y - r * 0.18);
-      ctx.moveTo(x - r * 0.2, y + r * 0.45);
-      ctx.quadraticCurveTo(x + r * 0.12, y + r * 0.08, x + r * 0.3, y + r * 0.42);
-      ctx.stroke();
+      c.fillStyle = g;
+      c.fillRect(x - r, y - r, r * 2, r * 2);
+      c.strokeStyle = '#ff9838';
+      c.lineWidth = Math.max(0.8, r * 0.11);
+      c.beginPath();
+      c.moveTo(x - r * 0.55, y - r * 0.25);
+      c.quadraticCurveTo(x - r * 0.05, y + r * 0.12, x + r * 0.48, y - r * 0.18);
+      c.moveTo(x - r * 0.2, y + r * 0.45);
+      c.quadraticCurveTo(x + r * 0.12, y + r * 0.08, x + r * 0.3, y + r * 0.42);
+      c.stroke();
     } else {
-      // Differentiated Terrestrial / Super-Earth (Mercury iron-grey, Venus gold, Mars rust, Icy rock)
       const isMercury = b.iron_pct > 35 || (b.temperature_k > 440 && b.mass_me < 0.45);
       const isVenus = !isMercury && b.temperature_k > 335 && b.mass_me >= 0.35;
       const isIcy = b.water_pct > 25;
-      const g = ctx.createRadialGradient(x - r * 0.32, y - r * 0.24, r * 0.1, x, y, r * 1.12);
+      const g = c.createRadialGradient(x - r * 0.32, y - r * 0.24, r * 0.1, x, y, r * 1.12);
       if (isIcy) {
         g.addColorStop(0.0, '#dbeaf7');
         g.addColorStop(0.55, '#8ea9c4');
@@ -378,35 +387,33 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
         g.addColorStop(0.55, '#d89f4e');
         g.addColorStop(1.0, '#855320');
       } else {
-        // Terracotta Mars / warm rocky super-Earth
         g.addColorStop(0.0, '#e8a074');
         g.addColorStop(0.55, '#b8623b');
         g.addColorStop(1.0, '#66301b');
       }
-      ctx.fillStyle = g;
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
-      // Subtle surface mottling
-      ctx.globalAlpha = 0.18;
-      ctx.fillStyle = isVenus ? '#fff3d1' : '#3a2216';
-      ctx.beginPath();
-      ctx.arc(x - r * 0.18, y + r * 0.22, r * 0.24, 0, Math.PI * 2);
-      ctx.arc(x + r * 0.2, y - r * 0.24, r * 0.18, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
+      c.fillStyle = g;
+      c.fillRect(x - r, y - r, r * 2, r * 2);
+      c.globalAlpha = 0.18;
+      c.fillStyle = isVenus ? '#fff3d1' : '#3a2216';
+      c.beginPath();
+      c.arc(x - r * 0.18, y + r * 0.22, r * 0.24, 0, Math.PI * 2);
+      c.arc(x + r * 0.2, y - r * 0.24, r * 0.18, 0, Math.PI * 2);
+      c.fill();
+      c.globalAlpha = 1;
     }
 
     // 2. Ring shadow across globe (Saturn effect!)
     if (hasRings) {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(ringTilt);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
-      ctx.fillRect(-r * 1.1, r * 0.05, r * 2.2, Math.max(1.8, r * 0.14));
-      ctx.restore();
+      c.save();
+      c.translate(x, y);
+      c.rotate(ringTilt);
+      c.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      c.fillRect(-r * 1.1, r * 0.05, r * 2.2, Math.max(1.8, r * 0.14));
+      c.restore();
     }
 
-    // 3. Dramatic directional 3D starlight shading (left-lit day hemisphere, curved night terminator!)
-    const shadow = ctx.createRadialGradient(
+    // 3. Dramatic directional 3D starlight shading
+    const shadow = c.createRadialGradient(
       x - r * 0.54,
       y - r * 0.14,
       r * 0.16,
@@ -418,8 +425,8 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     shadow.addColorStop(0.46, 'rgba(0, 0, 0, 0.0)');
     shadow.addColorStop(0.76, 'rgba(3, 5, 14, 0.62)');
     shadow.addColorStop(1.0, 'rgba(2, 3, 10, 0.92)');
-    ctx.fillStyle = shadow;
-    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    c.fillStyle = shadow;
+    c.fillRect(x - r, y - r, r * 2, r * 2);
 
     // 4. Sunlit left Fresnel atmospheric rim glow
     const rimColor =
@@ -428,43 +435,43 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
         : b.kind === 'gas-giant'
           ? 'rgba(255, 232, 185, 0.38)'
           : 'rgba(255, 216, 168, 0.28)';
-    ctx.strokeStyle = rimColor;
-    ctx.lineWidth = Math.max(0.8, r * 0.09);
-    ctx.beginPath();
-    ctx.arc(x, y, r - 0.4, Math.PI * 0.58, Math.PI * 1.42);
-    ctx.stroke();
+    c.strokeStyle = rimColor;
+    c.lineWidth = Math.max(0.8, r * 0.09);
+    c.beginPath();
+    c.arc(x, y, r - 0.4, Math.PI * 0.58, Math.PI * 1.42);
+    c.stroke();
 
-    ctx.restore();
+    c.restore();
 
     // 5. Front ring half sweeping in front of sphere
     if (hasRings) {
-      drawRingHalf(x, y, r, ringRy, ringTilt, true, isIceRing, seed);
+      drawRingHalf(c, x, y, r, ringRy, ringTilt, true, isIceRing, seed);
     }
   };
 
-  const drawMoons = (x, y, r, moons, isHighlighted) => {
+  const drawMoonsOn = (c, x, y, r, moons, isHighlighted, scaleMult = 1) => {
     if (!moons || !moons.length) return;
     const count = Math.min(moons.length, 4);
-    const arcY = Math.max(10, y - r - 6.5);
-    const spread = Math.min(26, Math.max(10, count * 6.5));
+    const arcY = Math.max(10, y - r - 6.5 * scaleMult);
+    const spread = Math.min(26 * scaleMult, Math.max(10 * scaleMult, count * 6.5 * scaleMult));
 
     if (isHighlighted) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(142, 200, 255, 0.28)';
-      ctx.lineWidth = 0.8;
-      ctx.beginPath();
-      ctx.moveTo(x - spread * 0.65, arcY + 1.5);
-      ctx.quadraticCurveTo(x, arcY - 2.5, x + spread * 0.65, arcY + 1.5);
-      ctx.stroke();
-      ctx.restore();
+      c.save();
+      c.strokeStyle = 'rgba(142, 200, 255, 0.28)';
+      c.lineWidth = 0.8 * scaleMult;
+      c.beginPath();
+      c.moveTo(x - spread * 0.65, arcY + 1.5 * scaleMult);
+      c.quadraticCurveTo(x, arcY - 2.5 * scaleMult, x + spread * 0.65, arcY + 1.5 * scaleMult);
+      c.stroke();
+      c.restore();
     }
 
     for (let k = 0; k < count; k++) {
       const m = moons[k];
       const u = count === 1 ? 0 : k / (count - 1) - 0.5;
       const mx = x + u * spread;
-      const my = arcY + Math.abs(u) * 3.0;
-      const mr = Math.max(1.8, Math.min(3.0, 1.65 + (m.radius_re || 0.25) * 2.8));
+      const my = arcY + Math.abs(u) * 3.0 * scaleMult;
+      const mr = Math.max(1.8, Math.min(3.0, 1.65 + (m.radius_re || 0.25) * 2.8)) * scaleMult;
 
       let lightCol = '#d8dee9';
       let darkCol = '#4c566a';
@@ -479,16 +486,19 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
         darkCol = '#5c7da3';
       }
 
-      const mg = ctx.createRadialGradient(mx - mr * 0.45, my - mr * 0.25, 0.2, mx, my, mr * 1.1);
+      const mg = c.createRadialGradient(mx - mr * 0.45, my - mr * 0.25, 0.2, mx, my, mr * 1.1);
       mg.addColorStop(0.0, lightCol);
       mg.addColorStop(0.65, darkCol);
       mg.addColorStop(1.0, '#101624');
-      ctx.beginPath();
-      ctx.arc(mx, my, mr, 0, Math.PI * 2);
-      ctx.fillStyle = mg;
-      ctx.fill();
+      c.beginPath();
+      c.arc(mx, my, mr, 0, Math.PI * 2);
+      c.fillStyle = mg;
+      c.fill();
     }
   };
+
+  const drawPlanetSphere = (x, y, r, b) => drawPlanetSphereOn(ctx, x, y, r, b);
+  const drawMoons = (x, y, r, moons, isHighlighted) => drawMoonsOn(ctx, x, y, r, moons, isHighlighted, 1);
 
   const updateTooltip = () => {
     if (!tooltipEl) return;
@@ -541,9 +551,10 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     const cy = Math.round(H * 0.43);
     const axisY = H - (compact ? 13 : 15);
 
-    const isMdwarf = (tel.star_mass_solar || 1.0) < 0.6;
-    const aMin = isMdwarf ? 0.022 : 0.035;
-    const aMax = isMdwarf ? 24.0 : 48.0;
+    const isUltraCool = (tel.star_mass_solar || 1.0) < 0.2;
+    const isMdwarf = !isUltraCool && (tel.star_mass_solar || 1.0) < 0.6;
+    const aMin = isUltraCool ? 0.012 : isMdwarf ? 0.022 : 0.035;
+    const aMax = isUltraCool ? 8.0 : isMdwarf ? 24.0 : 48.0;
     const logMin = Math.log10(aMin);
     const logMax = Math.log10(aMax);
 
@@ -777,7 +788,11 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     ctx.lineTo(W - padR + 8, axisY);
     ctx.stroke();
 
-    const ticks = isMdwarf ? [0.03, 0.1, 0.3, 1, 3, 10] : [0.05, 0.1, 0.3, 1, 3, 10, 30];
+    const ticks = isUltraCool
+      ? [0.02, 0.05, 0.1, 0.3, 1, 3]
+      : isMdwarf
+        ? [0.03, 0.1, 0.3, 1, 3, 10]
+        : [0.05, 0.1, 0.3, 1, 3, 10, 30];
     ctx.font = '500 8.5px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.fillStyle = 'rgba(199, 210, 254, 0.42)';
     ctx.textAlign = 'center';
@@ -792,13 +807,40 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
       ctx.fillText(lbl, tx, axisY + 3);
     }
 
+    // 5.5. Optional Real Solar System Ghost Reference Overlay (Me, V, E, Ma, J, S, U, N)
+    if (showSolarRef) {
+      ctx.save();
+      for (const ref of SOLAR_SYSTEM_REF) {
+        if (ref.a < aMin * 1.04 || ref.a > aMax * 0.96) continue;
+        const rx = toX(ref.a);
+        const rr = (ref.re <= 2.2 ? 4.2 + 2.2 * ref.re : ref.re <= 5.5 ? 9.2 + 1.2 * (ref.re - 2.2) : 13.5 + 4.8 * Math.min(1, (ref.re - 5.5) / 6.5)) * scale;
+        ctx.strokeStyle = 'rgba(255, 224, 162, 0.34)';
+        ctx.setLineDash([2, 2.5]);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(rx, cy, rr, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(rx, cy + rr + 2);
+        ctx.lineTo(rx, axisY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(255, 224, 162, 0.72)';
+        ctx.font = '600 8px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText(ref.tag, rx, 13);
+      }
+      ctx.restore();
+    }
+
     // 6. Major Planets (sorted by semi_major_axis_au, capped at 16 most massive if dense early disk)
     let majors = (tel.chart_bodies || []).filter((b) => b.mass_me >= 0.12);
     if (majors.length > 16) {
-      majors = [...majors]
-        .sort((a, b) => b.mass_me - a.mass_me)
+      majors = majors
+        .toSorted((a, b) => b.mass_me - a.mass_me)
         .slice(0, 16)
-        .sort((a, b) => a.semi_major_axis_au - b.semi_major_axis_au);
+        .toSorted((a, b) => a.semi_major_axis_au - b.semi_major_axis_au);
     }
 
     const items = majors.map((b) => {
@@ -1123,7 +1165,287 @@ function createSystemLineup(canvasEl, tooltipEl, onPickBodyId) {
     }
   });
 
-  return { draw };
+  const setSolarRef = (enabled) => {
+    showSolarRef = Boolean(enabled);
+    if (lastTel) draw(lastTel);
+  };
+
+  /** Export a publication-grade 1600x540 dark-space Solar System Portrait PNG! */
+  const exportPoster = (telOverride) => {
+    const tel = telOverride || lastTel;
+    if (!tel) return false;
+    const W = 1600;
+    const H = 540;
+    const off = document.createElement('canvas');
+    off.width = W;
+    off.height = H;
+    const c = off.getContext('2d');
+    if (!c) return false;
+
+    const starPal = starPaletteForTemp(tel.star_temp_k || 5780);
+    // Deep obsidian + warm-to-sapphire cosmic nebula backdrop
+    c.fillStyle = '#03050c';
+    c.fillRect(0, 0, W, H);
+    const bgGrad = c.createLinearGradient(0, 0, W, 0);
+    bgGrad.addColorStop(0.0, starPal.wash);
+    bgGrad.addColorStop(0.22, 'rgba(68, 36, 72, 0.24)');
+    bgGrad.addColorStop(0.60, 'rgba(20, 28, 68, 0.26)');
+    bgGrad.addColorStop(1.0, 'rgba(10, 30, 74, 0.34)');
+    c.fillStyle = bgGrad;
+    c.fillRect(0, 0, W, H);
+
+    // Rich starfield
+    for (let i = 0; i < 320; i++) {
+      const sx = hash01(i * 3.17 + 1.1) * W;
+      const sy = hash01(i * 5.91 + 2.3) * H;
+      const sr = 0.5 + hash01(i * 7.13) * 1.4;
+      const sa = 0.14 + hash01(i * 11.7) * 0.55;
+      c.fillStyle = i % 5 === 0 ? `rgba(182, 218, 255, ${sa})` : `rgba(255, 246, 232, ${sa})`;
+      c.beginPath();
+      c.arc(sx, sy, sr, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    const padL = 135;
+    const padR = 64;
+    const plotW = W - padL - padR;
+    const cy = 278;
+    const axisY = 434;
+    const isUltraCool = (tel.star_mass_solar || 1.0) < 0.2;
+    const isMdwarf = !isUltraCool && (tel.star_mass_solar || 1.0) < 0.6;
+    const aMin = isUltraCool ? 0.012 : isMdwarf ? 0.022 : 0.035;
+    const aMax = isUltraCool ? 8.0 : isMdwarf ? 24.0 : 48.0;
+    const logMin = Math.log10(aMin);
+    const logMax = Math.log10(aMax);
+    const toX = (a) =>
+      padL + ((Math.log10(Math.max(aMin, Math.min(aMax, a))) - logMin) / (logMax - logMin)) * plotW;
+
+    // Header
+    c.fillStyle = '#f4f7ff';
+    c.font = '700 22px -apple-system, BlinkMacSystemFont, sans-serif';
+    c.textAlign = 'left';
+    c.textBaseline = 'top';
+    c.fillText(`ACCRETO  ·  ${tel.scenario_label || 'Solar System Analog'}`, 42, 28);
+    c.fillStyle = 'rgba(199, 210, 254, 0.78)';
+    c.font = '500 13px -apple-system, BlinkMacSystemFont, sans-serif';
+    c.fillText(
+      `Epoch ${tel.epoch_label}  ·  ${formatAge(tel.age_myr || 0)}  ·  Host Star ${(tel.star_mass_solar || 1).toFixed(2)} M☉ (${Math.round(tel.star_temp_k || 5778)} K)  ·  Seed ${tel.seed_str || ''}`,
+      42,
+      58,
+    );
+
+    // HZ + Snow Line
+    if (tel.hz_inner_au > 0 && tel.hz_outer_au > tel.hz_inner_au) {
+      const hx0 = toX(tel.hz_inner_au);
+      const hx1 = toX(tel.hz_outer_au);
+      const hzGrad = c.createLinearGradient(0, 96, 0, axisY);
+      hzGrad.addColorStop(0.0, 'rgba(110, 231, 183, 0.02)');
+      hzGrad.addColorStop(0.5, 'rgba(110, 231, 183, 0.14)');
+      hzGrad.addColorStop(1.0, 'rgba(110, 231, 183, 0.02)');
+      c.fillStyle = hzGrad;
+      c.fillRect(hx0, 96, Math.max(8, hx1 - hx0), axisY - 96);
+      c.fillStyle = 'rgba(110, 231, 183, 0.80)';
+      c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+      c.textAlign = 'center';
+      c.fillText('HABITABLE ZONE', (hx0 + hx1) * 0.5, 102);
+    }
+    if (tel.snow_line_au > aMin * 1.1 && tel.snow_line_au < aMax * 0.92) {
+      const sx = toX(tel.snow_line_au);
+      c.save();
+      c.strokeStyle = 'rgba(142, 200, 255, 0.42)';
+      c.setLineDash([5, 5]);
+      c.lineWidth = 1.4;
+      c.beginPath();
+      c.moveTo(sx, 118);
+      c.lineTo(sx, axisY);
+      c.stroke();
+      c.restore();
+      c.fillStyle = 'rgba(142, 200, 255, 0.75)';
+      c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+      c.textAlign = 'center';
+      c.fillText('H₂O SNOW LINE', sx, 102);
+    }
+
+    // Belts
+    for (let bi = 0; bi < (tel.belts || []).length; bi++) {
+      const belt = tel.belts[bi];
+      const bx0 = toX(belt.inner_au);
+      const bx1 = toX(belt.outer_au);
+      const bw = Math.max(24, bx1 - bx0);
+      const isIcy = belt.icy_frac > 0.32 || belt.label.includes('Kuiper');
+      const rgb = isIcy ? '138, 202, 255' : '226, 180, 128';
+      const bGrad = c.createLinearGradient(bx0, 0, bx0 + bw, 0);
+      bGrad.addColorStop(0, `rgba(${rgb}, 0)`);
+      bGrad.addColorStop(0.5, `rgba(${rgb}, 0.11)`);
+      bGrad.addColorStop(1, `rgba(${rgb}, 0)`);
+      c.fillStyle = bGrad;
+      c.fillRect(bx0, 124, bw, axisY - 134);
+      for (let rIdx = 0; rIdx < 90; rIdx++) {
+        const s0 = bi * 97 + rIdx * 13.37;
+        const rx = bx0 + hash01(s0) * bw;
+        const v = hash01(s0 + 1.9) + hash01(s0 + 4.3) - 1.0;
+        const ry = cy + v * 110;
+        const rad = 1.1 + hash01(s0 + 7.1) * 2.2;
+        c.fillStyle = isIcy ? 'rgba(186, 224, 255, 0.62)' : 'rgba(218, 192, 160, 0.62)';
+        c.beginPath();
+        c.arc(rx, ry, rad, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.fillStyle = isIcy ? 'rgba(166, 214, 255, 0.72)' : 'rgba(228, 198, 162, 0.72)';
+      c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+      c.textAlign = 'center';
+      c.fillText(belt.label.toUpperCase(), bx0 + bw * 0.5, 126);
+    }
+
+    // Glowing Host Star Limb
+    const starR = 235;
+    const starCx = -starR * 0.68 + 26;
+    const corona = c.createRadialGradient(starCx, cy, starR * 0.82, starCx, cy, starR * 1.58);
+    corona.addColorStop(0.0, starPal.corona);
+    corona.addColorStop(0.6, 'rgba(255, 160, 60, 0.08)');
+    corona.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    c.fillStyle = corona;
+    c.fillRect(0, 0, 320, H);
+    const disc = c.createRadialGradient(starCx - 20, cy, 30, starCx, cy, starR);
+    disc.addColorStop(0.0, starPal.core);
+    disc.addColorStop(0.72, starPal.mid);
+    disc.addColorStop(0.95, starPal.limb);
+    disc.addColorStop(1.0, 'rgba(255, 130, 30, 0)');
+    c.fillStyle = disc;
+    c.beginPath();
+    c.arc(starCx, cy, starR, 0, Math.PI * 2);
+    c.fill();
+
+    // Logarithmic baseline & ticks
+    c.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    c.lineWidth = 1.4;
+    c.beginPath();
+    c.moveTo(padL - 12, axisY);
+    c.lineTo(W - padR + 12, axisY);
+    c.stroke();
+    const ticks = isUltraCool
+      ? [0.02, 0.05, 0.1, 0.3, 1, 3]
+      : isMdwarf
+        ? [0.03, 0.1, 0.3, 1, 3, 10]
+        : [0.05, 0.1, 0.3, 1, 3, 10, 30];
+    c.font = '500 12px -apple-system, BlinkMacSystemFont, sans-serif';
+    c.fillStyle = 'rgba(199, 210, 254, 0.56)';
+    c.textAlign = 'center';
+    c.textBaseline = 'top';
+    for (const tk of ticks) {
+      const tx = toX(tk);
+      c.beginPath();
+      c.moveTo(tx, axisY - 4);
+      c.lineTo(tx, axisY + 5);
+      c.stroke();
+      c.fillText(tk === 1 ? '1 AU' : tk >= 10 ? `${tk} AU` : `${tk} AU`, tx, axisY + 9);
+    }
+
+    // Optional Solar System Ghost Markers on Poster too!
+    if (showSolarRef) {
+      c.save();
+      for (const ref of SOLAR_SYSTEM_REF) {
+        if (ref.a < aMin * 1.04 || ref.a > aMax * 0.96) continue;
+        const rx = toX(ref.a);
+        c.strokeStyle = 'rgba(255, 224, 162, 0.36)';
+        c.setLineDash([4, 4]);
+        c.beginPath();
+        c.moveTo(rx, 150);
+        c.lineTo(rx, axisY);
+        c.stroke();
+        c.setLineDash([]);
+        c.fillStyle = 'rgba(255, 224, 162, 0.76)';
+        c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+        c.fillText(ref.name, rx, 134);
+      }
+      c.restore();
+    }
+
+    // Planets at poster scale (2.5x)
+    let majors = (tel.chart_bodies || []).filter((b) => b.mass_me >= 0.12);
+    if (majors.length > 14) {
+      majors = majors
+        .toSorted((a, b) => b.mass_me - a.mass_me)
+        .slice(0, 14)
+        .toSorted((a, b) => a.semi_major_axis_au - b.semi_major_axis_au);
+    }
+    const items = majors.map((b) => {
+      const re = Math.max(0.35, b.radius_re || 0.7);
+      const rBase =
+        re <= 2.2 ? 4.8 + 2.6 * re : re <= 5.5 ? 10.5 + 1.4 * (re - 2.2) : 15.2 + 5.6 * Math.min(1, (re - 5.5) / 6.5);
+      const rPx = Math.max(11, Math.min(48, rBase * 2.35));
+      const hasRings = (b.has_rings || 0) > 0.22 && rPx >= 18;
+      const span = hasRings ? rPx * 1.52 : rPx;
+      const trueX = toX(b.semi_major_axis_au);
+      return { body: b, r: rPx, span, trueX, x: trueX, y: cy };
+    });
+    for (let iter = 0; iter < 12; iter++) {
+      for (let i = 0; i < items.length - 1; i++) {
+        const a = items[i];
+        const b = items[i + 1];
+        const minGap = a.span + b.span + 16;
+        const dx = b.x - a.x;
+        if (dx < minGap) {
+          const push = (minGap - dx) * 0.5;
+          a.x = Math.max(padL + a.span, a.x - push);
+          b.x = Math.min(W - padR - b.span, b.x + push);
+        }
+      }
+    }
+    for (const item of items) {
+      const { body: b, x, y, r, trueX } = item;
+      c.strokeStyle = 'rgba(199, 210, 254, 0.24)';
+      c.lineWidth = 1.2;
+      c.beginPath();
+      c.moveTo(x, y + r + 6);
+      c.lineTo(trueX, axisY - 2);
+      c.stroke();
+      drawPlanetSphereOn(c, x, y, r, b);
+      drawMoonsOn(c, x, y, r, b.moons, false, 1.9);
+
+      // Planet name, distance & mass caption
+      c.textAlign = 'center';
+      c.textBaseline = 'top';
+      c.fillStyle = '#f4f7ff';
+      c.font = '600 12.5px -apple-system, BlinkMacSystemFont, sans-serif';
+      c.fillText(b.label, x, y + r + 14);
+      c.fillStyle = 'rgba(199, 210, 254, 0.80)';
+      c.font = '500 11px -apple-system, BlinkMacSystemFont, sans-serif';
+      c.fillText(`${formatAuLabel(b.semi_major_axis_au)} · ${formatMass(b.mass_me, b.mass_mj)}`, x, y + r + 31);
+    }
+
+    // Footer bar
+    const totalMoons = majors.reduce((acc, b) => acc + (b.moons?.length || 0), 0);
+    c.fillStyle = 'rgba(199, 210, 254, 0.58)';
+    c.font = '500 12px -apple-system, BlinkMacSystemFont, sans-serif';
+    c.textAlign = 'left';
+    c.textBaseline = 'bottom';
+    c.fillText(
+      `${tel.planet_count || majors.length} planets · ${totalMoons} moons · ${(tel.belts || []).length} belts · ${tel.total_impacts || 0} impacts`,
+      42,
+      H - 22,
+    );
+    c.textAlign = 'right';
+    c.fillStyle = 'rgba(122, 162, 247, 0.84)';
+    c.fillText('accreto.tre.systems', W - 42, H - 22);
+
+    const safeSc = String(tel.scenario || 'system').replace(/[^a-z0-9-]+/gi, '-');
+    const ageStr = (tel.age_myr || 0).toFixed(1).replace('.', '_');
+    off.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `accreto-${safeSc}-${ageStr}Myr.png`;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }, 'image/png');
+    return true;
+  };
+
+  return { draw, setSolarRef, exportPoster };
 }
 
 async function checkWebGPUSupport() {
@@ -1636,7 +1958,287 @@ function createMassChart(canvasEl, onPickBodyId) {
     }
   });
 
-  return { draw };
+  const setSolarRef = (enabled) => {
+    showSolarRef = Boolean(enabled);
+    if (lastTel) draw(lastTel);
+  };
+
+  /** Export a publication-grade 1600x540 dark-space Solar System Portrait PNG! */
+  const exportPoster = (telOverride) => {
+    const tel = telOverride || lastTel;
+    if (!tel) return false;
+    const W = 1600;
+    const H = 540;
+    const off = document.createElement('canvas');
+    off.width = W;
+    off.height = H;
+    const c = off.getContext('2d');
+    if (!c) return false;
+
+    const starPal = starPaletteForTemp(tel.star_temp_k || 5780);
+    // Deep obsidian + warm-to-sapphire cosmic nebula backdrop
+    c.fillStyle = '#03050c';
+    c.fillRect(0, 0, W, H);
+    const bgGrad = c.createLinearGradient(0, 0, W, 0);
+    bgGrad.addColorStop(0.0, starPal.wash);
+    bgGrad.addColorStop(0.22, 'rgba(68, 36, 72, 0.24)');
+    bgGrad.addColorStop(0.60, 'rgba(20, 28, 68, 0.26)');
+    bgGrad.addColorStop(1.0, 'rgba(10, 30, 74, 0.34)');
+    c.fillStyle = bgGrad;
+    c.fillRect(0, 0, W, H);
+
+    // Rich starfield
+    for (let i = 0; i < 320; i++) {
+      const sx = hash01(i * 3.17 + 1.1) * W;
+      const sy = hash01(i * 5.91 + 2.3) * H;
+      const sr = 0.5 + hash01(i * 7.13) * 1.4;
+      const sa = 0.14 + hash01(i * 11.7) * 0.55;
+      c.fillStyle = i % 5 === 0 ? `rgba(182, 218, 255, ${sa})` : `rgba(255, 246, 232, ${sa})`;
+      c.beginPath();
+      c.arc(sx, sy, sr, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    const padL = 135;
+    const padR = 64;
+    const plotW = W - padL - padR;
+    const cy = 278;
+    const axisY = 434;
+    const isUltraCool = (tel.star_mass_solar || 1.0) < 0.2;
+    const isMdwarf = !isUltraCool && (tel.star_mass_solar || 1.0) < 0.6;
+    const aMin = isUltraCool ? 0.012 : isMdwarf ? 0.022 : 0.035;
+    const aMax = isUltraCool ? 8.0 : isMdwarf ? 24.0 : 48.0;
+    const logMin = Math.log10(aMin);
+    const logMax = Math.log10(aMax);
+    const toX = (a) =>
+      padL + ((Math.log10(Math.max(aMin, Math.min(aMax, a))) - logMin) / (logMax - logMin)) * plotW;
+
+    // Header
+    c.fillStyle = '#f4f7ff';
+    c.font = '700 22px -apple-system, BlinkMacSystemFont, sans-serif';
+    c.textAlign = 'left';
+    c.textBaseline = 'top';
+    c.fillText(`ACCRETO  ·  ${tel.scenario_label || 'Solar System Analog'}`, 42, 28);
+    c.fillStyle = 'rgba(199, 210, 254, 0.78)';
+    c.font = '500 13px -apple-system, BlinkMacSystemFont, sans-serif';
+    c.fillText(
+      `Epoch ${tel.epoch_label}  ·  ${formatAge(tel.age_myr || 0)}  ·  Host Star ${(tel.star_mass_solar || 1).toFixed(2)} M☉ (${Math.round(tel.star_temp_k || 5778)} K)  ·  Seed ${tel.seed_str || ''}`,
+      42,
+      58,
+    );
+
+    // HZ + Snow Line
+    if (tel.hz_inner_au > 0 && tel.hz_outer_au > tel.hz_inner_au) {
+      const hx0 = toX(tel.hz_inner_au);
+      const hx1 = toX(tel.hz_outer_au);
+      const hzGrad = c.createLinearGradient(0, 96, 0, axisY);
+      hzGrad.addColorStop(0.0, 'rgba(110, 231, 183, 0.02)');
+      hzGrad.addColorStop(0.5, 'rgba(110, 231, 183, 0.14)');
+      hzGrad.addColorStop(1.0, 'rgba(110, 231, 183, 0.02)');
+      c.fillStyle = hzGrad;
+      c.fillRect(hx0, 96, Math.max(8, hx1 - hx0), axisY - 96);
+      c.fillStyle = 'rgba(110, 231, 183, 0.80)';
+      c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+      c.textAlign = 'center';
+      c.fillText('HABITABLE ZONE', (hx0 + hx1) * 0.5, 102);
+    }
+    if (tel.snow_line_au > aMin * 1.1 && tel.snow_line_au < aMax * 0.92) {
+      const sx = toX(tel.snow_line_au);
+      c.save();
+      c.strokeStyle = 'rgba(142, 200, 255, 0.42)';
+      c.setLineDash([5, 5]);
+      c.lineWidth = 1.4;
+      c.beginPath();
+      c.moveTo(sx, 118);
+      c.lineTo(sx, axisY);
+      c.stroke();
+      c.restore();
+      c.fillStyle = 'rgba(142, 200, 255, 0.75)';
+      c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+      c.textAlign = 'center';
+      c.fillText('H₂O SNOW LINE', sx, 102);
+    }
+
+    // Belts
+    for (let bi = 0; bi < (tel.belts || []).length; bi++) {
+      const belt = tel.belts[bi];
+      const bx0 = toX(belt.inner_au);
+      const bx1 = toX(belt.outer_au);
+      const bw = Math.max(24, bx1 - bx0);
+      const isIcy = belt.icy_frac > 0.32 || belt.label.includes('Kuiper');
+      const rgb = isIcy ? '138, 202, 255' : '226, 180, 128';
+      const bGrad = c.createLinearGradient(bx0, 0, bx0 + bw, 0);
+      bGrad.addColorStop(0, `rgba(${rgb}, 0)`);
+      bGrad.addColorStop(0.5, `rgba(${rgb}, 0.11)`);
+      bGrad.addColorStop(1, `rgba(${rgb}, 0)`);
+      c.fillStyle = bGrad;
+      c.fillRect(bx0, 124, bw, axisY - 134);
+      for (let rIdx = 0; rIdx < 90; rIdx++) {
+        const s0 = bi * 97 + rIdx * 13.37;
+        const rx = bx0 + hash01(s0) * bw;
+        const v = hash01(s0 + 1.9) + hash01(s0 + 4.3) - 1.0;
+        const ry = cy + v * 110;
+        const rad = 1.1 + hash01(s0 + 7.1) * 2.2;
+        c.fillStyle = isIcy ? 'rgba(186, 224, 255, 0.62)' : 'rgba(218, 192, 160, 0.62)';
+        c.beginPath();
+        c.arc(rx, ry, rad, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.fillStyle = isIcy ? 'rgba(166, 214, 255, 0.72)' : 'rgba(228, 198, 162, 0.72)';
+      c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+      c.textAlign = 'center';
+      c.fillText(belt.label.toUpperCase(), bx0 + bw * 0.5, 126);
+    }
+
+    // Glowing Host Star Limb
+    const starR = 235;
+    const starCx = -starR * 0.68 + 26;
+    const corona = c.createRadialGradient(starCx, cy, starR * 0.82, starCx, cy, starR * 1.58);
+    corona.addColorStop(0.0, starPal.corona);
+    corona.addColorStop(0.6, 'rgba(255, 160, 60, 0.08)');
+    corona.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    c.fillStyle = corona;
+    c.fillRect(0, 0, 320, H);
+    const disc = c.createRadialGradient(starCx - 20, cy, 30, starCx, cy, starR);
+    disc.addColorStop(0.0, starPal.core);
+    disc.addColorStop(0.72, starPal.mid);
+    disc.addColorStop(0.95, starPal.limb);
+    disc.addColorStop(1.0, 'rgba(255, 130, 30, 0)');
+    c.fillStyle = disc;
+    c.beginPath();
+    c.arc(starCx, cy, starR, 0, Math.PI * 2);
+    c.fill();
+
+    // Logarithmic baseline & ticks
+    c.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    c.lineWidth = 1.4;
+    c.beginPath();
+    c.moveTo(padL - 12, axisY);
+    c.lineTo(W - padR + 12, axisY);
+    c.stroke();
+    const ticks = isUltraCool
+      ? [0.02, 0.05, 0.1, 0.3, 1, 3]
+      : isMdwarf
+        ? [0.03, 0.1, 0.3, 1, 3, 10]
+        : [0.05, 0.1, 0.3, 1, 3, 10, 30];
+    c.font = '500 12px -apple-system, BlinkMacSystemFont, sans-serif';
+    c.fillStyle = 'rgba(199, 210, 254, 0.56)';
+    c.textAlign = 'center';
+    c.textBaseline = 'top';
+    for (const tk of ticks) {
+      const tx = toX(tk);
+      c.beginPath();
+      c.moveTo(tx, axisY - 4);
+      c.lineTo(tx, axisY + 5);
+      c.stroke();
+      c.fillText(tk === 1 ? '1 AU' : tk >= 10 ? `${tk} AU` : `${tk} AU`, tx, axisY + 9);
+    }
+
+    // Optional Solar System Ghost Markers on Poster too!
+    if (showSolarRef) {
+      c.save();
+      for (const ref of SOLAR_SYSTEM_REF) {
+        if (ref.a < aMin * 1.04 || ref.a > aMax * 0.96) continue;
+        const rx = toX(ref.a);
+        c.strokeStyle = 'rgba(255, 224, 162, 0.36)';
+        c.setLineDash([4, 4]);
+        c.beginPath();
+        c.moveTo(rx, 150);
+        c.lineTo(rx, axisY);
+        c.stroke();
+        c.setLineDash([]);
+        c.fillStyle = 'rgba(255, 224, 162, 0.76)';
+        c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+        c.fillText(ref.name, rx, 134);
+      }
+      c.restore();
+    }
+
+    // Planets at poster scale (2.5x)
+    let majors = (tel.chart_bodies || []).filter((b) => b.mass_me >= 0.12);
+    if (majors.length > 14) {
+      majors = majors
+        .toSorted((a, b) => b.mass_me - a.mass_me)
+        .slice(0, 14)
+        .toSorted((a, b) => a.semi_major_axis_au - b.semi_major_axis_au);
+    }
+    const items = majors.map((b) => {
+      const re = Math.max(0.35, b.radius_re || 0.7);
+      const rBase =
+        re <= 2.2 ? 4.8 + 2.6 * re : re <= 5.5 ? 10.5 + 1.4 * (re - 2.2) : 15.2 + 5.6 * Math.min(1, (re - 5.5) / 6.5);
+      const rPx = Math.max(11, Math.min(48, rBase * 2.35));
+      const hasRings = (b.has_rings || 0) > 0.22 && rPx >= 18;
+      const span = hasRings ? rPx * 1.52 : rPx;
+      const trueX = toX(b.semi_major_axis_au);
+      return { body: b, r: rPx, span, trueX, x: trueX, y: cy };
+    });
+    for (let iter = 0; iter < 12; iter++) {
+      for (let i = 0; i < items.length - 1; i++) {
+        const a = items[i];
+        const b = items[i + 1];
+        const minGap = a.span + b.span + 16;
+        const dx = b.x - a.x;
+        if (dx < minGap) {
+          const push = (minGap - dx) * 0.5;
+          a.x = Math.max(padL + a.span, a.x - push);
+          b.x = Math.min(W - padR - b.span, b.x + push);
+        }
+      }
+    }
+    for (const item of items) {
+      const { body: b, x, y, r, trueX } = item;
+      c.strokeStyle = 'rgba(199, 210, 254, 0.24)';
+      c.lineWidth = 1.2;
+      c.beginPath();
+      c.moveTo(x, y + r + 6);
+      c.lineTo(trueX, axisY - 2);
+      c.stroke();
+      drawPlanetSphereOn(c, x, y, r, b);
+      drawMoonsOn(c, x, y, r, b.moons, false, 1.9);
+
+      // Planet name, distance & mass caption
+      c.textAlign = 'center';
+      c.textBaseline = 'top';
+      c.fillStyle = '#f4f7ff';
+      c.font = '600 12.5px -apple-system, BlinkMacSystemFont, sans-serif';
+      c.fillText(b.label, x, y + r + 14);
+      c.fillStyle = 'rgba(199, 210, 254, 0.80)';
+      c.font = '500 11px -apple-system, BlinkMacSystemFont, sans-serif';
+      c.fillText(`${formatAuLabel(b.semi_major_axis_au)} · ${formatMass(b.mass_me, b.mass_mj)}`, x, y + r + 31);
+    }
+
+    // Footer bar
+    const totalMoons = majors.reduce((acc, b) => acc + (b.moons?.length || 0), 0);
+    c.fillStyle = 'rgba(199, 210, 254, 0.58)';
+    c.font = '500 12px -apple-system, BlinkMacSystemFont, sans-serif';
+    c.textAlign = 'left';
+    c.textBaseline = 'bottom';
+    c.fillText(
+      `${tel.planet_count || majors.length} planets · ${totalMoons} moons · ${(tel.belts || []).length} belts · ${tel.total_impacts || 0} impacts`,
+      42,
+      H - 22,
+    );
+    c.textAlign = 'right';
+    c.fillStyle = 'rgba(122, 162, 247, 0.84)';
+    c.fillText('accreto.tre.systems', W - 42, H - 22);
+
+    const safeSc = String(tel.scenario || 'system').replace(/[^a-z0-9-]+/gi, '-');
+    const ageStr = (tel.age_myr || 0).toFixed(1).replace('.', '_');
+    off.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `accreto-${safeSc}-${ageStr}Myr.png`;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }, 'image/png');
+    return true;
+  };
+
+  return { draw, setSolarRef, exportPoster };
 }
 
 async function boot() {
@@ -1751,6 +2353,12 @@ async function boot() {
     const toggleChart = document.getElementById('toggle-chart');
     const toggleClock = document.getElementById('toggle-clock');
     const toggleLineup = document.getElementById('toggle-lineup');
+    const toggleSolarRef = document.getElementById('toggle-solar-ref');
+    const lineupRefBtn = document.getElementById('lineup-ref-btn');
+    const btnRoguePlanet = document.getElementById('btn-rogue-planet');
+    const btnStarFlyby = document.getElementById('btn-star-flyby');
+    const shareSeedBtn = document.getElementById('share-seed-btn');
+    const savePosterBtn = document.getElementById('save-poster-btn');
 
     const epochStamp = document.getElementById('epoch-stamp');
     const chartCard = document.getElementById('chart-card');
@@ -1802,6 +2410,29 @@ async function boot() {
 
     syncConfigSliders(app.config_json());
 
+    // Apply shareable URL seed/scenario query parameters (?scenario=grand-tack&seed=20260606)
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const qScenario = params.get('scenario');
+      const qSeed = params.get('seed');
+      if (qScenario || qSeed) {
+        const targetSc = qScenario || scenarioSelect.value;
+        const cfgJson = app.load_scenario_with_seed(targetSc, qSeed || '');
+        if (qScenario && [...scenarioSelect.options].some((o) => o.value === qScenario)) {
+          scenarioSelect.value = qScenario;
+        }
+        syncConfigSliders(cfgJson);
+        viewSelect.value =
+          targetSc === 'compact-super-earths' || targetSc === 'trappist-resonant'
+            ? 'inner'
+            : 'oblique';
+        syncAutopilotUi();
+        markTelemetryDirty();
+      }
+    } catch (err) {
+      console.warn('Invalid URL query parameters:', err);
+    }
+
     // Sync dust slider to exact live GPU particle count (60k)
     const liveCount = app.particle_count();
     particlesSlider.value = String(liveCount);
@@ -1830,7 +2461,11 @@ async function boot() {
       try {
         const cfgJson = app.set_scenario(scenarioSelect.value);
         syncConfigSliders(cfgJson);
-        viewSelect.value = scenarioSelect.value === 'compact-super-earths' ? 'inner' : 'oblique';
+        viewSelect.value =
+          scenarioSelect.value === 'compact-super-earths' ||
+          scenarioSelect.value === 'trappist-resonant'
+            ? 'inner'
+            : 'oblique';
         syncAutopilotUi();
         panelCtrl.collapse();
         markTelemetryDirty();
@@ -1955,6 +2590,18 @@ async function boot() {
       if (show) markTelemetryDirty();
     };
 
+    let solarRefOn = false;
+    const setSolarRefVisible = (show) => {
+      solarRefOn = Boolean(show);
+      if (toggleSolarRef) toggleSolarRef.checked = solarRefOn;
+      if (lineupRefBtn) lineupRefBtn.setAttribute('aria-pressed', String(solarRefOn));
+      lineup.setSolarRef(solarRefOn);
+      if (solarRefOn && systemLineup?.hidden) {
+        setLineupVisible(true);
+      }
+      markTelemetryDirty();
+    };
+
     // Enable bottom Solar System Lineup strip by default!
     setLineupVisible(true);
     window.addEventListener('resize', markTelemetryDirty, { passive: true });
@@ -1962,6 +2609,67 @@ async function boot() {
     toggleChart.addEventListener('change', () => setChartVisible(toggleChart.checked));
     toggleClock.addEventListener('change', () => setClockVisible(toggleClock.checked));
     toggleLineup?.addEventListener('change', () => setLineupVisible(toggleLineup.checked));
+    toggleSolarRef?.addEventListener('change', () => setSolarRefVisible(toggleSolarRef.checked));
+    lineupRefBtn?.addEventListener('click', () => {
+      setSolarRefVisible(!solarRefOn);
+      toast(solarRefOn ? 'Solar System reference shown' : 'Solar System reference hidden');
+    });
+
+    // Interactive Cosmic Sandbox Events (Rogue Planet Intruder & Passing Star Flyby)
+    btnRoguePlanet?.addEventListener('click', () => {
+      const rogueId = app.inject_rogue_planet();
+      panelCtrl.collapse();
+      markTelemetryDirty();
+      toast(rogueId ? 'Rogue giant intruder inbound (~1.2 M♃)' : 'Rogue planet launched');
+    });
+
+    btnStarFlyby?.addEventListener('click', () => {
+      app.trigger_star_flyby();
+      panelCtrl.collapse();
+      markTelemetryDirty();
+      toast('Passing 0.55 M☉ K-dwarf star flyby inbound');
+    });
+
+    // Shareable Seed URL (Async Clipboard API + safe legacy fallback, never disables button)
+    const copyTextSafe = async (text) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        const prevFocus = document.activeElement;
+        const field = Object.assign(document.createElement('textarea'), { value: text });
+        field.setAttribute('readonly', '');
+        field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+        document.body.append(field);
+        field.select();
+        let ok = false;
+        try {
+          ok = document.execCommand('copy');
+        } finally {
+          field.remove();
+          prevFocus?.focus?.({ preventScroll: true });
+        }
+        return ok;
+      }
+    };
+
+    shareSeedBtn?.addEventListener('click', async () => {
+      const u = new URL(window.location.href);
+      u.searchParams.set('scenario', scenarioSelect.value);
+      u.searchParams.set('seed', app.current_seed());
+      const ok = await copyTextSafe(u.toString());
+      toast(ok ? `Seed link copied (${app.current_seed()})` : 'Copy failed — check permissions');
+    });
+
+    savePosterBtn?.addEventListener('click', () => {
+      try {
+        const tel = JSON.parse(app.telemetry_json());
+        const ok = lineup.exportPoster(tel);
+        toast(ok ? 'System portrait PNG saved' : 'Poster export unavailable');
+      } catch {
+        toast('Poster export unavailable');
+      }
+    });
     document.getElementById('lineup-close')?.addEventListener('click', () => {
       setLineupVisible(false);
       toast('Lineup hidden (press L to restore)');
@@ -2199,6 +2907,9 @@ async function boot() {
       } else if (key === 'l') {
         setLineupVisible(systemLineup?.hidden ?? true);
         toast(!systemLineup?.hidden ? 'System lineup shown' : 'System lineup hidden');
+      } else if (key === 'v') {
+        setSolarRefVisible(!solarRefOn);
+        toast(solarRefOn ? 'Solar System reference shown' : 'Solar System reference hidden');
       } else if (key === 'r' && e.shiftKey) {
         triggerRestart('Scenario restarted');
       } else if (key === 'r') {
@@ -2223,10 +2934,13 @@ async function boot() {
     const inspName = document.getElementById('insp-name');
     const inspKind = document.getElementById('insp-kind');
     const inspHzBadge = document.getElementById('insp-hz-badge');
+    const inspOrigin = document.getElementById('insp-origin');
     const inspOrbit = document.getElementById('insp-orbit');
     const inspEcc = document.getElementById('insp-ecc');
     const inspMass = document.getElementById('insp-mass');
     const inspRadius = document.getElementById('insp-radius');
+    const inspDensity = document.getElementById('insp-density');
+    const inspBirth = document.getElementById('insp-birth');
     const inspTemp = document.getElementById('insp-temp');
     const inspImpacts = document.getElementById('insp-impacts');
     const compFe = document.getElementById('comp-fe');
@@ -2304,10 +3018,20 @@ async function boot() {
         inspName.textContent = sel.label;
         inspKind.textContent = sel.kind_label;
         inspHzBadge.hidden = !sel.in_habitable_zone;
+        if (inspOrigin) {
+          if (sel.origin_summary) {
+            inspOrigin.textContent = sel.origin_summary;
+            inspOrigin.hidden = false;
+          } else {
+            inspOrigin.hidden = true;
+          }
+        }
         inspOrbit.textContent = `${sel.semi_major_axis_au.toFixed(2)} AU`;
         inspEcc.textContent = `${sel.eccentricity.toFixed(2)} / ${sel.inclination_deg.toFixed(1)}°`;
         inspMass.textContent = formatMass(sel.mass_me, sel.mass_mj);
         inspRadius.textContent = `${sel.radius_re.toFixed(2)} R⊕`;
+        if (inspDensity) inspDensity.textContent = `${(sel.density_g_cm3 || 0).toFixed(2)} g/cm³`;
+        if (inspBirth) inspBirth.textContent = formatAuLabel(sel.birth_a_au || sel.semi_major_axis_au);
         inspTemp.textContent = `${Math.round(sel.temperature_k)} K`;
         inspImpacts.textContent = String(sel.impact_count);
 

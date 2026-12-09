@@ -82,9 +82,9 @@ impl DiskGrid {
         metallicity: f64,
         alpha_visc: f64,
     ) -> Self {
-        let m_star = star_mass_solar.clamp(0.15, 2.5);
+        let m_star = star_mass_solar.clamp(0.09, 2.5);
         let r_in = magnetospheric_cavity_au(m_star);
-        let r_out = (52.0 * m_star.sqrt()).clamp(18.0, 72.0);
+        let r_out = (52.0 * m_star.sqrt()).clamp(12.0, 72.0);
         let ln_r_in = r_in.ln();
         let ln_r_out = r_out.ln();
         let d_ln_r = (ln_r_out - ln_r_in) / (GRID_BINS - 1) as f64;

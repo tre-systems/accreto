@@ -128,6 +128,7 @@
             <option value="heavy-multi-giant">Heavy Metal-Rich Disk</option>
             <option value="metal-poor-rocky">Metal-Poor Terrestrial</option>
             <option value="grand-tack">Grand Tack Resonance</option>
+            <option value="trappist-resonant">TRAPPIST-1 Resonant Chain</option>
           </select>
           <button
             id="restart-btn"
@@ -202,7 +203,7 @@
           </div>
           <div class="control">
             <label for="star-mass-slider">Star Mass</label>
-            <input id="star-mass-slider" type="range" min="0.20" max="2.00" step="0.05" value="1.00" />
+            <input id="star-mass-slider" type="range" min="0.10" max="2.00" step="0.02" value="1.00" />
             <span id="star-mass-readout" class="readout">1.00 M☉</span>
           </div>
           <div class="control">
@@ -266,12 +267,47 @@
               <label for="toggle-lineup">Lineup</label>
               <input id="toggle-lineup" type="checkbox" class="switch" role="switch" checked />
             </div>
+            <div class="control compact">
+              <label for="toggle-solar-ref">Solar Ref</label>
+              <input id="toggle-solar-ref" type="checkbox" class="switch" role="switch" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive Cosmic Perturbation Sandbox -->
+        <div class="control-group" role="group" aria-labelledby="events-group-label">
+          <div class="group-head">
+            <span class="group-label" id="events-group-label">Cosmic Events</span>
+          </div>
+          <div class="event-row">
+            <button id="btn-rogue-planet" type="button" class="event-pill">
+              Rogue Planet
+            </button>
+            <button id="btn-star-flyby" type="button" class="event-pill">
+              Star Flyby
+            </button>
           </div>
         </div>
 
         <!-- Quiet Footer -->
         <div class="panel-footer">
           <a class="doclink" href="/physics">The Physics of Accreto</a>
+          <button
+            id="share-seed-btn"
+            type="button"
+            class="doclink"
+            title="Copy shareable scenario & seed link"
+          >
+            Share Seed
+          </button>
+          <button
+            id="save-poster-btn"
+            type="button"
+            class="doclink"
+            title="Download high-resolution PNG portrait of this solar system"
+          >
+            Save Poster
+          </button>
           <button
             id="shortcuts-btn"
             type="button"
@@ -307,11 +343,14 @@
         </button>
       </div>
       <div id="insp-hz-badge" class="hz-badge" hidden>In Habitable Zone</div>
+      <p id="insp-origin" class="insp-origin" hidden></p>
       <dl class="insp-grid">
         <div><dt>Orbit</dt><dd id="insp-orbit">—</dd></div>
         <div><dt>Ecc / Inc</dt><dd id="insp-ecc">—</dd></div>
         <div><dt>Mass</dt><dd id="insp-mass">—</dd></div>
         <div><dt>Radius</dt><dd id="insp-radius">—</dd></div>
+        <div><dt>Density</dt><dd id="insp-density">—</dd></div>
+        <div><dt>Born At</dt><dd id="insp-birth">—</dd></div>
         <div><dt>Temp</dt><dd id="insp-temp">—</dd></div>
         <div><dt>Impacts</dt><dd id="insp-impacts">0</dd></div>
       </dl>
@@ -390,7 +429,7 @@
         <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Camera viewpoints</dd></div>
         <div><dt><kbd>A</kbd></dt><dd>Toggle Autopilot</dd></div>
         <div><dt><kbd>O</kbd> / <kbd>S</kbd> / <kbd>H</kbd> / <kbd>G</kbd></dt><dd>Orbits / Snow / HZ / Gas</dd></div>
-        <div><dt><kbd>M</kbd> / <kbd>T</kbd> / <kbd>L</kbd></dt><dd>Mass Plot / Clock / Lineup</dd></div>
+        <div><dt><kbd>M</kbd> / <kbd>T</kbd> / <kbd>L</kbd> / <kbd>V</kbd></dt><dd>Plot / Clock / Lineup / Solar Ref</dd></div>
         <div><dt><kbd>R</kbd> / <kbd>Shift+R</kbd></dt><dd>Reset view / Restart</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>Close panel / selection</dd></div>
       </dl>
@@ -411,6 +450,16 @@
         ></canvas>
       </div>
       <div id="lineup-tooltip" class="lineup-tooltip" role="tooltip" hidden></div>
+      <button
+        id="lineup-ref-btn"
+        type="button"
+        class="lineup-action-btn lineup-ref-btn"
+        aria-pressed="false"
+        aria-label="Compare with our Solar System"
+        title="Compare with our Solar System (V)"
+      >
+        ☉
+      </button>
       <button
         id="lineup-close"
         type="button"

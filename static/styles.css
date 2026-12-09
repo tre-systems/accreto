@@ -563,6 +563,37 @@ body {
   flex: 1;
 }
 
+/* Cosmic Events 2-up action row inside settings drawer */
+.event-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.event-pill {
+  appearance: none;
+  -webkit-appearance: none;
+  min-block-size: 30px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 201, 122, 0.34);
+  background: rgba(255, 201, 122, 0.10);
+  color: var(--ink-strong);
+  font: 600 11px/1.2 inherit;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.event-pill:hover,
+.event-pill:focus-visible {
+  background: rgba(255, 201, 122, 0.24);
+  border-color: rgba(255, 201, 122, 0.78);
+  color: #fff;
+  outline: none;
+}
+
 /* Galacto pill toggle switch */
 .switch {
   appearance: none;
@@ -867,6 +898,21 @@ body.lineup-open #controls-body {
   display: none;
 }
 
+.insp-origin {
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(122, 162, 247, 0.08);
+  border: 1px solid rgba(122, 162, 247, 0.18);
+  font-size: 11px;
+  line-height: 1.4;
+  color: #dbe6ff;
+}
+
+.insp-origin[hidden] {
+  display: none;
+}
+
 .insp-grid {
   margin: 0;
   display: grid;
@@ -1029,35 +1075,60 @@ body.lineup-open #chart-card {
   margin-top: 1px;
 }
 
-.lineup-hide-btn {
+.lineup-hide-btn,
+.lineup-action-btn {
   appearance: none;
   -webkit-appearance: none;
   position: absolute;
   top: 6px;
-  right: 7px;
-  width: 22px;
-  height: 22px;
+  min-inline-size: 24px;
+  min-block-size: 24px;
   padding: 0;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(8, 12, 26, 0.62);
   color: var(--ink-dim);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 0.16s ease, color 0.14s ease, border-color 0.14s ease;
+  transition: opacity 0.16s ease, color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
   z-index: 5;
 }
 
+.lineup-hide-btn {
+  right: 7px;
+  font-size: 10px;
+}
+
+.lineup-ref-btn {
+  right: 35px;
+  font-size: 12px;
+}
+
+.lineup-ref-btn[aria-pressed="true"] {
+  opacity: 0.92;
+  color: var(--gold);
+  border-color: rgba(255, 201, 122, 0.62);
+  background: rgba(255, 201, 122, 0.18);
+}
+
 #system-lineup:hover .lineup-hide-btn,
+#system-lineup:hover .lineup-action-btn,
 #system-lineup:focus-within .lineup-hide-btn,
-.lineup-hide-btn:focus-visible {
-  opacity: 0.9;
+#system-lineup:focus-within .lineup-action-btn,
+.lineup-hide-btn:focus-visible,
+.lineup-action-btn:focus-visible {
+  opacity: 0.92;
 }
 
 .lineup-hide-btn:hover,
-.lineup-hide-btn:focus-visible {
+.lineup-hide-btn:focus-visible,
+.lineup-action-btn:hover,
+.lineup-action-btn:focus-visible {
   opacity: 1;
   color: #fff;
   border-color: var(--accent);

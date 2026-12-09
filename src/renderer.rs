@@ -17,7 +17,7 @@
 
 use crate::camera::Camera;
 use crate::disk::GRID_BINS;
-use crate::physics::{BodyKind, MAX_GPU_BODIES, Simulation};
+use crate::physics::{BodyKind, MAX_GPU_BODIES, MoonComposition, Simulation};
 use crate::postprocess::{HDR_FORMAT, PostProcess};
 use crate::units::{blackbody_rgb, effective_luminosity, hill_radius_au, star_effective_temp_k};
 use bytemuck::{Pod, Zeroable};
@@ -32,7 +32,7 @@ const MAX_GRAV_BODIES: usize = 32;
 const MAX_GIANT_WAKES: usize = 12;
 const MAX_IMPACT_BURSTS: usize = 4;
 const MAX_OVERLAY_VERTS: usize = 24_576;
-const MAX_PLANET_SLOTS: usize = MAX_GPU_BODIES + 1 + 16; // bodies + protostar + impact plumes
+const MAX_PLANET_SLOTS: usize = MAX_GPU_BODIES + 2 + 16 + 64 + 12; // bodies + central/flyby stars + impact plumes + 3D moons + XUV tails
 
 pub const DEFAULT_PARTICLE_COUNT: u32 = 60_000;
 pub const MIN_PARTICLE_COUNT: u32 = 16_384;
@@ -834,7 +834,7 @@ impl Renderer {
         let star_vis_rad = star_vis_rad_f64 as f32;
 
         let mut grav_bodies = [GpuGravBody::zeroed(); MAX_GRAV_BODIES];
-        let grav_count = self.by_mass_scratch.len().min(MAX_GRAV_BODIES);
+        let mut grav_count = self.by_mass_scratch.len().min(MAX_GRAV_BODIES);
         for (slot, &idx) in self.by_mass_scratch.iter().take(grav_count).enumerate() {
             let b = &sim.bodies[idx];
             let r = b.pos.length().max(0.05);
@@ -852,6 +852,32 @@ impl Renderer {
                     b.total_mass_solar() as f32,
                 ],
                 radii: [r_cap, rh.max(0.015), b.total_mass_me() as f32, soft * soft],
+            };
+        }
+        // Include an active Passing Star Flyby in GPU gravity so the 60k dust disk sweeps into real tidal arms!
+        if sim.flyby_star.active {
+            let slot = if grav_count < MAX_GRAV_BODIES {
+                let s = grav_count;
+                grav_count += 1;
+                s
+            } else {
+                MAX_GRAV_BODIES - 1
+            };
+            let fp = sim.flyby_star.pos;
+            let soft = 0.42_f32;
+            grav_bodies[slot] = GpuGravBody {
+                pos_mass: [
+                    fp.x as f32,
+                    fp.y as f32,
+                    fp.z as f32,
+                    sim.flyby_star.mass_solar as f32,
+                ],
+                radii: [
+                    0.06,
+                    2.5,
+                    (sim.flyby_star.mass_solar / 3.003e-6) as f32,
+                    soft * soft,
+                ],
             };
         }
         queue.write_buffer(&self.grav_body_buf, 0, bytemuck::cast_slice(&grav_bodies));
@@ -1029,25 +1055,59 @@ impl Renderer {
             eye.length_squared(),
             GpuPlanet {
                 pos_rad: [0.0, 0.0, 0.0, star_vis_rad],
-                comp: [0.0, 0.0, 0.0, 1.0],
+                comp: [star_rgb[0], star_rgb[1], star_rgb[2], 1.0],
                 thermal_spin: [star_temp as f32, 0.0, self.elapsed_sec * 0.2, 0.0],
                 props: [9.0, 0.5, 0.0, 0.0],
             },
         ));
 
-        // Upload mass-prioritized alive bodies (guarantees major planets are never truncated!)
+        // Passing Field Star Flyby (kind = 9.0, selected = 1.0 -> custom K-dwarf blackbody RGB!)
+        if sim.flyby_star.active {
+            let fp = Vec3::new(
+                sim.flyby_star.pos.x as f32,
+                sim.flyby_star.pos.y as f32,
+                sim.flyby_star.pos.z as f32,
+            );
+            let fly_rgb = blackbody_rgb(sim.flyby_star.temp_k);
+            let fly_rad = (0.11 + 0.045 * (sim.flyby_star.mass_solar as f32).powf(0.45))
+                .clamp(0.08, 0.17);
+            self.planet_scratch.push((
+                (fp - eye).length_squared(),
+                GpuPlanet {
+                    pos_rad: [fp.x, fp.y, fp.z, fly_rad],
+                    comp: [fly_rgb[0], fly_rgb[1], fly_rgb[2], 1.0],
+                    thermal_spin: [sim.flyby_star.temp_k as f32, 0.0, self.elapsed_sec * 0.25, 0.0],
+                    props: [9.0, 0.73, 0.0, 1.0],
+                },
+            ));
+        }
+
+        // Upload mass-prioritized alive bodies + their 3D orbiting moons + close-in XUV cometary tails!
+        let mut moon_slots_used = 0usize;
+        let mut tail_slots_used = 0usize;
         for &idx in self.by_mass_scratch.iter().take(MAX_GPU_BODIES) {
             let b = &sim.bodies[idx];
             let pos = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
             let total = b.total_mass_me().max(1e-9);
             let kind = b.classify();
             let ring_s = b.has_rings(sim.gas_fraction);
-            let disp_rad = b.display_radius_au(star_vis_rad_f64, ring_s > 0.05) as f32;
-            let selected = if sim.selected_body_id == Some(b.id) {
-                1.0
+            let syn_s = if ring_s <= 0.05 {
+                b.synestia_ring_strength(sim.age_myr)
             } else {
                 0.0
             };
+            // Positive ring_s = icy Cassini / PDS 70c rings; negative ring_s = molten post-impact synestia debris ring!
+            let encoded_ring = if ring_s > 0.05 {
+                ring_s
+            } else if syn_s > 0.05 {
+                -syn_s
+            } else {
+                0.0
+            };
+            let has_any_ring = encoded_ring.abs() > 0.05;
+            let disp_rad = b.display_radius_au(star_vis_rad_f64, has_any_ring) as f32;
+            let is_selected = sim.selected_body_id == Some(b.id);
+            let selected = if is_selected { 1.0 } else { 0.0 };
             self.planet_scratch.push((
                 (pos - eye).length_squared(),
                 GpuPlanet {
@@ -1064,9 +1124,84 @@ impl Renderer {
                         b.spin_angle as f32,
                         b.axial_tilt,
                     ],
-                    props: [kind.as_u32() as f32, b.seed, ring_s, selected],
+                    props: [kind.as_u32() as f32, b.seed, encoded_ring, selected],
                 },
             ));
+
+            // 3D Keplerian Orbiting Moons (kind = 11.0) with analytic planetary eclipse shadows!
+            if !b.moons.is_empty() && moon_slots_used < 64 {
+                let r_orb_body = pos.length().max(0.05);
+                let rh = hill_radius_au(
+                    r_orb_body as f64,
+                    total,
+                    sim.config.star_mass_solar,
+                ) as f32;
+                let max_moon_r = ((r_orb_body - star_vis_rad) * 0.45)
+                    .min((rh * 0.62).max(disp_rad * 4.8));
+                let tilt_plane = b.axial_tilt + 0.24;
+                let ct = tilt_plane.cos();
+                let st = tilt_plane.sin();
+                // Orthonormal basis in host's tilted equatorial/ring plane: u_eq = +X, v_eq = rotate_x(+Z, tilt_plane)
+                let u_eq = Vec3::X;
+                let v_eq = Vec3::new(0.0, -st, ct);
+
+                for (m_idx, moon) in b.moons.iter().take(4).enumerate() {
+                    if moon_slots_used >= 64 {
+                        break;
+                    }
+                    let base_mult = if has_any_ring { 2.75 } else { 2.05 };
+                    let raw_r = disp_rad * (base_mult + 0.78 * m_idx as f32 + 0.22 * moon.seed);
+                    let m_orb_r = raw_r.min(max_moon_r).max(disp_rad * 1.60);
+                    let period_yr = (0.048 + 0.036 * (m_idx as f64).powf(1.55))
+                        * (0.85 + 0.30 * moon.seed as f64);
+                    let theta =
+                        ((sim.orbital_years / period_yr) * std::f64::consts::TAU) as f32
+                            + moon.seed * TAU;
+                    let m_pos = pos + (u_eq * theta.cos() - v_eq * theta.sin()) * m_orb_r;
+                    let m_rad = (disp_rad
+                        * (0.13 + 0.12 * (moon.radius_re as f32 / 0.42).clamp(0.35, 1.15)))
+                    .clamp(0.0024, disp_rad * 0.26);
+                    let comp_code = match moon.composition {
+                        MoonComposition::Rocky => 0.0_f32,
+                        MoonComposition::Volcanic => 1.0_f32,
+                        MoonComposition::Icy => 2.0_f32,
+                        MoonComposition::HazyTitan => 3.0_f32,
+                    };
+                    self.planet_scratch.push((
+                        (m_pos - eye).length_squared(),
+                        GpuPlanet {
+                            pos_rad: [m_pos.x, m_pos.y, m_pos.z, m_rad],
+                            // Pass host planet center & display radius for exact analytic eclipse shadows!
+                            comp: [pos.x, pos.y, pos.z, disp_rad],
+                            thermal_spin: [comp_code, 0.0, theta, b.axial_tilt],
+                            props: [11.0, moon.seed, 0.0, selected],
+                        },
+                    ));
+                    moon_slots_used += 1;
+                }
+            }
+
+            // Close-In XUV Atmospheric Photoevaporation Cometary Tail (kind = 12.0)!
+            if b.xuv_tail_strength > 0.12 && tail_slots_used < 12 {
+                let r_body = pos.length().max(0.03);
+                let anti_star = pos / r_body;
+                let vel_dir = Vec3::new(b.vel.x as f32, b.vel.y as f32, b.vel.z as f32)
+                    .normalize_or_zero();
+                let tail_len = (disp_rad * (4.4 + 3.6 * b.xuv_tail_strength))
+                    .min((r_body * 0.85).max(disp_rad * 3.0))
+                    .max(disp_rad * 2.6);
+                let sort_p = pos + anti_star * (tail_len * 0.25);
+                self.planet_scratch.push((
+                    (sort_p - eye).length_squared() * 1.004,
+                    GpuPlanet {
+                        pos_rad: [pos.x, pos.y, pos.z, disp_rad],
+                        comp: [anti_star.x, anti_star.y, anti_star.z, tail_len],
+                        thermal_spin: [vel_dir.x, vel_dir.y, vel_dir.z, b.temperature_k as f32],
+                        props: [12.0, b.seed, b.xuv_tail_strength, 0.0],
+                    },
+                ));
+                tail_slots_used += 1;
+            }
         }
 
         // Co-orbiting 3D volumetric blackbody giant-impact plumes (kind = 10.0, zero extra buffer bytes!)
@@ -1345,18 +1480,18 @@ impl Renderer {
             }
         }
 
-        // 4. Delicate ring-aware 4-arc observatory target bracket around selected planet
+        // 4. Delicate ring-aware 4-arc observatory target bracket + moon orbital hairlines around selected planet
         if let Some(sel_id) = sim.selected_body_id
             && let Some(b) = sim.body_by_id(sel_id)
         {
             let (right, up, _) = camera.basis_vectors();
             let center = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
-            let ring_mult = if b.has_rings(sim.gas_fraction) > 0.05 {
-                3.15
-            } else {
-                2.15
-            };
-            let r_ret = (b.visual_radius() as f32 * ring_mult).max(0.095);
+            let star_vis_rad_f64 = sim.star_visual_radius(camera.eye_position().length() as f64);
+            let has_r = b.has_rings(sim.gas_fraction) > 0.05
+                || b.synestia_ring_strength(sim.age_myr) > 0.05;
+            let disp_rad = b.display_radius_au(star_vis_rad_f64, has_r) as f32;
+            let ring_mult = if has_r { 3.15 } else { 2.15 };
+            let r_ret = (disp_rad * ring_mult).max(0.025);
             let col = Vec4::new(0.48, 0.88, 1.18, 0.82);
             let arc_half = 0.25_f32; // ~29° delicate corner arcs so planetary rings breathe cleanly!
             let arc_segs = 8;
@@ -1381,6 +1516,35 @@ impl Renderer {
                     center + dir * (r_ret * 1.28),
                     col,
                 );
+            }
+
+            // Faint gossamer 3D orbital hairlines for the selected planet's emergent moons!
+            if !b.moons.is_empty() {
+                let r_orb_body = center.length().max(0.05);
+                let rh = hill_radius_au(
+                    r_orb_body as f64,
+                    b.total_mass_me().max(1e-9),
+                    sim.config.star_mass_solar,
+                ) as f32;
+                let max_moon_r = ((r_orb_body - star_vis_rad_f64 as f32) * 0.45)
+                    .min((rh * 0.62).max(disp_rad * 4.8));
+                let tilt_plane = b.axial_tilt + 0.24;
+                let u_eq = Vec3::X;
+                let v_eq = Vec3::new(0.0, -tilt_plane.sin(), tilt_plane.cos());
+                let moon_col = Vec4::new(0.62, 0.84, 1.15, 0.22);
+                let m_segs = 48;
+                for (m_idx, moon) in b.moons.iter().take(4).enumerate() {
+                    let base_mult = if has_r { 2.75 } else { 2.05 };
+                    let raw_r = disp_rad * (base_mult + 0.78 * m_idx as f32 + 0.22 * moon.seed);
+                    let m_orb_r = raw_r.min(max_moon_r).max(disp_rad * 1.60);
+                    for s in 0..m_segs {
+                        let a0 = (s as f32 / m_segs as f32) * TAU;
+                        let a1 = ((s + 1) as f32 / m_segs as f32) * TAU;
+                        let p0 = center + (u_eq * a0.cos() - v_eq * a0.sin()) * m_orb_r;
+                        let p1 = center + (u_eq * a1.cos() - v_eq * a1.sin()) * m_orb_r;
+                        push_seg(&mut self.overlay_verts, p0, p1, moon_col);
+                    }
+                }
             }
         }
     }

@@ -823,8 +823,11 @@
             Beer–Lambert volumetric gas disk (co-rotating on the orbital clock with Henyey–Greenstein
             forward scattering and dark edge-on dust absorption), anti-aliased 3-vertex diamond-core
             dust sprites with blackbody-cooling impact sparks, raycast planetary spheres (with
-            animated magma fissures and warm PDS&nbsp;70c-style circumplanetary sub-disks that cool
-            into icy Cassini rings), 3D volumetric domain-warped impact vapor plumes, and a 3-level
+            animated magma fissures, warm PDS&nbsp;70c-style circumplanetary sub-disks that cool
+            into icy Cassini rings, transient molten post-impact synestia debris rings, and
+            anti-stellar XUV photoevaporation cometary tails on scorching close-in worlds),
+            <strong>3D Keplerian orbiting moons</strong> with analytic planetary eclipse shadows,
+            3D volumetric domain-warped impact vapor plumes, passing flyby field stars, and a 3-level
             progressive Karis bloom pyramid mapped to sRGB through Troy Sobotka's <strong>AgX</strong>
             filmic tone curve.
           </li>
@@ -941,13 +944,15 @@
       <section id="s10">
         <h2><span class="num">10</span>What's real, and what's simplified</h2>
         <p>
-          All six scenarios in Accreto — <em>Solar System Analog</em>, <em>Compact Super-Earths</em>,
+          All seven scenarios in Accreto — <em>Solar System Analog</em>, <em>Compact Super-Earths</em>,
           <em>Hot Jupiter Migration</em>, <em>Heavy Metal-Rich Disk</em>, <em>Metal-Poor Terrestrial</em>,
-          and <em>Grand Tack Resonance</em> — run the exact same physics engine, differing only in
+          <em>Grand Tack Resonance</em>, and <em>TRAPPIST-1 Resonant Chain</em> (0.12&nbsp;<var>M</var><sub>☉</sub>
+          ultra-cool dwarf) — run the exact same physics engine, differing only in
           host-star mass, initial disk mass, metallicity, lifetime, viscosity, and migration torque
-          strength. Figure&nbsp;6 maps where those emergent planetary architectures land alongside the
-          Fulton photoevaporation valley, and the audit table below separates true first-principles
-          dynamics from calibrated parameterizations and visual compromises.
+          strength (plus optional interactive <em>Rogue Planet</em> and <em>Passing Star Flyby</em>
+          dynamical perturbations). Figure&nbsp;6 maps where those emergent planetary architectures
+          land alongside the Fulton photoevaporation valley, and the audit table below separates true
+          first-principles dynamics from calibrated parameterizations and visual compromises.
         </p>
 
         <!-- Diagram 6: Six-Scenario Emergent Outcome Map & Radius Valley -->
@@ -1120,28 +1125,30 @@
               <tr>
                 <td><strong>3D rendering &amp; scales</strong></td>
                 <td><span class="badge badge-visual">Visual</span></td>
-                <td>Logarithmic display spheres with scale-adaptive star/planet clearance on tight orbits (&lt;&nbsp;0.5&nbsp;AU), thermal ring suppression (&gt;&nbsp;460&nbsp;K), analytic Cassini ring shadows cast across gas giant clouds, Juno/Cassini/Apollo/JWST planetary shaders, bottom log-scale lineup with live collision shockwaves, and GPU passive tracers of the top 32 bodies + <code>DiskGrid</code>.</td>
+                <td>Logarithmic display spheres with scale-adaptive star/planet clearance on tight orbits (&lt;&nbsp;0.5&nbsp;AU down to 0.02&nbsp;AU TRAPPIST-1 worlds), thermal ring suppression (&gt;&nbsp;460&nbsp;K), transient molten post-impact synestia rings, anti-stellar XUV photoevaporation cometary tails, 3D Keplerian orbiting moons with analytic planetary eclipse shadows, analytic Cassini ring shadows cast across gas giant clouds, Juno/Cassini/Apollo/JWST planetary shaders, bottom log-scale lineup with live collision shockwaves and Solar System ghost reference, and GPU passive tracers of the top 32 bodies (+ passing flyby star) + <code>DiskGrid</code>.</td>
               </tr>
             </tbody>
           </table>
         </div>
 
         <div class="note key">
-          <span class="tag">Observational benchmark (v0.4.2)</span>
+          <span class="tag">Observational benchmark (v0.5.0)</span>
           <p>
-            Headless multi-seed 35–100&nbsp;Myr ensembles confirm that Accreto starts all six
+            Headless multi-seed 35–100&nbsp;Myr ensembles confirm that Accreto starts all seven
             scenarios at <strong>0 planets</strong>, forms first snow-line icy cores around
             ~0.4&nbsp;Myr, inner rocky embryos around ~1.5&nbsp;Myr, and runaway gas giants around
             ~1.9&nbsp;Myr; achieves <strong>100% emergent Grand Tack outward reversals</strong>
-            (from ~1.6&nbsp;AU back to ~4.8&nbsp;AU) and <strong>100% Hot Jupiter cavity parking</strong>
-            at ~0.07&nbsp;AU; reproduces ~25% FGK vs. 0% M-dwarf giant occurrence, median giant
-            eccentricity 0.19, inner rocky density 5.19&nbsp;g/cm³, and a sharp 0.5% → 57% water
-            gradient across the snow line; and holds 25&nbsp;→&nbsp;100&nbsp;Myr post-gas mass loss
-            at 0.0%, angular momentum exact to 5 significant figures, and energy drift at
-            <strong>2.6×10<sup>−5</sup></strong>. Known simplifications remain: 1D axisymmetric
-            gas dynamics, compressed orbital-to-secular clocks, fewer ultra-compact TRAPPIST-1 chains
-            in generic M-dwarf disks, and outer 12–20&nbsp;AU ice giants frequently halting at
-            sub-Neptune masses (3–12&nbsp;<var>M</var><sub>⊕</sub>) when pebble drift is slow.
+            (from ~1.6&nbsp;AU back to ~4.8&nbsp;AU), <strong>100% Hot Jupiter cavity parking</strong>
+            at ~0.07&nbsp;AU, and compact 5–6 rocky planet chains (0.08–0.54&nbsp;AU, 0% gas giants,
+            including HZ and volatile-rich outer worlds) around the 0.12&nbsp;<var>M</var><sub>☉</sub>
+            <em>TRAPPIST-1 Resonant Chain</em> dwarf; reproduces ~25% FGK vs. 0% M-dwarf giant
+            occurrence, median giant eccentricity 0.19, inner rocky density 5.19&nbsp;g/cm³, and a
+            sharp 0.5% → 57% water gradient across the snow line; and holds 25&nbsp;→&nbsp;100&nbsp;Myr
+            post-gas mass loss at 0.0%, angular momentum exact to 5 significant figures, and energy
+            drift at <strong>2.6×10<sup>−5</sup></strong>. Known simplifications remain: 1D
+            axisymmetric gas dynamics, compressed orbital-to-secular clocks, and outer 12–20&nbsp;AU
+            ice giants frequently halting at sub-Neptune masses (3–12&nbsp;<var>M</var><sub>⊕</sub>)
+            when pebble drift is slow.
           </p>
         </div>
 

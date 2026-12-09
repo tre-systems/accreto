@@ -189,12 +189,57 @@ impl AccretoApp {
             self.renderer.particle_count(),
         );
         self.camera.clear_focus();
-        if scenario == ScenarioId::CompactSuperEarths {
+        if matches!(
+            scenario,
+            ScenarioId::CompactSuperEarths | ScenarioId::TrappistResonant
+        ) {
             self.camera.apply_preset(CameraPreset::InnerSystem);
         } else {
             self.camera.apply_preset(CameraPreset::ObliqueDisk);
         }
         Ok(self.config_json())
+    }
+
+    pub fn load_scenario_with_seed(
+        &mut self,
+        scenario_id: &str,
+        seed_str: &str,
+    ) -> Result<String, JsValue> {
+        let scenario = ScenarioId::from_str_id(scenario_id)
+            .ok_or_else(|| AppError::Config(format!("Unknown scenario: {scenario_id}")))?;
+        let mut cfg = SimConfig::for_scenario(scenario);
+        if let Ok(parsed) = seed_str.trim().parse::<u64>() {
+            cfg.seed = parsed;
+        }
+        self.sim.reset(cfg);
+        self.renderer.reseed_particles(
+            &self.graphics.device,
+            &self.graphics.queue,
+            &self.sim,
+            self.renderer.particle_count(),
+        );
+        self.camera.clear_focus();
+        if matches!(
+            scenario,
+            ScenarioId::CompactSuperEarths | ScenarioId::TrappistResonant
+        ) {
+            self.camera.apply_preset(CameraPreset::InnerSystem);
+        } else {
+            self.camera.apply_preset(CameraPreset::ObliqueDisk);
+        }
+        Ok(self.config_json())
+    }
+
+    pub fn current_seed(&self) -> String {
+        self.sim.config.seed.to_string()
+    }
+
+    pub fn inject_rogue_planet(&mut self) -> u32 {
+        self.sim.inject_rogue_planet()
+    }
+
+    pub fn trigger_star_flyby(&mut self) -> bool {
+        self.sim.trigger_star_flyby()
     }
 
     pub fn restart(&mut self) {
@@ -211,7 +256,7 @@ impl AccretoApp {
     }
 
     pub fn set_star_mass(&mut self, mass_solar: f64) {
-        self.sim.config.star_mass_solar = mass_solar.clamp(0.2, 2.0);
+        self.sim.config.star_mass_solar = mass_solar.clamp(0.10, 2.0);
         self.sim.refresh_stellar_bounds();
     }
 

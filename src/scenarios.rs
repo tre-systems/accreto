@@ -21,6 +21,8 @@ pub enum ScenarioId {
     MetalPoorRocky,
     /// 1.00 M_sun resonant Jupiter-Saturn disk: inward migration followed by emergent shared-gap outward tack.
     GrandTack,
+    /// 0.12 M_sun ultra-cool M8V dwarf (TRAPPIST-1 analog): tight resonant chain of temperate Earth-sized worlds.
+    TrappistResonant,
 }
 
 impl ScenarioId {
@@ -32,6 +34,7 @@ impl ScenarioId {
             "heavy-multi-giant" => Some(Self::HeavyMultiGiant),
             "metal-poor-rocky" => Some(Self::MetalPoorRocky),
             "grand-tack" => Some(Self::GrandTack),
+            "trappist-resonant" => Some(Self::TrappistResonant),
             _ => None,
         }
     }
@@ -44,6 +47,7 @@ impl ScenarioId {
             Self::HeavyMultiGiant => "heavy-multi-giant",
             Self::MetalPoorRocky => "metal-poor-rocky",
             Self::GrandTack => "grand-tack",
+            Self::TrappistResonant => "trappist-resonant",
         }
     }
 
@@ -55,6 +59,7 @@ impl ScenarioId {
             Self::HeavyMultiGiant => "Heavy Metal-Rich Disk",
             Self::MetalPoorRocky => "Metal-Poor Terrestrial Disk",
             Self::GrandTack => "Grand Tack Resonance",
+            Self::TrappistResonant => "TRAPPIST-1 Resonant Chain",
         }
     }
 }
@@ -140,6 +145,16 @@ impl SimConfig {
                 migration_strength: 0.72,
                 alpha_visc: 3.2e-4,
                 seed: 2026_0606,
+            },
+            ScenarioId::TrappistResonant => Self {
+                scenario,
+                star_mass_solar: 0.12,
+                disk_mass_mmsn: 1.85,
+                metallicity: 1.55,
+                disk_lifetime_myr: 6.0,
+                migration_strength: 1.45,
+                alpha_visc: 2.6e-4,
+                seed: 2026_0707,
             },
         }
     }

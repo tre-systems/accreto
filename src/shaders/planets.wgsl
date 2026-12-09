@@ -64,16 +64,30 @@ fn vs_main(
 
     var scale = 2.15;
     var cam_shift = 0.25;
-    if (kind > 9.5) {
+    var billboard_center = center;
+    var billboard_rad = rad;
+    if (kind > 11.5) {
+        // Close-in XUV atmospheric photoevaporation cometary tail streaming anti-stellar!
+        let anti_star = body.comp.xyz;
+        let tail_len = max(body.comp.w, rad * 2.4);
+        billboard_center = center + anti_star * (tail_len * 0.44);
+        billboard_rad = tail_len * 0.72;
+        scale = 1.0;
+        cam_shift = 0.0;
+    } else if (kind > 10.5) {
+        // 3D orbiting moon with analytic planetary eclipse shadow
+        scale = 1.75;
+        cam_shift = 0.15;
+    } else if (kind > 9.5) {
         // Giant-impact 3D volumetric sheared vapor & molten debris plume billboard
         scale = 3.9;
         cam_shift = 0.0;
     } else if (kind > 8.5) {
-        // Protostar photosphere + wide additive corona + 4-point diffraction spikes
+        // Protostar / Passing Flyby Star photosphere + wide additive corona + 4-point diffraction spikes
         scale = 7.2;
         cam_shift = 0.30;
-    } else if (ring_s > 0.05) {
-        // Expanded for PDS 70c sub-disk / Saturn rings without clipping at close range
+    } else if (abs(ring_s) > 0.05) {
+        // Expanded for PDS 70c sub-disk / Saturn rings / molten synestia rings without clipping
         scale = 3.35;
         cam_shift = 0.45;
     } else if (kind < 1.5) {
@@ -83,7 +97,7 @@ fn vs_main(
     }
 
     // Safe billboard basis (avoids NaN if to_cam is collinear with camera_up!)
-    let to_cam = normalize(scene.camera_pos.xyz - center);
+    let to_cam = normalize(scene.camera_pos.xyz - billboard_center);
     var ref_up = scene.camera_up.xyz;
     if (abs(dot(to_cam, ref_up)) > 0.96) {
         ref_up = scene.camera_right.xyz;
@@ -91,7 +105,9 @@ fn vs_main(
     let right = normalize(cross(ref_up, to_cam));
     let up = normalize(cross(to_cam, right));
 
-    let quad_pos = center + (right * corner.x + up * corner.y) * (rad * scale) + to_cam * (rad * cam_shift);
+    let quad_pos = billboard_center
+        + (right * corner.x + up * corner.y) * (billboard_rad * scale)
+        + to_cam * (billboard_rad * cam_shift);
 
     var out: VsOut;
     out.clip_pos = scene.view_proj * vec4<f32>(quad_pos, 1.0);
@@ -212,6 +228,197 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let r_norm = d_perp / max(rad, 1e-5);
     let fw = max(fwidth(r_norm), 0.0025);
     let sphere_aa = 1.0 - smoothstep(1.0 - fw * 1.15, 1.0 + fw * 0.45, r_norm);
+
+    // === CASE -2: CLOSE-IN XUV PHOTOEVAPORATION COMETARY TAIL (kind == 12) ===
+    // Luminous anti-stellar swept Lyman-alpha / metastable He I escape plume (WASP-69b / GJ 436b look!)
+    if (kind > 11.5) {
+        let anti_star = safe_norm3(body.comp.xyz, vec3<f32>(1.0, 0.0, 0.0));
+        let tail_len = max(body.comp.w, rad * 2.4);
+        let vel_dir = safe_norm3(body.thermal_spin.xyz, vec3<f32>(0.0, 0.0, 1.0));
+        let temp_k = body.thermal_spin.w;
+        let strength = clamp(ring_s, 0.0, 1.0);
+
+        let v_trail_raw = -vel_dir - anti_star * dot(-vel_dir, anti_star);
+        let v_trail = safe_norm3(v_trail_raw, vec3<f32>(0.0, 0.0, 1.0));
+
+        let tail_mid = center + anti_star * (tail_len * 0.44);
+        let r_box = tail_len * 0.60;
+        let oc_t = ro - tail_mid;
+        let b_t = dot(oc_t, rd);
+        let c_t = dot(oc_t, oc_t) - r_box * r_box;
+        let disc_t = b_t * b_t - c_t;
+        if (disc_t <= 0.0) {
+            discard;
+        }
+        let s_t = sqrt(disc_t);
+        let t0 = max(-b_t - s_t, 0.01);
+        let t1 = -b_t + s_t;
+        if (t1 <= t0) {
+            discard;
+        }
+
+        let hot_tint = smoothstep(700.0, 1450.0, temp_k);
+        let tail_col_base = mix(vec3<f32>(0.42, 0.78, 1.48), vec3<f32>(0.96, 0.46, 0.94), hot_tint);
+        let tail_col_core = mix(vec3<f32>(0.78, 0.94, 1.55), vec3<f32>(1.35, 0.74, 1.15), hot_tint);
+
+        var accum_t = vec3<f32>(0.0);
+        let steps_t = 10;
+        let dt_t = (t1 - t0) / f32(steps_t);
+        for (var st_i = 0; st_i < steps_t; st_i = st_i + 1) {
+            let tc = t0 + (f32(st_i) + 0.5) * dt_t;
+            let pw = ro + rd * tc;
+            let dp = pw - center;
+            let s_along = dot(dp, anti_star) / tail_len;
+            if (s_along < -0.02 || s_along > 1.02) {
+                continue;
+            }
+            let s_clamped = clamp(s_along, 0.0, 1.0);
+            // Gentle Coriolis curvature trailing behind orbital motion
+            let spine = center + anti_star * (s_clamped * tail_len) + v_trail * (s_clamped * s_clamped * tail_len * 0.30);
+            let d_axis = length(pw - spine);
+            let w_cone = rad * (0.95 + 1.55 * pow(s_clamped, 0.72));
+            let r_cone = d_axis / max(w_cone, 1e-4);
+            if (r_cone > 2.2) {
+                continue;
+            }
+
+            let dist_planet = length(dp) / max(rad, 1e-4);
+            let limb_mask = smoothstep(0.88, 1.42, dist_planet);
+            let along_fade = smoothstep(0.0, 0.14, s_clamped) * pow(1.0 - s_clamped, 1.65);
+            let radial_fall = exp(-r_cone * r_cone * 2.1);
+
+            let flow_p = vec3<f32>(
+                s_clamped * 4.8 - time * 2.2,
+                dot(pw - spine, v_trail) / max(w_cone, 1e-4) * 2.0,
+                seed * 13.7,
+            );
+            let wisps = 0.58 + 0.62 * fbm3_oct(flow_p, 2);
+            let dens = limb_mask * along_fade * radial_fall * wisps * strength;
+            let ds_t = dt_t / max(tail_len, 1e-4);
+            let col_s = mix(tail_col_base, tail_col_core, exp(-r_cone * r_cone * 3.5) * (1.0 - s_clamped));
+            accum_t += col_s * dens * ds_t * 1.45;
+        }
+
+        let t_perp = length(oc_t + rd * max(-b_t, 0.0)) / max(r_box, 1e-4);
+        accum_t *= smoothstep(1.0, 0.65, t_perp);
+        if (dot(accum_t, accum_t) < 1e-5) {
+            discard;
+        }
+        return vec4<f32>(accum_t, 0.0);
+    }
+
+    // === CASE -1: 3D ORBITING MOON WITH ANALYTIC PLANETARY ECLIPSE SHADOW (kind == 11) ===
+    if (kind > 10.5) {
+        let cam_dist_m = max(length(oc), 0.02);
+        let ang_rad_m = rad / cam_dist_m;
+        let host_center = body.comp.xyz;
+        let host_rad = max(body.comp.w, 1e-4);
+        let comp_code = body.thermal_spin.x;
+
+        // Soft analytic eclipse check from host planet
+        let host_to_star = safe_norm3(-host_center, vec3<f32>(1.0, 0.0, 0.0));
+        let rel_host = center - host_center;
+        let along_h = dot(rel_host, host_to_star);
+        var eclipse_far = 1.0;
+        if (along_h < 0.0) {
+            let perp_h = length(rel_host - host_to_star * along_h) / host_rad;
+            eclipse_far = smoothstep(0.86, 1.14, perp_h);
+        }
+
+        if (ang_rad_m < 0.0024) {
+            // Distant moon: delicate sunlit diamond speck (vanishes smoothly in eclipse!)
+            let g_core = exp(-r_norm * r_norm * 4.2);
+            let m_tint = select(
+                select(vec3<f32>(0.88, 0.86, 0.84), vec3<f32>(1.0, 0.88, 0.44), comp_code > 0.5 && comp_code < 1.5),
+                select(vec3<f32>(0.82, 0.94, 1.05), vec3<f32>(1.0, 0.78, 0.42), comp_code > 2.5),
+                comp_code > 1.5,
+            );
+            let glint_m = m_tint * g_core * (0.12 + 0.68 * eclipse_far);
+            if (dot(glint_m, glint_m) < 1e-5) {
+                discard;
+            }
+            return vec4<f32>(glint_m, 0.0);
+        }
+
+        if (disc < 0.0 || sphere_aa < 0.001) {
+            discard;
+        }
+        let th_m = -b - sqrt(disc);
+        if (th_m <= 0.0) {
+            discard;
+        }
+        let hit_p = ro + rd * th_m;
+        var n = normalize(hit_p - center);
+        let light_dir = normalize(-hit_p);
+        let view_dir = -rd;
+        let ndotv = clamp(dot(n, view_dir), 0.0, 1.0);
+        let fresnel = pow(1.0 - ndotv, 3.0);
+
+        let n_local = rotate_y(n, -spin);
+        let seed_off = vec3<f32>(seed * 27.3, seed * 19.1, seed * 41.9);
+        let octs_m = select(3, 2, ang_rad_m < 0.015);
+        let base_n = fbm3_oct(n_local * 5.2 + seed_off, octs_m);
+        let fine_n = fbm3_oct(n_local * 11.8 - seed_off, 2);
+
+        var albedo = vec3<f32>(0.55, 0.53, 0.50);
+        var emissive = vec3<f32>(0.0);
+        var atmo_col = vec3<f32>(0.0);
+        var atmo_s = 0.0;
+        var spec_s = 0.05;
+
+        if (comp_code > 2.5) {
+            // Hazy Titan-like golden nitrogen-methane moon
+            let lat = n_local.y;
+            let bands = sin(lat * 8.0 + base_n * 2.2) * 0.5 + 0.5;
+            albedo = mix(vec3<f32>(0.76, 0.54, 0.22), vec3<f32>(0.94, 0.78, 0.42), 0.35 + 0.50 * bands);
+            let hood = smoothstep(0.68, 0.94, abs(lat));
+            albedo = mix(albedo, vec3<f32>(0.48, 0.44, 0.36), hood * 0.40);
+            atmo_col = vec3<f32>(0.55, 0.78, 1.0);
+            atmo_s = 0.75;
+        } else if (comp_code > 1.5) {
+            // Europa / Enceladus fractured glacial ice moon with rusty tholin lineae
+            let lineae = pow(1.0 - abs(fbm3_oct(n_local * 8.8 + seed_off, 2) * 2.0 - 1.0), 4.8);
+            albedo = mix(vec3<f32>(0.68, 0.80, 0.92), vec3<f32>(0.94, 0.97, 1.0), smoothstep(0.28, 0.72, base_n));
+            albedo = mix(albedo, vec3<f32>(0.62, 0.38, 0.26), lineae * 0.62);
+            spec_s = 0.28;
+            atmo_col = vec3<f32>(0.62, 0.86, 1.0);
+            atmo_s = 0.22;
+        } else if (comp_code > 0.5) {
+            // Io-like tidally heated sulfur-volcanic moon with glowing calderas!
+            let sulfur = mix(vec3<f32>(0.86, 0.74, 0.24), vec3<f32>(0.95, 0.90, 0.52), smoothstep(0.32, 0.72, base_n));
+            let caldera = smoothstep(0.70, 0.86, fine_n);
+            albedo = mix(sulfur, vec3<f32>(0.44, 0.22, 0.10), caldera * 0.75);
+            let hotspot = smoothstep(0.80, 0.92, fine_n * base_n * 1.45);
+            emissive = vec3<f32>(2.4, 0.65, 0.08) * hotspot * 1.1;
+            atmo_col = vec3<f32>(1.0, 0.76, 0.34);
+            atmo_s = 0.20;
+        } else {
+            // Cratered Lunar / Rocky Moon (bright highlands + dark basalt maria)
+            let maria = smoothstep(0.42, 0.64, base_n);
+            albedo = mix(vec3<f32>(0.24, 0.24, 0.26), vec3<f32>(0.68, 0.66, 0.63), maria) * (0.76 + 0.38 * fine_n);
+            spec_s = 0.05;
+        }
+
+        // Exact per-pixel analytic eclipse shadow cast by host planet!
+        let dp_host = hit_p - host_center;
+        let along_p = dot(dp_host, light_dir);
+        var eclipse = 1.0;
+        if (along_p < 0.0) {
+            let perp_p = length(dp_host - light_dir * along_p) / host_rad;
+            eclipse = smoothstep(0.90, 1.10, perp_p);
+        }
+
+        let ndotl = dot(n, light_dir);
+        let diff = smoothstep(-0.06, 0.94, ndotl) * eclipse;
+        let half_v = normalize(light_dir + view_dir);
+        let spec = pow(max(dot(n, half_v), 0.0), 42.0) * spec_s * max(ndotl, 0.0) * eclipse;
+        let star_tint = mix(vec3<f32>(1.0), scene.star_color_rad.rgb, 0.42);
+        // Subtle planetshine ambient + faint amber eclipse umbra refraction
+        let umbra_tint = mix(vec3<f32>(0.055, 0.022, 0.015), vec3<f32>(0.045), eclipse);
+        var m_col = albedo * (umbra_tint + star_tint * diff * 1.32) + star_tint * spec + emissive;
+        m_col += atmo_col * fresnel * atmo_s * (0.16 + 0.84 * smoothstep(-0.2, 0.6, ndotl) * eclipse);
+        return vec4<f32>(m_col * sphere_aa, sphere_aa);
+    }
 
     // === CASE 0: 3D VOLUMETRIC DOMAIN-WARPED BLACKBODY GIANT-IMPACT PLUME (kind == 10) ===
     // Renders: (1) brief 6500 K blue-white contact flash + 4-point diffraction sparkle,
@@ -342,10 +549,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(accum, dust_alpha);
     }
 
-    // === CASE 1: CENTRAL PROTOSTAR / YOUNG SUN (kind == 9) ===
+    // === CASE 1: CENTRAL PROTOSTAR / YOUNG SUN & PASSING FLYBY STAR (kind == 9) ===
     if (kind > 8.5) {
-        let star_rgb = scene.star_color_rad.rgb;
-        let flare = 1.0 + scene.star_and_hz.y * 0.45;
+        let is_flyby = selected > 0.5;
+        let star_rgb = select(scene.star_color_rad.rgb, body.comp.rgb, is_flyby);
+        let flare = select(1.0 + scene.star_and_hz.y * 0.45, 1.08, is_flyby);
 
         // Pure-additive radial corona + animated streamers + subtle 4-point JWST/Hubble diffraction glints!
         let sx = dot(p_closest, scene.camera_right.xyz) / max(rad, 1e-5);
@@ -418,11 +626,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
-    // Analytic planetary ring / PDS 70c circumplanetary accretion sub-disk intersection
+    // Analytic planetary ring / PDS 70c circumplanetary accretion sub-disk / molten post-impact synestia ring!
     var hit_ring = false;
     var t_ring = 1e9;
     var ring_premul = vec4<f32>(0.0);
-    if (ring_s > 0.05) {
+    let abs_ring_s = abs(ring_s);
+    let is_synestia_ring = ring_s < -0.05;
+    if (abs_ring_s > 0.05) {
         let ring_n = normalize(rotate_x(vec3<f32>(0.0, 1.0, 0.0), tilt + 0.24));
         let denom = dot(rd, ring_n);
         if (abs(denom) > 1e-4) {
@@ -431,8 +641,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 let rp = (ro + rd * tr) - center;
                 let r_ring = length(rp) / max(rad, 1e-5);
                 let cpd_t = smoothstep(0.10, 0.36, gas);
-                let r_outer = mix(2.45, 3.05, cpd_t);
-                if (r_ring > 1.24 && r_ring < r_outer) {
+                let r_outer = select(mix(2.45, 3.05, cpd_t), 2.68, is_synestia_ring);
+                if (r_ring > 1.22 && r_ring < r_outer) {
                     hit_ring = true;
                     t_ring = tr;
 
@@ -445,40 +655,55 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                         shadow = smoothstep(0.88, 1.12, perp);
                     }
 
-                    // 1. Cold icy Cassini-division Saturnian rings (Epoch IV-V): C-ring, bright B-ring,
-                    //    Cassini Division (1.88 r), textured A-ring & Encke Gap (2.24 r)
-                    let bands = 0.56 + 0.44 * sin(r_ring * 48.0 + seed * 15.0) * cos(r_ring * 21.0);
-                    let micro_r = 0.84 + 0.16 * sin(r_ring * 135.0 + seed * 31.0);
-                    let c_ring = mix(0.32, 1.0, smoothstep(1.42, 1.54, r_ring));
-                    let cassini = 1.0 - 0.88 * exp(-pow((r_ring - 1.88) / 0.056, 2.0));
-                    let encke = 1.0 - 0.62 * exp(-pow((r_ring - 2.24) / 0.022, 2.0));
-                    let icy_fade = smoothstep(1.26, 1.38, r_ring) * smoothstep(2.45, 2.28, r_ring);
-                    let cos_ring = dot(normalize(center), -rd);
-                    let ring_scatter = 0.58 + 0.76 * hg_phase(cos_ring, 0.46);
-                    let b_ring_warm = smoothstep(1.50, 1.82, r_ring) * smoothstep(2.02, 1.84, r_ring);
-                    let base_tint = mix(vec3<f32>(0.78, 0.72, 0.64), vec3<f32>(0.94, 0.84, 0.66), b_ring_warm);
-                    let icy_tint = select(
-                        base_tint,
-                        vec3<f32>(0.58, 0.84, 1.00),
-                        kind > 6.5 && kind < 7.5,
-                    );
-                    let icy_alpha = clamp(bands * micro_r * c_ring * cassini * encke * icy_fade * ring_s * 0.78, 0.0, 0.86);
-                    let icy_col = icy_tint * ring_scatter * (0.10 + 0.98 * shadow);
+                    if (is_synestia_ring) {
+                        // Incandescent post-giant-impact Roche-limit molten silicate & vapor debris ring!
+                        let r_ang = atan2(rp.z, rp.x);
+                        let shear = 0.52 + 0.48 * sin(r_ang * 3.0 + time * 2.1 - r_ring * 7.5 + seed * 14.0);
+                        let fine_arc = 0.65 + 0.35 * sin(r_ring * 32.0 - r_ang * 2.0 + seed * 7.0);
+                        let syn_fade = smoothstep(1.22, 1.38, r_ring) * exp(-(r_ring - 1.22) * 1.45)
+                            * smoothstep(2.68, 2.25, r_ring);
+                        let roche_t = clamp(1.0 - (r_ring - 1.25) / 1.25, 0.0, 1.0);
+                        let molten_col = impact_blackbody(0.24 + 0.56 * roche_t * shear);
+                        let dust_cool = vec3<f32>(0.55, 0.34, 0.22) * (0.25 + 0.75 * shadow);
+                        let syn_col = mix(dust_cool, molten_col, clamp(0.35 + 0.65 * roche_t, 0.0, 1.0));
+                        let syn_a = clamp(syn_fade * shear * fine_arc * abs_ring_s * 0.72, 0.0, 0.78);
+                        ring_premul = vec4<f32>(syn_col * syn_a, syn_a * 0.42);
+                    } else {
+                        // 1. Cold icy Cassini-division Saturnian rings (Epoch IV-V): C-ring, bright B-ring,
+                        //    Cassini Division (1.88 r), textured A-ring & Encke Gap (2.24 r)
+                        let bands = 0.56 + 0.44 * sin(r_ring * 48.0 + seed * 15.0) * cos(r_ring * 21.0);
+                        let micro_r = 0.84 + 0.16 * sin(r_ring * 135.0 + seed * 31.0);
+                        let c_ring = mix(0.32, 1.0, smoothstep(1.42, 1.54, r_ring));
+                        let cassini = 1.0 - 0.88 * exp(-pow((r_ring - 1.88) / 0.056, 2.0));
+                        let encke = 1.0 - 0.62 * exp(-pow((r_ring - 2.24) / 0.022, 2.0));
+                        let icy_fade = smoothstep(1.26, 1.38, r_ring) * smoothstep(2.45, 2.28, r_ring);
+                        let cos_ring = dot(normalize(center), -rd);
+                        let ring_scatter = 0.58 + 0.76 * hg_phase(cos_ring, 0.46);
+                        let b_ring_warm = smoothstep(1.50, 1.82, r_ring) * smoothstep(2.02, 1.84, r_ring);
+                        let base_tint = mix(vec3<f32>(0.78, 0.72, 0.64), vec3<f32>(0.94, 0.84, 0.66), b_ring_warm);
+                        let icy_tint = select(
+                            base_tint,
+                            vec3<f32>(0.58, 0.84, 1.00),
+                            kind > 6.5 && kind < 7.5,
+                        );
+                        let icy_alpha = clamp(bands * micro_r * c_ring * cassini * encke * icy_fade * abs_ring_s * 0.78, 0.0, 0.86);
+                        let icy_col = icy_tint * ring_scatter * (0.10 + 0.98 * shadow);
 
-                    // 2. Warm luminous spiral PDS 70c circumplanetary accretion sub-disk (Epoch II-III!)
-                    let r_ang = atan2(rp.z, rp.x);
-                    let spiral = 0.58 + 0.42 * sin(r_ang * 2.0 + time * 1.4 - r_ring * 5.2 + seed * 9.0);
-                    let cpd_fade = smoothstep(1.24, 1.45, r_ring) * exp(-(r_ring - 1.24) * 1.35)
-                        * smoothstep(3.05, 2.55, r_ring);
-                    let inner_glow = smoothstep(2.1, 1.28, r_ring);
-                    let cpd_col = mix(vec3<f32>(0.92, 0.46, 0.18), vec3<f32>(1.85, 1.08, 0.48), inner_glow)
-                        * spiral * (0.35 + 0.65 * shadow);
-                    let cpd_alpha = clamp(cpd_fade * spiral * ring_s * 0.58, 0.0, 0.72);
+                        // 2. Warm luminous spiral PDS 70c circumplanetary accretion sub-disk (Epoch II-III!)
+                        let r_ang = atan2(rp.z, rp.x);
+                        let spiral = 0.58 + 0.42 * sin(r_ang * 2.0 + time * 1.4 - r_ring * 5.2 + seed * 9.0);
+                        let cpd_fade = smoothstep(1.24, 1.45, r_ring) * exp(-(r_ring - 1.24) * 1.35)
+                            * smoothstep(3.05, 2.55, r_ring);
+                        let inner_glow = smoothstep(2.1, 1.28, r_ring);
+                        let cpd_col = mix(vec3<f32>(0.92, 0.46, 0.18), vec3<f32>(1.85, 1.08, 0.48), inner_glow)
+                            * spiral * (0.35 + 0.65 * shadow);
+                        let cpd_alpha = clamp(cpd_fade * spiral * abs_ring_s * 0.58, 0.0, 0.72);
 
-                    let final_r_col = mix(icy_col, cpd_col, cpd_t);
-                    let final_r_a = mix(icy_alpha, cpd_alpha, cpd_t);
-                    // Sub-disk blends partially additive so it glows warmly inside dark ALMA gaps
-                    ring_premul = vec4<f32>(final_r_col * final_r_a, final_r_a * mix(1.0, 0.55, cpd_t));
+                        let final_r_col = mix(icy_col, cpd_col, cpd_t);
+                        let final_r_a = mix(icy_alpha, cpd_alpha, cpd_t);
+                        // Sub-disk blends partially additive so it glows warmly inside dark ALMA gaps
+                        ring_premul = vec4<f32>(final_r_col * final_r_a, final_r_a * mix(1.0, 0.55, cpd_t));
+                    }
                 }
             }
         }
