@@ -1,4 +1,5 @@
-// Procedural deep-space observatory starfield + subtle dark molecular-cloud nebula backdrop.
+// Deep obsidian space backdrop matching Galacto's velvet-black cosmos,
+// whispered Barnard-rifted Milky Way (guarded by band early-out), and sphere-projected spectral starfield.
 
 struct SceneUniforms {
     view_proj: mat4x4<f32>,
@@ -13,7 +14,7 @@ struct SceneUniforms {
     star_color_rad: vec4<f32>,
     // x = star_luminosity, y = star_flare, z = hz_inner, w = hz_outer
     star_and_hz: vec4<f32>,
-    // x = show_nebula, y = show_snow_line, z = show_hz, w = body_count
+    // x = show_nebula, y = r_in_au, z = r_out_au, w = giant_wake_count
     flags: vec4<f32>,
 };
 
@@ -44,8 +45,8 @@ fn hash31(p: vec3<f32>) -> f32 {
     return fract((q.x + q.y) * q.z);
 }
 
-fn hash33(p: vec3<f32>) -> vec3<f32> {
-    var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+fn hash23(p: vec2<f32>) -> vec3<f32> {
+    var q = fract(vec3<f32>(p.xyx) * vec3<f32>(0.1031, 0.1030, 0.0973));
     q += dot(q, q.yxz + 33.33);
     return fract((q.xxy + q.yxx) * q.zyx);
 }
@@ -64,13 +65,11 @@ fn value_noise(p: vec3<f32>) -> f32 {
     let n011 = hash31(i + vec3<f32>(0.0, 1.0, 1.0));
     let n111 = hash31(i + vec3<f32>(1.0, 1.0, 1.0));
 
-    let nx00 = mix(n000, n100, u.x);
-    let nx10 = mix(n010, n110, u.x);
-    let nx01 = mix(n001, n101, u.x);
-    let nx11 = mix(n011, n111, u.x);
-    let nxy0 = mix(nx00, nx10, u.y);
-    let nxy1 = mix(nx01, nx11, u.y);
-    return mix(nxy0, nxy1, u.z);
+    return mix(
+        mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+        mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
+        u.z,
+    );
 }
 
 fn fbm(p_in: vec3<f32>) -> f32 {
@@ -85,28 +84,38 @@ fn fbm(p_in: vec3<f32>) -> f32 {
     return sum;
 }
 
-fn star_layer(dir: vec3<f32>, scale: f32, density_cut: f32) -> vec3<f32> {
-    let p = dir * scale;
+// Octahedral sphere mapping avoids cubic-voxel star clipping & seams at any view angle!
+fn oct_encode(d: vec3<f32>) -> vec2<f32> {
+    let l1 = abs(d.x) + abs(d.y) + abs(d.z);
+    var p = d.xy / max(l1, 1e-5);
+    if (d.z < 0.0) {
+        let sx = select(-1.0, 1.0, p.x >= 0.0);
+        let sy = select(-1.0, 1.0, p.y >= 0.0);
+        p = (1.0 - abs(p.yx)) * vec2<f32>(sx, sy);
+    }
+    return p;
+}
+
+fn star_layer_oct(uv: vec2<f32>, scale: f32, density_cut: f32, boost: f32) -> vec3<f32> {
+    let p = uv * scale;
     let cell = floor(p);
     let f = fract(p) - 0.5;
-    let rnd = hash33(cell);
+    let rnd = hash23(cell);
     if (rnd.x < density_cut) {
         return vec3<f32>(0.0);
     }
-    let offset = (rnd - 0.5) * 0.65;
+    let offset = (rnd.yz - 0.5) * 0.62;
     let d = length(f - offset);
-    let radius = mix(0.015, 0.058, pow(rnd.y, 2.6));
-    let core = smoothstep(radius, 0.0, d);
-    let halo = exp(-d * 18.0) * 0.25;
-    let intensity = (core * core + halo) * mix(0.22, 1.25, pow(rnd.z, 3.0));
+    let radius = mix(0.025, 0.095, pow(rnd.y, 3.0));
+    let core = exp(-(d * d) / max(radius * radius * 0.25, 1e-5));
+    let halo = exp(-d * 18.0) * 0.16;
+    let mag = pow(rnd.z, 3.6) * boost;
 
-    // Realistic stellar color tint (O/B blue-white -> G warm white -> K/M amber)
-    let tint = mix(
-        vec3<f32>(0.68, 0.82, 1.0),
-        vec3<f32>(1.0, 0.78, 0.55),
-        rnd.y,
-    );
-    return tint * intensity;
+    // Realistic stellar O/B/A/G/K/M spectral tint
+    let blue_white = vec3<f32>(0.62, 0.80, 1.0);
+    let warm_gold = vec3<f32>(1.0, 0.78, 0.54);
+    let tint = mix(blue_white, warm_gold, rnd.y);
+    return tint * (core + halo) * mag;
 }
 
 @fragment
@@ -115,22 +124,24 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let world_far = far_clip.xyz / far_clip.w;
     let dir = normalize(world_far - scene.camera_pos.xyz);
 
-    // Subtle deep-space obsidian-navy base
-    var col = vec3<f32>(0.0022, 0.0032, 0.0062);
+    // True deep obsidian void (stays ~4-9/255 in sRGB after AgX — pure Galacto contrast!)
+    var col = vec3<f32>(0.00028, 0.00042, 0.00088);
 
-    // Tilted galactic Milky Way dust band + faint parent molecular cloud glow
+    // Whispered dark-rifted Milky Way band (guarded by early-out to save ~70% of sky ALU!)
     let gal_plane = abs(dot(dir, normalize(vec3<f32>(0.24, 0.91, -0.34))));
-    let band = exp(-gal_plane * 5.2);
-    let cloud = fbm(dir * 3.8 + vec3<f32>(1.4, -0.7, 2.3));
-    let dust_lane = smoothstep(0.38, 0.72, fbm(dir * 7.5 + vec3<f32>(4.1, 2.0, -3.2)));
+    let band = exp(-gal_plane * 6.2);
+    if (band > 0.015) {
+        let cloud = fbm(dir * 3.8 + vec3<f32>(1.4, -0.7, 2.3));
+        let dust_lane = smoothstep(0.34, 0.70, fbm(dir * 7.8 + vec3<f32>(4.1, 2.0, -3.2)));
+        let mw_glow = vec3<f32>(0.0024, 0.0038, 0.0076) * band * cloud * (1.0 - 0.82 * dust_lane);
+        let warm_core = vec3<f32>(0.0032, 0.0020, 0.0014) * band * pow(cloud, 2.6) * (1.0 - 0.85 * dust_lane);
+        col += mw_glow + warm_core;
+    }
 
-    let mw_glow = vec3<f32>(0.014, 0.022, 0.042) * band * cloud * (1.0 - 0.55 * dust_lane);
-    let warm_neb = vec3<f32>(0.024, 0.014, 0.012) * band * pow(cloud, 2.2) * (0.4 + 0.6 * scene.time_and_disk.z);
-    col += mw_glow + warm_neb;
-
-    // Two crisp starfield scales
-    col += star_layer(dir, 145.0, 0.968);
-    col += star_layer(dir, 285.0, 0.978) * 0.65;
+    // Crisp multi-scale octahedral starfield (fine field + rare spectral hero stars)
+    let oct_uv = oct_encode(dir);
+    col += star_layer_oct(oct_uv, 165.0, 0.955, 0.85);
+    col += star_layer_oct(oct_uv + vec2<f32>(17.3, 9.1), 82.0, 0.986, 1.65);
 
     return vec4<f32>(col, 1.0);
 }

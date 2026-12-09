@@ -1,7 +1,8 @@
 // HDR post-processing pipeline:
-// 1. Bright-pass extraction with soft knee
-// 2. Separable 9-tap Gaussian bloom blur (horizontal + vertical at 1/4 res)
-// 3. ACES Filmic tonemapping + subtle vignette + sRGB output
+// 1. Half-res volumetric nebula premultiplied upsample onto HDR scene (`fs_nebula_upsample`)
+// 2. 4-tap Karis-averaged box downsample & high-threshold bright-pass (`fs_bright`) — zero fireflies!
+// 3. Separable 9-tap Gaussian blur (`fs_blur_h`, `fs_blur_v`) across 3 progressive mip scales (1/2, 1/4, 1/8)
+// 4. Multi-scale bloom combine + color-preserving AgX filmic tonemapping + 1/255 IGN dithering (`fs_composite`)
 
 struct PostParams {
     // x = texel_w, y = texel_h, z = bloom_strength, w = encode_srgb (1.0 or 0.0)
@@ -12,7 +13,9 @@ struct PostParams {
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var<uniform> post: PostParams;
 
-@group(1) @binding(0) var tex_bloom: texture_2d<f32>;
+@group(1) @binding(0) var tex_bloom_half: texture_2d<f32>;
+@group(1) @binding(1) var tex_bloom_quarter: texture_2d<f32>;
+@group(1) @binding(2) var tex_bloom_eighth: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -33,18 +36,56 @@ fn vs_full(@builtin(vertex_index) vi: u32) -> VsOut {
     return out;
 }
 
+// Bilinearly composite half-res premultiplied volumetric nebula onto full-res HDR scene
 @fragment
-fn fs_bright(in: VsOut) -> @location(0) vec4<f32> {
-    let c = textureSample(tex_in, samp, in.uv).rgb;
-    let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
-    // Soft-knee bright threshold keeps subtle nebula intact while giving star, inner rim & impacts rich glow
-    let threshold = 0.72;
-    let knee = 0.45;
-    let soft = clamp(luma - threshold + knee, 0.0, 2.0 * knee);
-    let contrib = max(luma - threshold, (soft * soft) / (4.0 * knee + 1e-5)) / max(luma, 1e-4);
-    return vec4<f32>(c * clamp(contrib, 0.0, 1.6), 1.0);
+fn fs_nebula_upsample(in: VsOut) -> @location(0) vec4<f32> {
+    return textureSample(tex_in, samp, in.uv);
 }
 
+fn luma(c: vec3<f32>) -> f32 {
+    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+fn karis_weight(c: vec3<f32>) -> f32 {
+    return 1.0 / (1.0 + luma(max(c, vec3<f32>(0.0))));
+}
+
+// 4-tap Karis-averaged box downsample + clean high bright-pass threshold (1.05, knee 0.32)
+// Only genuine luminous cores (star, sublimation rim, magma, impacts, dense particle streams) bloom!
+@fragment
+fn fs_bright(in: VsOut) -> @location(0) vec4<f32> {
+    let d = vec2<f32>(post.params.x, post.params.y) * 0.5;
+    let c0 = textureSample(tex_in, samp, in.uv + vec2<f32>(-d.x, -d.y)).rgb;
+    let c1 = textureSample(tex_in, samp, in.uv + vec2<f32>(d.x, -d.y)).rgb;
+    let c2 = textureSample(tex_in, samp, in.uv + vec2<f32>(-d.x, d.y)).rgb;
+    let c3 = textureSample(tex_in, samp, in.uv + vec2<f32>(d.x, d.y)).rgb;
+
+    let w0 = karis_weight(c0);
+    let w1 = karis_weight(c1);
+    let w2 = karis_weight(c2);
+    let w3 = karis_weight(c3);
+    let c = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3) / max(w0 + w1 + w2 + w3, 1e-4);
+
+    let y = luma(c);
+    let threshold = 1.05;
+    let knee = 0.32;
+    let soft = clamp(y - threshold + knee, 0.0, 2.0 * knee);
+    let contrib = max(y - threshold, (soft * soft) / (4.0 * knee + 1e-5)) / max(y, 1e-4);
+    return vec4<f32>(c * clamp(contrib, 0.0, 1.5), 1.0);
+}
+
+// Clean 4-tap box downsample between progressive bloom pyramid levels
+@fragment
+fn fs_downsample(in: VsOut) -> @location(0) vec4<f32> {
+    let d = vec2<f32>(post.params.x, post.params.y) * 0.5;
+    let c0 = textureSample(tex_in, samp, in.uv + vec2<f32>(-d.x, -d.y)).rgb;
+    let c1 = textureSample(tex_in, samp, in.uv + vec2<f32>(d.x, -d.y)).rgb;
+    let c2 = textureSample(tex_in, samp, in.uv + vec2<f32>(-d.x, d.y)).rgb;
+    let c3 = textureSample(tex_in, samp, in.uv + vec2<f32>(d.x, d.y)).rgb;
+    return vec4<f32>((c0 + c1 + c2 + c3) * 0.25, 1.0);
+}
+
+// Tight Galacto-style 9-tap separable Gaussian (1..4 texel stride per pyramid level)
 fn gaussian_blur(uv: vec2<f32>, dir: vec2<f32>) -> vec3<f32> {
     let w0 = 0.22702703;
     let w1 = 0.19459459;
@@ -53,36 +94,60 @@ fn gaussian_blur(uv: vec2<f32>, dir: vec2<f32>) -> vec3<f32> {
     let w4 = 0.01621622;
 
     var sum = textureSample(tex_in, samp, uv).rgb * w0;
-    sum += textureSample(tex_in, samp, uv + dir * 1.4).rgb * w1;
-    sum += textureSample(tex_in, samp, uv - dir * 1.4).rgb * w1;
-    sum += textureSample(tex_in, samp, uv + dir * 3.1).rgb * w2;
-    sum += textureSample(tex_in, samp, uv - dir * 3.1).rgb * w2;
-    sum += textureSample(tex_in, samp, uv + dir * 5.2).rgb * w3;
-    sum += textureSample(tex_in, samp, uv - dir * 5.2).rgb * w3;
-    sum += textureSample(tex_in, samp, uv + dir * 7.6).rgb * w4;
-    sum += textureSample(tex_in, samp, uv - dir * 7.6).rgb * w4;
+    sum += textureSample(tex_in, samp, uv + dir * 1.0).rgb * w1;
+    sum += textureSample(tex_in, samp, uv - dir * 1.0).rgb * w1;
+    sum += textureSample(tex_in, samp, uv + dir * 2.0).rgb * w2;
+    sum += textureSample(tex_in, samp, uv - dir * 2.0).rgb * w2;
+    sum += textureSample(tex_in, samp, uv + dir * 3.0).rgb * w3;
+    sum += textureSample(tex_in, samp, uv - dir * 3.0).rgb * w3;
+    sum += textureSample(tex_in, samp, uv + dir * 4.0).rgb * w4;
+    sum += textureSample(tex_in, samp, uv - dir * 4.0).rgb * w4;
     return sum;
 }
 
 @fragment
 fn fs_blur_h(in: VsOut) -> @location(0) vec4<f32> {
-    let col = gaussian_blur(in.uv, vec2<f32>(post.params.x, 0.0));
-    return vec4<f32>(col, 1.0);
+    return vec4<f32>(gaussian_blur(in.uv, vec2<f32>(post.params.x, 0.0)), 1.0);
 }
 
 @fragment
 fn fs_blur_v(in: VsOut) -> @location(0) vec4<f32> {
-    let col = gaussian_blur(in.uv, vec2<f32>(0.0, post.params.y));
-    return vec4<f32>(col, 1.0);
+    return vec4<f32>(gaussian_blur(in.uv, vec2<f32>(0.0, post.params.y)), 1.0);
 }
 
-fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
-    let a = 2.51;
-    let b = 0.03;
-    let c = 2.43;
-    let d = 0.59;
-    let e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+// Color-preserving AgX Filmic Tonemap (Troy Sobotka / Blender AgX approximation):
+// Preserves blazing copper-gold and velvet sapphire saturation cleanly up into white highlights!
+fn agx_default_contrast(x: vec3<f32>) -> vec3<f32> {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 15.5 * x4 * x2
+        - 40.14 * x4 * x
+        + 31.96 * x4
+        - 6.868 * x2 * x
+        + 0.4298 * x2
+        + 0.1191 * x
+        - 0.00232;
+}
+
+fn agx_tonemap(val: vec3<f32>) -> vec3<f32> {
+    let agx_mat = mat3x3<f32>(
+        vec3<f32>(0.84247906, 0.04232824, 0.04237565),
+        vec3<f32>(0.07843360, 0.87846864, 0.07843360),
+        vec3<f32>(0.07922375, 0.07916613, 0.87914297),
+    );
+    let agx_mat_inv = mat3x3<f32>(
+        vec3<f32>(1.19687900, -0.05289685, -0.05297163),
+        vec3<f32>(-0.09802088, 1.15190313, -0.09804345),
+        vec3<f32>(-0.09902974, -0.09896118, 1.15107367),
+    );
+    var v = agx_mat * max(val, vec3<f32>(1e-6));
+    let min_ev = -12.47393;
+    let max_ev = 4.026069;
+    v = clamp(log2(v), vec3<f32>(min_ev), vec3<f32>(max_ev));
+    v = (v - min_ev) / (max_ev - min_ev);
+    v = agx_default_contrast(v);
+    v = agx_mat_inv * v;
+    return clamp(pow(max(v, vec3<f32>(0.0)), vec3<f32>(2.2)), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
@@ -91,24 +156,34 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3<f32>(0.0031308));
 }
 
+fn ign(pixel: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
+}
+
 @fragment
 fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
     let hdr = textureSample(tex_in, samp, in.uv).rgb;
-    let bloom = textureSample(tex_bloom, samp, in.uv).rgb;
+    let b_half = textureSample(tex_bloom_half, samp, in.uv).rgb;
+    let b_quarter = textureSample(tex_bloom_quarter, samp, in.uv).rgb;
+    let b_eighth = textureSample(tex_bloom_eighth, samp, in.uv).rgb;
 
+    // Multi-scale bloom: tight crisp core + airy optical lens glow, zero muddy veil!
+    let bloom = b_half * 0.48 + b_quarter * 0.34 + b_eighth * 0.18;
     var col = hdr + bloom * post.params.z;
 
-    // Very subtle observatory vignette so the central system pops cleanly
+    // Gentle deep-space vignette
     let centered = in.uv * 2.0 - 1.0;
-    let vig = 1.0 - 0.16 * dot(centered, centered);
-    col *= max(vig, 0.72);
+    let vig = 1.0 - 0.14 * dot(centered, centered);
+    col *= max(vig, 0.76);
 
-    // ACES Filmic tonemapping
-    col = aces_filmic(col * 1.08);
+    col = agx_tonemap(col * 1.15);
 
     if (post.params.w > 0.5) {
         col = linear_to_srgb(col);
     }
+
+    // 1/255 Interleaved Gradient Noise dither eliminates 8-bit dark-nebula banding!
+    col = clamp(col + (ign(in.pos.xy) - 0.5) / 255.0, vec3<f32>(0.0), vec3<f32>(1.0));
 
     return vec4<f32>(col, 1.0);
 }

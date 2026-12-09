@@ -1,325 +1,390 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Accreto — Real-Time Solar System Formation</title>
-  <meta name="description" content="Real-time 3D astrophysics simulation of solar system formation in Rust, WebAssembly, and WebGPU — protoplanetary collapse, pebble accretion, core accretion, disk gap carving, migration, and giant impacts.">
-  <meta name="theme-color" content="#05070d">
-  <meta property="og:title" content="Accreto — Real-Time Solar System Formation">
-  <meta property="og:description" content="Watch a solar system form in real time in Rust, WebAssembly, and WebGPU: snow line migration, pebble accretion, runaway gas capture, ALMA disk gaps, and molten giant impacts.">
-  <meta property="og:type" content="website">
-  <meta property="og:url" content="https://accreto.tre.systems/">
-  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
-  <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./styles.css">
-</head>
-<body>
-  <a href="#viewport-canvas" class="skip-link visually-hidden">Skip to simulation viewport</a>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Accreto — Real-Time Solar System Formation</title>
+    <meta
+      name="description"
+      content="Real-time 3D solar system formation simulator in Rust, WebAssembly, and WebGPU: 1D viscous disk evolution, pebble accretion, runaway gas capture, Kanagawa gaps, emergent migration, and giant impacts."
+    />
+    <link rel="canonical" href="https://accreto.tre.systems/" />
 
-  <main class="stage">
+    <!-- Open Graph / Twitter Card -->
+    <meta property="og:title" content="Accreto — Real-Time Solar System Formation" />
+    <meta
+      property="og:description"
+      content="Watch a solar system emerge from a turbulent protoplanetary disk in real time — pure Rust, WebAssembly, and WebGPU."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://accreto.tre.systems/" />
+    <meta property="og:image" content="https://accreto.tre.systems/og-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Accreto: a glowing protoplanetary nebula with ALMA ring gaps and newly formed planets in deep space."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Accreto — Real-Time Solar System Formation" />
+    <meta
+      name="twitter:description"
+      content="Real-time 3D solar system formation from dust, pebbles, and gas — Rust, WebAssembly, and WebGPU."
+    />
+    <meta name="twitter:image" content="https://accreto.tre.systems/og-card.png" />
+
+    <meta name="theme-color" content="#000000" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <h1 class="visually-hidden">Accreto — Real-Time Solar System Formation</h1>
+
+    <!-- WebGPU simulation canvas (100% unobstructed viewport) -->
     <canvas
-      id="viewport-canvas"
+      id="gpu-canvas"
       tabindex="0"
-      aria-label="Interactive 3D solar system formation simulation. Drag to orbit, scroll to zoom, click any planet to inspect and follow, press Space to pause."
+      aria-label="Interactive 3D solar system formation canvas. Drag to orbit, scroll or pinch to zoom, click a planet to inspect, arrow keys to orbit."
     ></canvas>
 
-    <!-- Non-blocking WebGPU fallback / boot error notice (hidden unless needed) -->
+    <!-- Minimal boot indicator (fades away on first rendered frame) -->
+    <div id="loading" class="loading" aria-live="polite">
+      <div class="loader" aria-hidden="true"></div>
+      <p>Initializing protoplanetary disk…</p>
+    </div>
+
+    <!-- WebGPU unavailable / device-lost overlay -->
     <section id="error-banner" class="error-banner" role="alert" hidden>
-      <h1 class="error-title">WebGPU Required</h1>
+      <h2 id="error-title">WebGPU unavailable</h2>
       <p id="error-message">
-        Accreto runs GPU-accelerated protoplanetary physics and volumetric WebGPU shaders directly in your browser.
-        Please open this page in Chrome, Edge, or Safari 26+ with WebGPU enabled.
+        Accreto computes 60,000+ disk particles and volumetric radiative scattering directly on your GPU
+        via WebGPU.
       </p>
+      <ul id="error-hints">
+        <li><strong>Chrome / Edge:</strong> current desktop releases support WebGPU by default.</li>
+        <li><strong>Safari:</strong> macOS Sonoma+ and iOS 18+ Safari support WebGPU.</li>
+        <li><strong>Firefox:</strong> supported on current releases across most platforms.</li>
+      </ul>
+      <div class="error-actions">
+        <button id="error-reload" type="button" class="action-pill">Reload simulator</button>
+        <a class="doclink" href="/physics">Read the physics</a>
+      </div>
+      <pre id="error-details" hidden></pre>
     </section>
 
-    <!-- Top-left compact Observatory Telemetry HUD -->
-    <header class="hud-telemetry" aria-label="System telemetry">
-      <div class="brand-row">
-        <h1 class="brand-title">Accreto</h1>
-        <span id="epoch-badge" class="epoch-badge">
-          <span class="epoch-dot" aria-hidden="true"></span>
-          <span id="epoch-label">I · Protostellar Disk</span>
+    <!-- Ephemeral top-center confirmation toast (keyboard toggles / scenario reset) -->
+    <div id="status-toast" role="status" aria-live="polite" hidden></div>
+
+    <!-- Optional top-right epoch clock stamp (OFF by default; toggled via Clock switch) -->
+    <aside id="epoch-stamp" class="glass-card" aria-label="Simulation age and epoch" hidden>
+      <span id="stamp-dot" class="epoch-dot" aria-hidden="true"></span>
+      <span id="stamp-epoch">Epoch I · Early Disk</span>
+      <span class="stamp-sep" aria-hidden="true">·</span>
+      <span id="stamp-age" class="tabular">0.00 Myr</span>
+      <span class="stamp-sep" aria-hidden="true">·</span>
+      <span id="stamp-gas" class="tabular">100% gas</span>
+    </aside>
+
+    <!-- Pointer-reveal corner cog + collapsible translucent glass settings drawer -->
+    <div id="controls" class="controls collapsed chrome-hidden">
+      <button
+        id="controls-toggle"
+        type="button"
+        aria-expanded="false"
+        aria-controls="controls-body"
+        aria-label="Toggle controls"
+        title="Show controls (drag to move)"
+      >
+        <span class="controls-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+            <path
+              d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.21.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"
+            />
+          </svg>
         </span>
-      </div>
-      <p id="epoch-summary" class="epoch-summary">
-        Bipolar T-Tauri jets &amp; condensing nebula establishing the water frost line.
-      </p>
-      <dl class="metrics-grid">
-        <div class="metric">
-          <dt>Age</dt>
-          <dd id="metric-age">0.00 Myr</dd>
-        </div>
-        <div class="metric">
-          <dt>Gas Disk</dt>
-          <dd id="metric-gas">100%</dd>
-        </div>
-        <div class="metric">
-          <dt>Snow Line</dt>
-          <dd id="metric-snow">3.2 AU</dd>
-        </div>
-        <div class="metric">
-          <dt>Planets</dt>
-          <dd id="metric-planets">0</dd>
-        </div>
-        <div class="metric">
-          <dt>Impacts</dt>
-          <dd id="metric-impacts">0</dd>
-        </div>
-      </dl>
-    </header>
+      </button>
 
-    <!-- Bottom-left toggleable Live Mass vs. Semi-Major Axis Log-Log Diagram -->
-    <aside id="chart-card" class="chart-card" aria-label="Mass versus orbital distance diagram">
-      <div class="card-header">
-        <h2 class="card-title">Mass vs. Distance</h2>
-        <span class="card-subtitle">Click a body to follow</span>
-      </div>
-      <canvas id="chart-canvas" width="320" height="190" aria-label="Log-log plot of planet mass in Earth masses versus semi-major axis in AU"></canvas>
-      <div class="chart-legend" aria-hidden="true">
-        <span><i class="swatch swatch-rock"></i>Rocky</span>
-        <span><i class="swatch swatch-magma"></i>Magma</span>
-        <span><i class="swatch swatch-ocean"></i>Ocean</span>
-        <span><i class="swatch swatch-ice"></i>Ice Giant</span>
-        <span><i class="swatch swatch-gas"></i>Gas Giant</span>
-      </div>
-    </aside>
-
-    <!-- Interactive Selected Planet Inspector (appears on click) -->
-    <aside id="inspector-card" class="inspector-card" aria-label="Selected planet telemetry" hidden>
-      <div class="inspector-head">
-        <div>
-          <h2 id="insp-name" class="insp-name">Accreto b</h2>
-          <div class="insp-badges">
-            <span id="insp-kind" class="insp-kind">Gas Giant</span>
-            <span id="insp-hz" class="insp-hz" hidden>Habitable Zone</span>
-          </div>
+      <div id="controls-body" role="region" aria-label="Simulation controls">
+        <!-- 1-line live system pulse -->
+        <div class="system-pulse" aria-live="off">
+          <span id="pulse-dot" class="epoch-dot" aria-hidden="true"></span>
+          <span id="pulse-epoch" class="pulse-epoch">I · Early Disk</span>
+          <span class="pulse-metrics tabular">
+            <span id="pulse-age">0.0 Myr</span> ·
+            <span id="pulse-gas">100%</span> ·
+            <span id="pulse-planets">0</span> pl ·
+            <span id="pulse-impacts">0</span> imp
+          </span>
         </div>
-        <button type="button" id="insp-close" class="icon-btn" aria-label="Close planet inspector">
-          <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16">
-            <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-          </svg>
-        </button>
-      </div>
-      <dl class="insp-grid">
-        <div><dt>Mass</dt><dd id="insp-mass">—</dd></div>
-        <div><dt>Radius</dt><dd id="insp-radius">—</dd></div>
-        <div><dt>Orbit (a)</dt><dd id="insp-a">—</dd></div>
-        <div><dt>Eccentricity</dt><dd id="insp-e">—</dd></div>
-        <div><dt>Surface Temp</dt><dd id="insp-temp">—</dd></div>
-        <div><dt>Impacts</dt><dd id="insp-impacts">—</dd></div>
-      </dl>
-      <div class="comp-section">
-        <div class="comp-bar" role="img" aria-label="Bulk composition breakdown">
-          <span id="comp-iron" class="comp-seg comp-iron"></span>
-          <span id="comp-silicate" class="comp-seg comp-silicate"></span>
-          <span id="comp-water" class="comp-seg comp-water"></span>
-          <span id="comp-gas" class="comp-seg comp-gas"></span>
-        </div>
-        <div id="comp-labels" class="comp-labels"></div>
-      </div>
-    </aside>
 
-    <!-- Collapsible Right Controls Panel -->
-    <aside id="controls-panel" class="controls-panel" aria-label="Astrophysics controls" hidden>
-      <div class="panel-header">
-        <h2 class="panel-title">Astrophysics</h2>
-        <button type="button" id="close-controls" class="icon-btn" aria-label="Close controls panel">
-          <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16">
-            <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-          </svg>
-        </button>
-      </div>
-
-      <div class="panel-scroll">
-        <section class="control-group">
-          <label for="scenario-select" class="field-label">Formation Scenario</label>
-          <select id="scenario-select" class="select-input">
-            <option value="solar-analog">Solar System Analog</option>
+        <!-- Scenario + Restart -->
+        <div class="control">
+          <label for="scenario-select">Scenario</label>
+          <select id="scenario-select">
+            <option value="solar-analog" selected>Solar System Analog</option>
             <option value="compact-super-earths">Compact Super-Earths (M-Dwarf)</option>
             <option value="hot-jupiter">Hot Jupiter Migration</option>
             <option value="heavy-multi-giant">Heavy Metal-Rich Disk</option>
-            <option value="metal-poor-rocky">Metal-Poor Terrestrial Disk</option>
+            <option value="metal-poor-rocky">Metal-Poor Terrestrial</option>
             <option value="grand-tack">Grand Tack Resonance</option>
           </select>
-        </section>
+          <button
+            id="restart-btn"
+            type="button"
+            class="icon-btn"
+            aria-label="Restart scenario"
+            title="Restart scenario (R)"
+          >
+            ↻
+          </button>
+        </div>
 
-        <section class="control-group">
-          <h3 class="group-heading">Nebula &amp; Star Parameters</h3>
+        <!-- Playback + Speed -->
+        <div class="control">
+          <label for="speed-slider">Speed</label>
+          <button
+            id="play-pause-btn"
+            type="button"
+            class="icon-btn"
+            aria-pressed="false"
+            aria-label="Pause simulation"
+            title="Play / Pause (Space)"
+          >
+            ⏸
+          </button>
+          <input
+            id="speed-slider"
+            type="range"
+            min="0"
+            max="100"
+            value="47"
+            step="1"
+          />
+          <span id="speed-readout" class="readout">1.4×</span>
+        </div>
 
-          <div class="slider-row">
-            <div class="slider-head">
-              <label for="slider-star-mass">Stellar Mass</label>
-              <div class="slider-meta">
-                <output id="out-star-mass" for="slider-star-mass">1.00 M☉</output>
-                <button type="button" class="help-btn" popovertarget="help-star-mass" aria-label="About stellar mass">?</button>
-              </div>
+        <!-- Camera Group -->
+        <div class="control-group" role="group" aria-labelledby="camera-group-label">
+          <div class="group-head">
+            <span class="group-label" id="camera-group-label">Camera</span>
+          </div>
+          <div class="control">
+            <label for="autopilot-toggle">Autopilot</label>
+            <input
+              id="autopilot-toggle"
+              type="checkbox"
+              class="switch"
+              role="switch"
+              checked
+            />
+            <span class="control-hint">Gentle drift</span>
+          </div>
+          <div class="control">
+            <label for="view-select">Viewpoint</label>
+            <select id="view-select">
+              <option value="oblique" selected>Oblique Disk</option>
+              <option value="top">Top-Down</option>
+              <option value="inner">Inner System</option>
+              <option value="edge">Edge-On</option>
+              <option value="outer">Outer Giants</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Nebula & Star Physics Group -->
+        <div class="control-group" role="group" aria-labelledby="physics-group-label">
+          <div class="group-head">
+            <span class="group-label" id="physics-group-label">Nebula &amp; Star</span>
+            <button id="apply-reseed-btn" type="button" class="reseed-pill" hidden>
+              Apply &amp; Reseed ↻
+            </button>
+          </div>
+          <div class="control">
+            <label for="star-mass-slider">Star Mass</label>
+            <input id="star-mass-slider" type="range" min="0.20" max="2.00" step="0.05" value="1.00" />
+            <span id="star-mass-readout" class="readout">1.00 M☉</span>
+          </div>
+          <div class="control">
+            <label for="disk-mass-slider">Disk Mass</label>
+            <input id="disk-mass-slider" type="range" min="0.30" max="3.00" step="0.05" value="1.25" />
+            <span id="disk-mass-readout" class="readout">1.25×</span>
+          </div>
+          <div class="control">
+            <label for="metallicity-slider">Metallicity</label>
+            <input id="metallicity-slider" type="range" min="0.25" max="3.00" step="0.05" value="1.15" />
+            <span id="metallicity-readout" class="readout">1.15 Z☉</span>
+          </div>
+          <div class="control">
+            <label for="lifetime-slider">Lifetime</label>
+            <input id="lifetime-slider" type="range" min="1.5" max="10.0" step="0.1" value="4.8" />
+            <span id="lifetime-readout" class="readout">4.8 Myr</span>
+          </div>
+          <div class="control">
+            <label for="migration-slider">Migration</label>
+            <input id="migration-slider" type="range" min="0.00" max="2.50" step="0.05" value="0.55" />
+            <span id="migration-readout" class="readout">0.55×</span>
+          </div>
+          <div class="control">
+            <label for="particles-slider">Dust</label>
+            <input id="particles-slider" type="range" min="20000" max="100000" step="5000" value="60000" />
+            <span id="particles-readout" class="readout">60k</span>
+          </div>
+        </div>
+
+        <!-- Overlays & Diagnostics Group (2-up switch grid) -->
+        <div class="control-group" role="group" aria-labelledby="overlays-group-label">
+          <div class="group-head">
+            <span class="group-label" id="overlays-group-label">Overlays &amp; Diagnostics</span>
+          </div>
+          <div class="switch-grid">
+            <div class="control compact">
+              <label for="toggle-nebula">Gas Disk</label>
+              <input id="toggle-nebula" type="checkbox" class="switch" role="switch" checked />
             </div>
-            <input type="range" id="slider-star-mass" min="0.2" max="2.0" step="0.05" value="1.0">
-          </div>
-
-          <div class="slider-row">
-            <div class="slider-head">
-              <label for="slider-disk-mass">Disk Mass</label>
-              <div class="slider-meta">
-                <output id="out-disk-mass" for="slider-disk-mass">1.15× MMSN</output>
-                <button type="button" class="help-btn" popovertarget="help-disk-mass" aria-label="About disk mass">?</button>
-              </div>
+            <div class="control compact">
+              <label for="toggle-snow">Snow Line</label>
+              <input id="toggle-snow" type="checkbox" class="switch" role="switch" />
             </div>
-            <input type="range" id="slider-disk-mass" min="0.3" max="3.0" step="0.05" value="1.15">
-          </div>
-
-          <div class="slider-row">
-            <div class="slider-head">
-              <label for="slider-metallicity">Metallicity [Fe/H]</label>
-              <div class="slider-meta">
-                <output id="out-metallicity" for="slider-metallicity">1.05× Z☉</output>
-                <button type="button" class="help-btn" popovertarget="help-metallicity" aria-label="About metallicity">?</button>
-              </div>
+            <div class="control compact">
+              <label for="toggle-hz">Hab. Zone</label>
+              <input id="toggle-hz" type="checkbox" class="switch" role="switch" />
             </div>
-            <input type="range" id="slider-metallicity" min="0.25" max="3.0" step="0.05" value="1.05">
-          </div>
-
-          <div class="slider-row">
-            <div class="slider-head">
-              <label for="slider-lifetime">Disk Lifetime</label>
-              <div class="slider-meta">
-                <output id="out-lifetime" for="slider-lifetime">4.5 Myr</output>
-                <button type="button" class="help-btn" popovertarget="help-lifetime" aria-label="About disk lifetime">?</button>
-              </div>
+            <div class="control compact">
+              <label for="toggle-orbits">Orbits</label>
+              <input id="toggle-orbits" type="checkbox" class="switch" role="switch" />
             </div>
-            <input type="range" id="slider-lifetime" min="1.5" max="10.0" step="0.25" value="4.5">
-          </div>
-
-          <div class="slider-row">
-            <div class="slider-head">
-              <label for="slider-migration">Migration Torque</label>
-              <div class="slider-meta">
-                <output id="out-migration" for="slider-migration">0.75×</output>
-                <button type="button" class="help-btn" popovertarget="help-migration" aria-label="About migration torque">?</button>
-              </div>
+            <div class="control compact">
+              <label for="toggle-chart">Mass Plot</label>
+              <input id="toggle-chart" type="checkbox" class="switch" role="switch" />
             </div>
-            <input type="range" id="slider-migration" min="0.0" max="2.5" step="0.05" value="0.75">
-          </div>
-
-          <div class="slider-row">
-            <div class="slider-head">
-              <label for="slider-particles">GPU Dust Particles</label>
-              <div class="slider-meta">
-                <output id="out-particles" for="slider-particles">49,152</output>
-              </div>
+            <div class="control compact">
+              <label for="toggle-clock">Clock</label>
+              <input id="toggle-clock" type="checkbox" class="switch" role="switch" />
             </div>
-            <input type="range" id="slider-particles" min="16384" max="131072" step="16384" value="49152">
           </div>
+        </div>
 
-          <button type="button" id="apply-restart-btn" class="primary-btn">Apply &amp; Reseed Nebula</button>
-        </section>
+        <!-- Quiet Footer -->
+        <div class="panel-footer">
+          <a class="doclink" href="/physics">The Physics of Accreto</a>
+          <button
+            id="shortcuts-btn"
+            type="button"
+            class="doclink"
+            popovertarget="shortcuts-popover"
+          >
+            Shortcuts
+          </button>
+        </div>
+      </div>
+    </div>
 
-        <section class="control-group">
-          <h3 class="group-heading">Observatory Overlays</h3>
-          <div class="toggle-list">
-            <label class="toggle-item" for="opt-nebula">
-              <input type="checkbox" id="opt-nebula" checked>
-              <span>Volumetric Gas Disk &amp; Jets</span>
-            </label>
-            <label class="toggle-item" for="opt-snow">
-              <input type="checkbox" id="opt-snow" checked>
-              <span>Water Snow Line (170 K)</span>
-            </label>
-            <label class="toggle-item" for="opt-hz">
-              <input type="checkbox" id="opt-hz" checked>
-              <span>Habitable Zone Band</span>
-            </label>
-            <label class="toggle-item" for="opt-orbits">
-              <input type="checkbox" id="opt-orbits" checked>
-              <span>Keplerian Orbit Paths</span>
-            </label>
-          </div>
-        </section>
-
-        <section class="control-group">
-          <h3 class="group-heading">System Totals</h3>
-          <dl class="stats-inline">
-            <div><dt>Gas Giants</dt><dd id="stat-gas">0</dd></div>
-            <div><dt>Ice Giants</dt><dd id="stat-ice">0</dd></div>
-            <div><dt>Rocky / Ocean</dt><dd id="stat-rocky">0</dd></div>
-            <div><dt>Ejected</dt><dd id="stat-ejected">0</dd></div>
-          </dl>
-        </section>
+    <!-- On-demand Bottom-Left Planet Inspector (never collides with bottom-right Mass Plot) -->
+    <aside
+      id="inspector-card"
+      class="glass-card"
+      aria-label="Selected planet details"
+      hidden
+    >
+      <div class="card-head">
+        <div>
+          <h2 id="insp-name" class="card-title">Accreto b</h2>
+          <p id="insp-kind" class="card-sub">Terrestrial World</p>
+        </div>
+        <button
+          id="insp-close"
+          type="button"
+          class="close-btn"
+          aria-label="Close planet inspector"
+          title="Close (Esc)"
+        >
+          ✕
+        </button>
+      </div>
+      <div id="insp-hz-badge" class="hz-badge" hidden>In Habitable Zone</div>
+      <dl class="insp-grid">
+        <div><dt>Orbit</dt><dd id="insp-orbit">—</dd></div>
+        <div><dt>Ecc / Inc</dt><dd id="insp-ecc">—</dd></div>
+        <div><dt>Mass</dt><dd id="insp-mass">—</dd></div>
+        <div><dt>Radius</dt><dd id="insp-radius">—</dd></div>
+        <div><dt>Temp</dt><dd id="insp-temp">—</dd></div>
+        <div><dt>Impacts</dt><dd id="insp-impacts">0</dd></div>
+      </dl>
+      <div class="comp-wrap">
+        <div class="comp-bar" role="img" aria-label="Interior composition breakdown">
+          <span id="comp-fe" class="seg-fe"></span>
+          <span id="comp-si" class="seg-si"></span>
+          <span id="comp-h2o" class="seg-h2o"></span>
+          <span id="comp-gas" class="seg-gas"></span>
+        </div>
+        <div class="comp-legend tabular">
+          <span><i class="swatch seg-fe"></i>Fe <b id="comp-fe-lbl">0%</b></span>
+          <span><i class="swatch seg-si"></i>Si <b id="comp-si-lbl">0%</b></span>
+          <span><i class="swatch seg-h2o"></i>H₂O <b id="comp-h2o-lbl">0%</b></span>
+          <span><i class="swatch seg-gas"></i>H/He <b id="comp-gas-lbl">0%</b></span>
+        </div>
       </div>
     </aside>
 
-    <!-- Bottom compact Transport & Camera Bar -->
-    <nav class="transport-bar" aria-label="Playback and camera controls">
-      <div class="transport-cluster">
-        <button type="button" id="btn-play" class="pill-btn pill-primary" aria-pressed="false" aria-label="Pause simulation">
-          <span id="play-label">Pause</span>
+    <!-- On-demand Bottom-Right Mass–Distance Diagnostic Plot (OFF by default) -->
+    <aside
+      id="chart-card"
+      class="glass-card"
+      aria-label="Mass versus semi-major axis plot"
+      hidden
+    >
+      <div class="card-head">
+        <span class="chart-title">Mass vs. Semi-Major Axis</span>
+        <span id="chart-age" class="chart-age tabular">0.0 Myr</span>
+        <button
+          id="chart-close"
+          type="button"
+          class="close-btn"
+          aria-label="Hide mass plot"
+          title="Hide plot (M)"
+        >
+          ✕
         </button>
-        <button type="button" id="btn-restart" class="pill-btn" aria-label="Restart current scenario">Restart</button>
       </div>
-
-      <div class="speed-cluster">
-        <label for="slider-speed" class="speed-label">Speed</label>
-        <input type="range" id="slider-speed" class="speed-slider" min="0.2" max="10.0" step="0.1" value="1.4">
-        <output id="out-speed" for="slider-speed" class="speed-out">1.4×</output>
+      <canvas id="mass-chart" width="276" height="162"></canvas>
+      <div class="chart-legend">
+        <span><i class="dot dot-rocky"></i>Rocky</span>
+        <span><i class="dot dot-sub"></i>Sub-Nep</span>
+        <span><i class="dot dot-ice"></i>Ice Giant</span>
+        <span><i class="dot dot-gas"></i>Gas Giant</span>
+        <span><i class="dot dot-snow"></i>Snow Line</span>
       </div>
+    </aside>
 
-      <div class="camera-cluster" role="group" aria-label="Camera viewpoints">
-        <button type="button" class="cam-btn is-active" data-preset="oblique">Oblique</button>
-        <button type="button" class="cam-btn" data-preset="top-down">Top</button>
-        <button type="button" class="cam-btn" data-preset="inner">Inner</button>
-        <button type="button" class="cam-btn" data-preset="edge-on">Edge</button>
-        <button type="button" class="cam-btn" data-preset="outer">Outer</button>
-        <button type="button" id="btn-auto-orbit" class="cam-btn" aria-pressed="false">Orbit</button>
+    <!-- Native Top-Layer Keyboard & Gesture Shortcuts Popover -->
+    <div id="shortcuts-popover" popover="auto" class="glass-popover">
+      <div class="card-head">
+        <span class="chart-title">Controls &amp; Shortcuts</span>
+        <button
+          type="button"
+          class="close-btn"
+          popovertarget="shortcuts-popover"
+          popovertargetaction="hide"
+          aria-label="Close shortcuts"
+        >
+          ✕
+        </button>
       </div>
+      <dl class="shortcut-list">
+        <div><dt><kbd>Drag</kbd> / <kbd>Arrows</kbd></dt><dd>Orbit camera</dd></div>
+        <div><dt><kbd>Scroll</kbd> / <kbd>Pinch</kbd> / <kbd>+</kbd><kbd>−</kbd></dt><dd>Zoom view</dd></div>
+        <div><dt><kbd>Click</kbd> planet</dt><dd>Follow &amp; inspect</dd></div>
+        <div><dt><kbd>Double-click</kbd> space</dt><dd>Reset viewpoint</dd></div>
+        <div><dt><kbd>Space</kbd></dt><dd>Play / Pause</dd></div>
+        <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Camera viewpoints</dd></div>
+        <div><dt><kbd>A</kbd></dt><dd>Toggle Autopilot</dd></div>
+        <div><dt><kbd>O</kbd> / <kbd>S</kbd> / <kbd>H</kbd> / <kbd>G</kbd></dt><dd>Orbits / Snow / HZ / Gas</dd></div>
+        <div><dt><kbd>M</kbd> / <kbd>T</kbd></dt><dd>Mass Plot / Clock</dd></div>
+        <div><dt><kbd>R</kbd></dt><dd>Restart scenario</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>Close panel / selection</dd></div>
+      </dl>
+    </div>
 
-      <div class="utility-cluster">
-        <button type="button" id="btn-chart" class="pill-btn is-active" aria-pressed="true">Chart</button>
-        <button type="button" id="btn-controls" class="pill-btn" aria-expanded="false" aria-controls="controls-panel">Controls</button>
-        <button type="button" class="pill-btn" popovertarget="about-popover" aria-label="About the science in Accreto">Science</button>
-      </div>
-    </nav>
-  </main>
-
-  <!-- Native Popovers for Scientific Explanations (Modern Web Guidance) -->
-  <div id="help-star-mass" popover class="info-popover">
-    <h3>Stellar Mass (M☉)</h3>
-    <p>Sets the protostar's mass, color, and luminosity (L ∝ M⁴). Higher mass pushes the 170 K water snow line and liquid-water habitable zone outward.</p>
-  </div>
-  <div id="help-disk-mass" popover class="info-popover">
-    <h3>Disk Mass (MMSN)</h3>
-    <p>Scales the protoplanetary gas and solid budget relative to the Minimum Mass Solar Nebula. Heavier disks accelerate pebble flux and support massive gas giants.</p>
-  </div>
-  <div id="help-metallicity" popover class="info-popover">
-    <h3>Metallicity [Fe/H]</h3>
-    <p>Controls the heavy-element dust-to-gas ratio. High metallicity allows giant planet cores to cross the ~8–12 M⊕ critical mass before the gas disk evaporates.</p>
-  </div>
-  <div id="help-lifetime" popover class="info-popover">
-    <h3>Gas Disk Lifetime (Myr)</h3>
-    <p>Timescale for viscous dispersal and FUV/EUV photoevaporation. Once gas clears, giant planet runaway halts and inner rocky embryos enter the Giant Impact Era.</p>
-  </div>
-  <div id="help-migration" popover class="info-popover">
-    <h3>Type I &amp; II Migration</h3>
-    <p>Scales Lindblad &amp; corotation torques between forming planets and the gas disk. Stronger migration pulls newborn giants inward toward Hot Jupiter orbits.</p>
-  </div>
-
-  <article id="about-popover" popover class="about-popover" aria-label="Scientific model of Accreto">
-    <h2>The Astrophysics of Accreto</h2>
-    <p>
-      Accreto models contemporary planet formation theory in real time using a hybrid <strong>f64 symplectic N-body</strong> macro-engine
-      paired with a <strong>WebGPU compute particle swarm</strong> and <strong>volumetric ray-marched disk</strong> in pure Rust &amp; WebAssembly:
-    </p>
-    <ul>
-      <li><strong>Condensation Fronts &amp; Snow Line:</strong> Stellar irradiation + viscous accretion heating establish a live 170 K water frost line that migrates inward as the young protostar contracts. Outside the snow line, water ice boosts solid surface density ~3×.</li>
-      <li><strong>Pebble Accretion &amp; Barrier:</strong> Aerodynamic gas drag spirals pebbles inward until cores reach the pebble isolation mass (~10–15 M⊕), opening a pressure bump that traps outer icy pebbles and keeps inner planets dry and rocky.</li>
-      <li><strong>Runaway Gas Capture &amp; ALMA Gaps:</strong> Cores crossing critical mass before disk photoevaporation trigger hydrodynamic H₂/He capture, carving live Kanagawa dark rings and spiral Lindblad wakes in the gas disk.</li>
-      <li><strong>Giant Impact Era:</strong> Once photoevaporation clears the nebula, eccentricity damping stops; mutual perturbations drive momentum-conserving giant impacts that heat worlds into glowing molten magma oceans and launch GPU ejecta plumes.</li>
-    </ul>
-    <p class="about-keys">
-      <strong>Shortcuts:</strong> Drag to orbit · Scroll to zoom · Click any planet to inspect &amp; follow · <kbd>Space</kbd> Pause · <kbd>R</kbd> Reset view · <kbd>C</kbd> Controls · <kbd>M</kbd> Chart · <kbd>Esc</kbd> Unfollow
-    </p>
-  </article>
-
-  <script type="module" src="./app.js"></script>
-</body>
+    <script type="module" src="./app.js"></script>
+  </body>
 </html>

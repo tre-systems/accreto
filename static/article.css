@@ -1,0 +1,532 @@
+/* Accreto — Editorial Article Stylesheet (Galacto house style) */
+
+:root {
+  --bg: #05060d;
+  --bg2: #0a0e1c;
+  --panel: rgba(14, 19, 38, 0.66);
+  --border: rgba(141, 162, 255, 0.18);
+  --ink: #d7def5;
+  --ink-dim: #9aa6c8;
+  --head: #f3f6ff;
+  --gold: #ffc97a;
+  --blue: #7aa2f7;
+  --cyan: #79d6ff;
+  --violet: #b794ff;
+  --green: #6ee7b7;
+  --coral: #ff9e7a;
+  --maxw: 52rem;
+  --accent: var(--blue);
+  --eyebrow-color: var(--gold);
+  --section-num-color: var(--blue);
+  --section-num-opacity: 0.82;
+  --hero-title-max: 18ch;
+  --hero-title-size: clamp(33px, 6.2vw, 58px);
+  --hero-title-line-height: 1.05;
+  --lede-max: 58ch;
+  --inline-code-size: 0.87em;
+  --code-accent: var(--accent);
+  --eq-accent: var(--accent);
+  --eq-bg-start: rgba(122, 162, 247, 0.08);
+  --eq-bg-end: rgba(122, 162, 247, 0.03);
+  --eq-font-size: 18px;
+  --eq-padding: 18px 22px;
+  --crosslink-hover: var(--accent);
+  --li-margin: 8px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 17px/1.72 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  color-scheme: dark;
+}
+
+a {
+  color: var(--cyan);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+nav.top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  padding:
+    calc(12px + env(safe-area-inset-top))
+    max(clamp(16px, 5vw, 40px), env(safe-area-inset-right))
+    12px
+    max(clamp(16px, 5vw, 40px), env(safe-area-inset-left));
+  background: rgba(5, 6, 13, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+
+nav.top .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 700;
+  color: var(--head);
+  letter-spacing: 0.02em;
+}
+
+nav.top .brand-mark {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: block;
+}
+
+nav.top .spacer {
+  flex: 1;
+}
+
+nav.top a {
+  color: var(--ink-dim);
+  white-space: nowrap;
+}
+
+nav.top a:hover {
+  color: var(--cyan);
+  text-decoration: none;
+}
+
+@media (max-width: 480px) {
+  nav.top {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+  nav.top .spacer {
+    flex-basis: 100%;
+    height: 0;
+  }
+}
+
+header.hero {
+  position: relative;
+  overflow: hidden;
+  padding: clamp(58px, 11vw, 128px) clamp(16px, 5vw, 40px) clamp(44px, 7vw, 84px);
+  text-align: center;
+  background:
+    radial-gradient(68% 85% at 50% -10%, rgba(255, 196, 115, 0.18), transparent 60%),
+    radial-gradient(50% 72% at 78% 12%, rgba(122, 162, 247, 0.18), transparent 62%),
+    radial-gradient(42% 62% at 22% 8%, rgba(121, 214, 255, 0.11), transparent 60%);
+}
+
+header.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0.48;
+  background-image:
+    radial-gradient(1px 1px at 18% 28%, #fff, transparent),
+    radial-gradient(1px 1px at 72% 22%, #cfe0ff, transparent),
+    radial-gradient(1px 1px at 38% 72%, #fff, transparent),
+    radial-gradient(1px 1px at 84% 58%, #ffe6c0, transparent),
+    radial-gradient(1px 1px at 56% 44%, #fff, transparent),
+    radial-gradient(1px 1px at 11% 78%, #cfe0ff, transparent),
+    radial-gradient(1px 1px at 91% 82%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 31% 16%, #ffdca8, transparent);
+  background-repeat: no-repeat;
+}
+
+header.hero > * {
+  position: relative;
+  z-index: 1;
+}
+
+.eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.22em;
+  font-size: 12px;
+  color: var(--eyebrow-color);
+  font-weight: 700;
+  margin: 0 0 16px;
+}
+
+header.hero h1 {
+  margin: 0 auto 18px;
+  max-width: var(--hero-title-max);
+  font-size: var(--hero-title-size);
+  line-height: var(--hero-title-line-height);
+  letter-spacing: -0.02em;
+  font-weight: 800;
+  background: linear-gradient(180deg, #ffffff, #c3d0f5);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+header.hero p.lede {
+  margin: 0 auto;
+  max-width: var(--lede-max);
+  font-size: clamp(16px, 2.2vw, 19.5px);
+  color: var(--ink-dim);
+}
+
+.toc {
+  margin: 28px auto 0;
+  max-width: 44rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px 10px;
+}
+
+.toc a {
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(14, 19, 38, 0.56);
+  color: var(--ink-dim);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.toc a:hover {
+  border-color: var(--blue);
+  color: var(--head);
+  text-decoration: none;
+}
+
+main {
+  max-width: var(--maxw);
+  margin: 0 auto;
+  padding: 8px clamp(16px, 5vw, 40px) 84px;
+}
+
+section {
+  padding: 36px 0;
+  border-top: 1px solid rgba(141, 162, 255, 0.10);
+}
+
+section:first-of-type {
+  border-top: 0;
+}
+
+h2 {
+  font-size: clamp(23px, 3.4vw, 30px);
+  color: var(--head);
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  margin: 0 0 8px;
+  scroll-margin-top: 72px;
+}
+
+h2 .num {
+  font-size: 0.62em;
+  color: var(--section-num-color);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin-right: 0.6em;
+  opacity: var(--section-num-opacity);
+}
+
+h3 {
+  color: var(--head);
+  font-size: 19px;
+  margin: 26px 0 6px;
+  font-weight: 650;
+}
+
+p {
+  margin: 14px 0;
+}
+
+strong {
+  color: #edf1ff;
+  font-weight: 650;
+}
+
+em {
+  color: #cdd6f4;
+}
+
+ul,
+ol {
+  padding-left: 1.35em;
+}
+
+li {
+  margin: var(--li-margin) 0;
+}
+
+.dim {
+  color: var(--ink-dim);
+}
+
+.pill {
+  color: var(--violet);
+  font-weight: 600;
+}
+
+code {
+  font-family: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: var(--inline-code-size);
+  color: var(--gold);
+  background: rgba(255, 201, 122, 0.08);
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+/* Display equations */
+.eq {
+  margin: 22px 0;
+  padding: var(--eq-padding);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--eq-bg-start), var(--eq-bg-end));
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--eq-accent);
+  font-size: var(--eq-font-size);
+  text-align: center;
+  color: #eaf0ff;
+  overflow-x: auto;
+}
+
+.eq .where {
+  display: block;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--ink-dim);
+  text-align: center;
+}
+
+var,
+.var {
+  font-style: italic;
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+.frac {
+  display: inline-flex;
+  flex-direction: column;
+  vertical-align: middle;
+  text-align: center;
+  margin: 0 0.22em;
+}
+
+.frac > span {
+  padding: 0 0.45em;
+  line-height: 1.25;
+}
+
+.frac > .num {
+  border-bottom: 1.4px solid currentColor;
+}
+
+/* Callout boxes */
+.note {
+  margin: 22px 0;
+  padding: 16px 20px;
+  border-radius: 12px;
+  font-size: 15.5px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+
+.note .tag {
+  display: inline-block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.note.key {
+  border-left: 3px solid var(--cyan);
+}
+
+.note.key .tag {
+  color: var(--cyan);
+}
+
+.note.honesty,
+.note.warn {
+  border-left: 3px solid var(--gold);
+}
+
+.note.honesty .tag,
+.note.warn .tag {
+  color: var(--gold);
+}
+
+.note p:first-of-type {
+  margin-top: 0;
+}
+
+.note p:last-of-type {
+  margin-bottom: 0;
+}
+
+/* Inline SVG diagrams */
+figure.diagram {
+  margin: 26px 0;
+  padding: 16px 16px 14px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(12, 16, 32, 0.85), rgba(8, 11, 22, 0.92));
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+figure.diagram svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+figure.diagram figcaption {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-dim);
+}
+
+figure.diagram figcaption strong {
+  color: var(--head);
+}
+
+/* Honest audit comparison table */
+.table-wrap {
+  margin: 22px 0;
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(10, 14, 28, 0.65);
+}
+
+table.audit-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+  line-height: 1.5;
+  text-align: left;
+}
+
+table.audit-table th,
+table.audit-table td {
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(141, 162, 255, 0.12);
+  vertical-align: top;
+}
+
+table.audit-table th {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-dim);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+table.audit-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.badge-real {
+  background: rgba(110, 231, 183, 0.14);
+  border: 1px solid rgba(110, 231, 183, 0.45);
+  color: var(--green);
+}
+
+.badge-param {
+  background: rgba(122, 162, 247, 0.15);
+  border: 1px solid rgba(122, 162, 247, 0.48);
+  color: var(--blue);
+}
+
+.badge-visual {
+  background: rgba(255, 201, 122, 0.14);
+  border: 1px solid rgba(255, 201, 122, 0.45);
+  color: var(--gold);
+}
+
+/* References */
+ol.refs {
+  font-size: 14.5px;
+  color: var(--ink-dim);
+  padding-left: 1.6em;
+}
+
+ol.refs li {
+  margin: 10px 0;
+}
+
+ol.refs cite {
+  color: var(--ink);
+  font-style: normal;
+  font-weight: 500;
+}
+
+footer {
+  border-top: 1px solid var(--border);
+  padding: 40px clamp(16px, 5vw, 40px);
+  text-align: center;
+  color: var(--ink-dim);
+  font-size: 14px;
+}
+
+footer a {
+  color: var(--ink-dim);
+}
+
+footer a:hover {
+  color: var(--cyan);
+}
+
+.crosslink {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+  padding: 10px 18px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--head);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.crosslink:hover {
+  border-color: var(--crosslink-hover);
+  text-decoration: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

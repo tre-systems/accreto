@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://accreto.tre.systems/sitemap.xml

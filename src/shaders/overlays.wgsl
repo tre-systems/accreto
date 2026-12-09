@@ -1,5 +1,5 @@
-// 3D scientific observatory overlays: Keplerian orbit ellipses, water snow line ring,
-// habitable zone boundaries, giant-impact shockwave rings, and selected planet reticle.
+// 3D scientific observatory overlays (all OFF by default for pure Galacto-grade cosmos):
+// tapered 220° orbital wakes, water snow line ring, habitable zone band, and selected reticle.
 
 struct SceneUniforms {
     view_proj: mat4x4<f32>,

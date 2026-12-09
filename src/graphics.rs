@@ -1,7 +1,10 @@
-//! WebGPU context initialization, canvas surface configuration, and resize handling (wgpu 29).
+//! WebGPU context initialization, canvas surface configuration, device-loss/error
+//! reporting, and limit-clamped resize handling (wgpu 29).
 
 use crate::console_log;
 use crate::error::AppError;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub struct Graphics {
     pub surface: wgpu::Surface<'static>,
@@ -10,6 +13,8 @@ pub struct Graphics {
     pub config: wgpu::SurfaceConfiguration,
     pub size: (u32, u32),
     pub surface_is_srgb: bool,
+    pub max_tex_dim: u32,
+    pub device_lost: Arc<AtomicBool>,
 }
 
 impl Graphics {
@@ -42,16 +47,21 @@ impl Graphics {
             info.device_type
         );
 
-        // Request only default limits & features so Accreto runs reliably across all WebGPU devices.
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor::default())
             .await
             .map_err(|e| AppError::Graphics(format!("Failed to create WebGPU device: {e:?}")))?;
 
-        let size = (canvas.width().max(1), canvas.height().max(1));
+        let device_lost = Arc::new(AtomicBool::new(false));
+        install_error_handlers(&device, Arc::clone(&device_lost));
+
+        let max_tex_dim = device.limits().max_texture_dimension_2d.max(2048);
+        let size = (
+            canvas.width().clamp(1, max_tex_dim),
+            canvas.height().clamp(1, max_tex_dim),
+        );
         let surface_caps = surface.get_capabilities(&adapter);
 
-        // Prefer non-sRGB surface so post.wgsl handles explicit ACES + linear->sRGB gamma encoding.
         let surface_format = surface_caps
             .formats
             .iter()
@@ -61,13 +71,29 @@ impl Graphics {
             .ok_or_else(|| AppError::Graphics("WebGPU surface reported no formats".into()))?;
         let surface_is_srgb = surface_format.is_srgb();
 
+        let present_mode = surface_caps
+            .present_modes
+            .iter()
+            .copied()
+            .find(|&m| m == wgpu::PresentMode::Fifo)
+            .or_else(|| surface_caps.present_modes.first().copied())
+            .unwrap_or(wgpu::PresentMode::Fifo);
+
+        let alpha_mode = surface_caps
+            .alpha_modes
+            .iter()
+            .copied()
+            .find(|&m| m == wgpu::CompositeAlphaMode::Opaque)
+            .or_else(|| surface_caps.alpha_modes.first().copied())
+            .unwrap_or(wgpu::CompositeAlphaMode::Auto);
+
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: surface_format,
             width: size.0,
             height: size.1,
-            present_mode: surface_caps.present_modes[0],
-            alpha_mode: surface_caps.alpha_modes[0],
+            present_mode,
+            alpha_mode,
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
@@ -81,27 +107,66 @@ impl Graphics {
             config,
             size,
             surface_is_srgb,
+            max_tex_dim,
+            device_lost,
         })
     }
 
+    pub fn is_device_lost(&self) -> bool {
+        self.device_lost.load(Ordering::Relaxed)
+    }
+
     pub fn resize(&mut self, new_width: u32, new_height: u32) -> bool {
-        if new_width == 0 || new_height == 0 {
+        if new_width == 0 || new_height == 0 || self.is_device_lost() {
             return false;
         }
-        if self.size == (new_width, new_height) {
+        let w = new_width.clamp(1, self.max_tex_dim);
+        let h = new_height.clamp(1, self.max_tex_dim);
+        if self.size == (w, h) {
             return false;
         }
-        self.size = (new_width, new_height);
-        self.config.width = new_width;
-        self.config.height = new_height;
+        self.size = (w, h);
+        self.config.width = w;
+        self.config.height = h;
         self.surface.configure(&self.device, &self.config);
         true
     }
 
     pub fn reconfigure(&self) {
-        self.surface.configure(&self.device, &self.config);
+        if !self.is_device_lost() {
+            self.surface.configure(&self.device, &self.config);
+        }
     }
 }
+
+fn install_error_handlers(device: &wgpu::Device, lost_flag: Arc<AtomicBool>) {
+    device.on_uncaptured_error(Arc::new(|err| {
+        let msg = format!("{err}");
+        console_log!("Accreto WebGPU uncaptured error: {msg}");
+        dispatch_window_event("accreto-gpu-error", &msg);
+    }));
+
+    device.set_device_lost_callback(move |reason, msg| {
+        lost_flag.store(true, Ordering::Relaxed);
+        let detail = format!("WebGPU device lost ({reason:?}): {msg}");
+        console_log!("Accreto: {detail}");
+        dispatch_window_event("accreto-device-lost", &detail);
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+fn dispatch_window_event(name: &str, detail: &str) {
+    if let Some(window) = web_sys::window() {
+        let init = web_sys::CustomEventInit::new();
+        init.set_detail(&wasm_bindgen::JsValue::from_str(detail));
+        if let Ok(ev) = web_sys::CustomEvent::new_with_event_init_dict(name, &init) {
+            let _ = window.dispatch_event(&ev);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn dispatch_window_event(_name: &str, _detail: &str) {}
 
 #[cfg(target_arch = "wasm32")]
 fn create_canvas_surface(

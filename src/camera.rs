@@ -1,5 +1,5 @@
-//! Smooth 3D orbital observatory camera with damped motion, planet follow-cam,
-//! preset viewpoints, and exact screen-ray picking for clicking planets in 3D space.
+//! Smooth 3D orbital observatory camera with Galacto-style serene Autopilot drift,
+//! planet follow-cam, preset viewpoints, and exact screen-ray picking.
 
 use crate::physics::Body;
 use glam::{Mat4, Vec3, Vec4};
@@ -18,9 +18,9 @@ impl CameraPreset {
     pub fn from_str_id(s: &str) -> Option<Self> {
         match s {
             "oblique" => Some(Self::ObliqueDisk),
-            "top-down" => Some(Self::TopDown),
+            "top" | "top-down" => Some(Self::TopDown),
             "inner" => Some(Self::InnerSystem),
-            "edge-on" => Some(Self::EdgeOn),
+            "edge" | "edge-on" => Some(Self::EdgeOn),
             "outer" => Some(Self::OuterGiants),
             _ => None,
         }
@@ -36,28 +36,32 @@ pub struct Camera {
     // Smooth damping goals
     target_yaw: f32,
     target_pitch: f32,
+    base_pitch: f32,
     target_distance: f32,
     target_focus: Vec3,
 
     pub aspect: f32,
     pub fov_y: f32,
     pub auto_orbit: bool,
+    autopilot_phase: f32,
 }
 
 impl Camera {
     pub fn new(aspect: f32) -> Self {
         let mut cam = Self {
-            yaw: 0.62,
-            pitch: 0.62,
-            distance: 22.0,
+            yaw: 0.58,
+            pitch: 0.46,
+            distance: 29.5,
             target: Vec3::ZERO,
-            target_yaw: 0.62,
-            target_pitch: 0.62,
-            target_distance: 22.0,
+            target_yaw: 0.58,
+            target_pitch: 0.46,
+            base_pitch: 0.46,
+            target_distance: 29.5,
             target_focus: Vec3::ZERO,
             aspect: aspect.max(0.1),
-            fov_y: 44.0_f32.to_radians(),
-            auto_orbit: false,
+            fov_y: 42.0_f32.to_radians(),
+            auto_orbit: true,
+            autopilot_phase: 0.0,
         };
         cam.apply_preset(CameraPreset::ObliqueDisk);
         cam.yaw = cam.target_yaw;
@@ -72,35 +76,47 @@ impl Camera {
         }
     }
 
+    pub fn set_auto_orbit(&mut self, enabled: bool) {
+        self.auto_orbit = enabled;
+        self.base_pitch = self.target_pitch;
+    }
+
+    pub fn is_auto_orbit(&self) -> bool {
+        self.auto_orbit
+    }
+
     pub fn apply_preset(&mut self, preset: CameraPreset) {
         match preset {
             CameraPreset::ObliqueDisk => {
+                // Pulled back so the entire ~28 AU protoplanetary disk frames cleanly against obsidian space
                 self.target_yaw = 0.58;
-                self.target_pitch = 0.56;
-                self.target_distance = 22.0;
+                self.target_pitch = 0.46;
+                self.target_distance = 29.5;
                 self.target_focus = Vec3::ZERO;
             }
             CameraPreset::TopDown => {
                 self.target_pitch = FRAC_PI_2 - 0.04;
-                self.target_distance = 34.0;
+                self.target_distance = 38.0;
                 self.target_focus = Vec3::ZERO;
             }
             CameraPreset::InnerSystem => {
-                self.target_pitch = 0.52;
-                self.target_distance = 5.4;
+                self.target_pitch = 0.48;
+                self.target_distance = 5.2;
                 self.target_focus = Vec3::ZERO;
             }
             CameraPreset::EdgeOn => {
-                self.target_pitch = 0.08;
-                self.target_distance = 17.5;
+                // Showcases the JWST/Hubble dark equatorial dust lane bisecting flared bowls!
+                self.target_pitch = 0.06;
+                self.target_distance = 22.0;
                 self.target_focus = Vec3::ZERO;
             }
             CameraPreset::OuterGiants => {
-                self.target_pitch = 0.72;
-                self.target_distance = 54.0;
+                self.target_pitch = 0.64;
+                self.target_distance = 58.0;
                 self.target_focus = Vec3::ZERO;
             }
         }
+        self.base_pitch = self.target_pitch;
     }
 
     pub fn orbit(&mut self, delta_x: f32, delta_y: f32) {
@@ -108,17 +124,20 @@ impl Camera {
         self.target_yaw -= delta_x * 0.0055;
         self.target_pitch =
             (self.target_pitch + delta_y * 0.0055).clamp(-FRAC_PI_2 + 0.04, FRAC_PI_2 - 0.03);
+        self.base_pitch = self.target_pitch;
     }
 
     pub fn zoom(&mut self, wheel_delta: f32) {
+        self.auto_orbit = false;
         let factor = (1.0 + wheel_delta * 0.0012).clamp(0.72, 1.38);
-        self.target_distance = (self.target_distance * factor).clamp(1.1, 105.0);
+        self.target_distance = (self.target_distance * factor).clamp(0.45, 115.0);
     }
 
     pub fn focus_body(&mut self, body_pos: Vec3, body_vis_radius: f32) {
+        self.auto_orbit = false;
         self.target_focus = body_pos;
-        let ideal_dist = (body_vis_radius * 9.5).clamp(1.35, 8.0);
-        if self.target_distance > ideal_dist * 2.2 {
+        let ideal_dist = (body_vis_radius * 10.5).clamp(0.75, 6.5);
+        if self.target_distance > ideal_dist * 2.1 {
             self.target_distance = ideal_dist;
         }
     }
@@ -135,7 +154,17 @@ impl Camera {
         }
 
         if self.auto_orbit {
-            self.target_yaw += dt_sec * 0.09;
+            // Serene Galacto-style slow orbital drift with subtle sinusoidal pitch breathing
+            // (damp breathing amplitude near EdgeOn / TopDown so those viewpoints stay crisp!)
+            self.target_yaw += dt_sec * 0.055;
+            self.autopilot_phase += dt_sec * 0.14;
+            let breathe = if self.base_pitch < 0.14 || self.base_pitch > FRAC_PI_2 - 0.18 {
+                0.012
+            } else {
+                0.075
+            };
+            self.target_pitch = (self.base_pitch + self.autopilot_phase.sin() * breathe)
+                .clamp(0.03, FRAC_PI_2 - 0.03);
         }
 
         let k = 1.0 - (-dt_sec * 8.5).exp();
@@ -144,7 +173,6 @@ impl Camera {
         self.distance += (self.target_distance - self.distance) * k;
         self.target += (self.target_focus - self.target) * (1.0 - (-dt_sec * 11.0).exp());
 
-        // Keep yaw bounded cleanly
         if self.yaw > PI * 4.0 {
             self.yaw -= PI * 4.0;
             self.target_yaw -= PI * 4.0;
@@ -172,7 +200,7 @@ impl Camera {
     }
 
     pub fn proj_matrix(&self) -> Mat4 {
-        Mat4::perspective_rh(self.fov_y, self.aspect, 0.04, 450.0)
+        Mat4::perspective_rh(self.fov_y, self.aspect, 0.03, 450.0)
     }
 
     pub fn view_proj_matrix(&self) -> Mat4 {
@@ -208,14 +236,12 @@ impl Camera {
             let dy = sy - ndc_y;
             let screen_dist = (dx * dx + dy * dy).sqrt();
 
-            // Screen-space hit threshold scales generously with visual radius + clickable floor
             let vis_r = b.visual_radius() as f32;
-            let proj_r = (vis_r / clip.w) * 1.45;
-            let hit_r = proj_r.max(0.042);
+            let proj_r = (vis_r / clip.w) * 1.65;
+            let hit_r = proj_r.max(0.044);
 
             if screen_dist <= hit_r {
-                // Prefer more massive / closer-to-cursor bodies
-                let weight = screen_dist - (b.total_mass_me().ln().max(0.0) as f32) * 0.002;
+                let weight = screen_dist - (b.total_mass_me().ln().max(0.0) as f32) * 0.0025;
                 if weight < best_score {
                     best_score = weight;
                     best_id = Some(b.id);
@@ -223,5 +249,50 @@ impl Camera {
             }
         }
         best_id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::Simulation;
+    use crate::scenarios::{ScenarioId, SimConfig};
+
+    #[test]
+    fn camera_picks_projected_body_and_ignores_behind_camera() {
+        let cam = Camera::new(16.0 / 9.0);
+        let sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        let vp = cam.view_proj_matrix();
+
+        // Pick a body visible in front of the camera
+        let target_body = sim
+            .bodies
+            .iter()
+            .find(|b| b.alive && b.pos.length() > 3.0)
+            .unwrap();
+        let clip = vp
+            * Vec4::new(
+                target_body.pos.x as f32,
+                target_body.pos.y as f32,
+                target_body.pos.z as f32,
+                1.0,
+            );
+        assert!(clip.w > 0.0);
+        let picked = cam.pick_body(clip.x / clip.w, clip.y / clip.w, &sim.bodies);
+        assert!(
+            picked.is_some(),
+            "clicking directly on a visible body should pick a body"
+        );
+    }
+
+    #[test]
+    fn camera_orbit_and_zoom_disable_autopilot() {
+        let mut cam = Camera::new(1.5);
+        assert!(cam.is_auto_orbit());
+        cam.zoom(120.0);
+        assert!(!cam.is_auto_orbit());
+        cam.set_auto_orbit(true);
+        cam.orbit(10.0, -5.0);
+        assert!(!cam.is_auto_orbit());
     }
 }

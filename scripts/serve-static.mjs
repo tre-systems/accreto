@@ -1,6 +1,6 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 
 const args = process.argv.slice(2);
 const getArg = (flag, fallback) => {
@@ -22,16 +22,45 @@ const MIME = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
 };
 
 const server = createServer((req, res) => {
   const urlPath = (req.url ?? '/').split('?')[0];
-  const relPath = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
-  const safePath = normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, '');
-  let filePath = join(rootDir, safePath);
+  const cleanRel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '').replace(/\/+$/, '');
+  const safeRel = normalize(cleanRel).replace(/^(\.\.(\/|\\|$))+/, '');
+  let filePath = resolve(rootDir, safeRel);
+
+  // Enforce strict root confinement
+  if (filePath !== rootDir && !filePath.startsWith(rootDir + sep)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return;
+  }
+
+  // Clean URL resolution: /physics -> dist/physics.html, /dir -> dist/dir/index.html
+  if (existsSync(filePath) && statSync(filePath).isDirectory()) {
+    const dirIndex = join(filePath, 'index.html');
+    if (existsSync(dirIndex)) {
+      filePath = dirIndex;
+    }
+  } else if (!existsSync(filePath) && existsSync(`${filePath}.html`)) {
+    filePath = `${filePath}.html`;
+  }
 
   if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
-    filePath = join(rootDir, 'index.html');
+    const notFoundPage = join(rootDir, '404.html');
+    if (existsSync(notFoundPage)) {
+      res.writeHead(404, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      });
+      createReadStream(notFoundPage).pipe(res);
+    } else {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+    }
+    return;
   }
 
   const ext = extname(filePath);

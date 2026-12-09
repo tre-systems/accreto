@@ -1,6 +1,7 @@
 //! Accreto — Real-time 3D Solar System Formation Simulator in Rust, WebAssembly, and WebGPU.
 
 pub mod camera;
+pub mod disk;
 pub mod error;
 pub mod graphics;
 pub mod physics;
@@ -42,6 +43,7 @@ impl AccretoApp {
         let camera = Camera::new(aspect);
         let renderer = Renderer::new(
             &graphics.device,
+            &graphics.queue,
             graphics.config.format,
             graphics.surface_is_srgb,
             graphics.size,
@@ -55,27 +57,37 @@ impl AccretoApp {
             camera,
             renderer,
             visual: VisualSettings::default(),
-            speed_mult: 1.0,
+            speed_mult: 1.4,
             paused: false,
         })
     }
 
-    /// Resize the WebGPU swapchain and HDR post-processing targets.
+    pub fn is_device_lost(&self) -> bool {
+        self.graphics.is_device_lost()
+    }
+
+    /// Resize the WebGPU swapchain and HDR post-processing targets safely.
     pub fn resize(&mut self, width: u32, height: u32) {
         if self.graphics.resize(width, height) {
-            self.camera.set_aspect(width, height);
-            self.renderer.resize(&self.graphics.device, (width, height));
+            let (w, h) = self.graphics.size;
+            self.camera.set_aspect(w, h);
+            self.renderer
+                .resize(&self.graphics.device, &self.graphics.queue, (w, h));
         }
     }
 
     /// Step astrophysics & render one HDR WebGPU frame.
     pub fn frame(&mut self, dt_sec: f64) {
-        let dt = dt_sec.clamp(0.0, 0.05);
-        if !self.paused {
-            self.sim.step(dt, self.speed_mult);
+        if self.graphics.is_device_lost() {
+            return;
         }
+        let dt = dt_sec.clamp(0.0, 0.05);
+        let (dt_orb_code, dt_myr) = if !self.paused {
+            self.sim.step(dt, self.speed_mult)
+        } else {
+            (0.0, 0.0)
+        };
 
-        // Smoothly follow selected planet if any
         let followed_pos = self
             .sim
             .selected_body_id
@@ -83,15 +95,20 @@ impl AccretoApp {
             .map(|b| Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32));
         self.camera.update(dt as f32, followed_pos);
 
+        let mut needs_reconfigure = false;
         let output = match self.graphics.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                needs_reconfigure = true;
+                frame
+            }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.graphics.reconfigure();
                 return;
             }
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return,
-            wgpu::CurrentSurfaceTexture::Validation => return,
+            wgpu::CurrentSurfaceTexture::Timeout
+            | wgpu::CurrentSurfaceTexture::Occluded
+            | wgpu::CurrentSurfaceTexture::Validation => return,
         };
 
         let view = output
@@ -106,11 +123,15 @@ impl AccretoApp {
             &self.camera,
             &self.visual,
             dt as f32,
-            self.speed_mult as f32,
+            dt_orb_code as f32,
+            dt_myr as f32,
             self.paused,
         );
 
         output.present();
+        if needs_reconfigure {
+            self.graphics.reconfigure();
+        }
     }
 
     /// Return a JSON snapshot of current epoch, stellar parameters, counts, selected body, and Mass-Distance chart data.
@@ -118,7 +139,7 @@ impl AccretoApp {
         serde_json::to_string(&self.sim.snapshot()).unwrap_or_else(|_| "{}".to_string())
     }
 
-    /// Return current simulation configuration as JSON (useful after scenario preset switches).
+    /// Return current simulation configuration as JSON.
     pub fn config_json(&self) -> String {
         serde_json::to_string(&self.sim.config).unwrap_or_else(|_| "{}".to_string())
     }
@@ -151,11 +172,11 @@ impl AccretoApp {
         self.sim.reset(cfg);
         self.renderer.reseed_particles(
             &self.graphics.device,
+            &self.graphics.queue,
             &self.sim,
             self.renderer.particle_count(),
         );
         self.camera.clear_focus();
-        // Compact M-dwarf systems look best framed closer in!
         if scenario == ScenarioId::CompactSuperEarths {
             self.camera.apply_preset(CameraPreset::InnerSystem);
         } else {
@@ -166,11 +187,11 @@ impl AccretoApp {
 
     pub fn restart(&mut self) {
         let mut cfg = self.sim.config.clone();
-        // Bump seed slightly so Restart explores a fresh chaotic realization while keeping exact physics parameters!
         cfg.seed = cfg.seed.wrapping_add(137);
         self.sim.reset(cfg);
         self.renderer.reseed_particles(
             &self.graphics.device,
+            &self.graphics.queue,
             &self.sim,
             self.renderer.particle_count(),
         );
@@ -179,6 +200,7 @@ impl AccretoApp {
 
     pub fn set_star_mass(&mut self, mass_solar: f64) {
         self.sim.config.star_mass_solar = mass_solar.clamp(0.2, 2.0);
+        self.sim.refresh_stellar_bounds();
     }
 
     pub fn set_disk_mass(&mut self, mmsn: f64) {
@@ -198,8 +220,12 @@ impl AccretoApp {
     }
 
     pub fn set_particle_count(&mut self, count: u32) {
-        self.renderer
-            .reseed_particles(&self.graphics.device, &self.sim, count);
+        self.renderer.reseed_particles(
+            &self.graphics.device,
+            &self.graphics.queue,
+            &self.sim,
+            count,
+        );
     }
 
     pub fn particle_count(&self) -> u32 {
@@ -242,13 +268,20 @@ impl AccretoApp {
         }
     }
 
-    pub fn toggle_auto_orbit(&mut self) -> bool {
-        self.camera.auto_orbit = !self.camera.auto_orbit;
-        self.camera.auto_orbit
+    pub fn set_auto_orbit(&mut self, enabled: bool) {
+        self.camera.set_auto_orbit(enabled);
     }
 
-    /// Pick a planet/embryo under normalized screen coordinates `(ndc_x, ndc_y)` in `[-1, 1]`.
-    /// Returns the selected body ID (or 0 if empty space cleared selection).
+    pub fn is_auto_orbit(&self) -> bool {
+        self.camera.is_auto_orbit()
+    }
+
+    pub fn toggle_auto_orbit(&mut self) -> bool {
+        let next = !self.camera.is_auto_orbit();
+        self.camera.set_auto_orbit(next);
+        next
+    }
+
     pub fn pick_at_ndc(&mut self, ndc_x: f32, ndc_y: f32) -> u32 {
         if let Some(id) = self.camera.pick_body(ndc_x, ndc_y, &self.sim.bodies) {
             self.select_body(id);
@@ -285,15 +318,15 @@ mod tests {
     fn gpu_buffer_structs_have_valid_alignment() {
         assert_eq!(std::mem::size_of::<SceneUniforms>() % 16, 0);
         assert_eq!(std::mem::size_of::<SimComputeUniforms>() % 16, 0);
-        assert_eq!(std::mem::size_of::<GpuGravBody>() % 16, 0);
-        assert_eq!(std::mem::size_of::<GpuGiantWake>() % 16, 0);
+        assert_eq!(std::mem::size_of::<GpuGravBody>(), 32);
+        assert_eq!(std::mem::size_of::<GpuGiantWake>(), 16);
         assert_eq!(std::mem::size_of::<GpuParticle>(), 48);
         assert_eq!(std::mem::size_of::<GpuPlanet>(), 64);
         assert_eq!(std::mem::size_of::<OverlayVertex>(), 28);
     }
 
     #[test]
-    fn all_wgsl_shaders_parse_and_validate_with_naga() {
+    fn all_wgsl_shaders_parse_and_validate_with_core_webgpu_capabilities() {
         let shaders = [
             (
                 "disk_compute.wgsl",
@@ -311,13 +344,14 @@ mod tests {
             let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| {
                 panic!("WGSL parse failed in {name}:\n{}", e.emit_to_string(src))
             });
+            // Strict core WebGPU validation (no non-standard extensions!)
             let mut validator = naga::valid::Validator::new(
                 naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::all(),
+                naga::valid::Capabilities::empty(),
             );
             validator
                 .validate(&module)
-                .unwrap_or_else(|e| panic!("WGSL validation failed in {name}:\n{e:?}"));
+                .unwrap_or_else(|e| panic!("Core WebGPU WGSL validation failed in {name}:\n{e:?}"));
         }
     }
 }

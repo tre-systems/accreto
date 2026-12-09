@@ -1,78 +1,58 @@
 # Accreto
 
-A real-time 3D **solar system formation simulation** in **Rust**, **WebAssembly**, and **WebGPU** — following our contemporary scientific understanding of protoplanetary disk collapse, pebble accretion, core accretion, disk gap carving, planetary migration, and the terrestrial giant impact era.
+**Real-time 3D solar system formation simulation in Rust, WebAssembly, and WebGPU.**
 
-**Live:** [accreto.tre.systems](https://accreto.tre.systems/) *(requires a WebGPU-capable browser such as Chrome, Edge, or Safari 26+)*
+Live at **[accreto.tre.systems](https://accreto.tre.systems/)** · Companion science essay at **[accreto.tre.systems/physics](https://accreto.tre.systems/physics)**
 
-![Accreto Epoch III — Giant Planet Growth: glowing protostar with T-Tauri bipolar jet, warm inner dust disk, snow line, concentric ALMA dark gaps carved by ringed gas giants, and live Mass vs. Distance diagram](screenshot.png)
+![Accreto protoplanetary disk and planetary formation](screenshot.png)
 
-## Astrophysical Model
+## What Accreto Simulates
 
-Accreto couples a **double-precision (`f64`) symplectic N-body macro-engine** with a **WebGPU compute particle swarm** (49,152 dust, pebble, icy grain, and ejecta particles by default, adjustable up to 131,072) and a **3D volumetric ray-marched protoplanetary disk**:
+Accreto evolves a young star and its protoplanetary nebula from dust and millimeter pebbles to fully formed planetary systems in real time — using one unified physics engine across all six scenarios:
 
-1. **Protostellar Collapse & Condensation Fronts (Epoch I)**
-   - A young T-Tauri protostar launches collimated bipolar accretion jets while stellar irradiation ($L \propto M_\star^4$ plus pre-main-sequence Hayashi luminosity) and viscous heating establish a live midplane temperature profile $T(r, t)$.
-   - As the protostar contracts and disk accretion subsides, the **170 K water snow line** migrates inward. Beyond the snow line, water ice condenses and raises solid surface density ~3×.
-2. **Aerodynamic Pebble Accretion & the Jupiter Barrier (Epoch II)**
-   - Gas orbits slightly sub-Keplerian due to outward radial pressure support; pebbles lose angular momentum to headwind drag and drift inward onto growing planetary embryos via Hill-regime pebble accretion.
-   - Once the first outer giant core reaches the **pebble isolation mass**, it opens a pressure bump that traps incoming icy pebbles outside its orbit — preserving a dry, rocky inner terrestrial zone while outer cores surge.
-3. **Core Accretion, Runaway Gas Capture & ALMA Disk Gaps (Epoch III)**
-   - Solid cores crossing critical mass (~6.5–12 $M_\oplus$) while nebular gas remains trigger Kelvin-Helmholtz envelope contraction followed by hydrodynamic runaway H₂/He accretion.
-   - Massive growing giants carve live **Kanagawa/Crida concentric dark gaps** and **spiral Lindblad density wakes** directly into both the volumetric gas nebula and GPU particle swarm while migrating via Type I and Type II disk torques.
-4. **Photoevaporation & the Giant Impact Era (Epoch IV)**
-   - Stellar FUV/EUV photoevaporation clears the gas disk over the configured disk lifetime ($\tau_{\text{gas}}$). Without gas eccentricity damping, giant-planet perturbations excite inner-disk eccentricities and drive momentum-conserving **giant impacts**.
-   - Collisions track differentiated bulk composition (**Iron**, **Silicate**, **Water Ice**, **H₂/He Gas**), deposit impact energy into incandescent **molten magma-ocean worlds** that cool radiatively, and inject glowing **GPU ejecta plumes** and expanding shockwave rings.
-5. **Mature Planetary Architecture (Epoch V)**
-   - Settled differentiated worlds — iron-rich inner terrestrials, habitable-zone ocean worlds, super-Earths, ringed gas giants, methane ice giants, asteroid belt, and outer Kuiper debris — evolve in Keplerian equilibrium alongside a live **log-log Mass vs. Semi-Major Axis diagram** overlaid with our Solar System for comparison.
-
-## Scenarios
-
-- **Solar System Analog** — 1.0 $M_\odot$ star, nominal MMSN disk: dry inner rocky planets, snow-line Jupiter/Saturn gas giants, outer ice giants.
-- **Compact Super-Earths (M-Dwarf)** — 0.35 $M_\odot$ red dwarf with an inward snow line and tight resonant chain of rocky and oceanic worlds.
-- **Hot Jupiter Migration** — Heavy, metal-rich nebula with strong Type II torques driving a newborn giant planet deep into the inner system.
-- **Heavy Metal-Rich Disk** — 1.35 $M_\odot$ star and dense nebula forming multiple massive giants and dramatic multi-ring ALMA gaps.
-- **Metal-Poor Terrestrial Disk** — Low metallicity (`0.35× Z☉`) and short gas lifetime where gas clears before runaway gas capture can ignite.
-- **Grand Tack Resonance** — Resonant Jupiter-Saturn migration reversal that sculpts the inner disk and asteroid belt.
+- **Exact Barycentric *N*-Body Gravity (`f64`):** All-pairs Newtonian gravity with the stellar indirect reflex term, right-handed `+Y` prograde coordinates, and adaptive symplectic Velocity Verlet substepping (Δ*t* ≤ *P*<sub>min</sub>/22).
+- **Conservative 128-Bin 1D `DiskGrid`:** Implicit Thomas-tridiagonal viscous gas diffusion (Lynden-Bell & Pringle), Owen–Clarke–Ercolano inside-out EUV/FUV photoevaporation, optical-depth-blended Chiang–Goldreich + Bitsch thermodynamics, four live condensation fronts (silicates, H₂O snow line, CO₂, CO), and Kopparapu habitable zone bounds.
+- **Birnstiel Pebble Drift & Automatic Kanagawa Traps:** Finite-difference midplane pressure gradient η(*r*) with fragmentation/drift Stokes numbers — gap-opening giants automatically flip η < 0 along their outer gap rim to create bright ALMA dust rings.
+- **Core Accretion & Emergent Migration:** Ormel–Liu 2D/3D pebble capture up to Bitsch *M*<sub>iso</sub>, Ikoma Kelvin–Helmholtz contraction, Tanigawa–Tanaka gap-limited runaway gas capture, and live inner-vs-outer gap Lindblad torques plus a universal magnetospheric cavity trap (yielding Hot Jupiters and Grand Tack outward reversals without scenario-specific hacks).
+- **Giant Impacts & XUV Radius Valley:** Hill-bounded Leinhardt–Stewart mergers and grazing hit-and-run mantle stripping (producing magma oceans and iron-enriched Mercury analogs), continuous Zeng + Lopez–Fortney planetary radii, and Owen–Wu XUV photoevaporation.
+- **WebGPU HDR Rendering:** 60,000–100,000 compute-shader dust tracers with Ω<sub>K</sub>/St Stokes drag and giant-impact ejecta bursts, half-resolution Beer–Lambert volumetric gas scattering with Henyey–Greenstein phase function and edge-on dust lanes, raycast planetary spheres with warm circumplanetary sub-disks that cool into icy rings, 3-level progressive Karis bloom, and AgX filmic tone mapping.
+- **Zero-Clutter Interface:** Full-bleed cosmos on load with gentle Autopilot drift, pointer-reveal corner `⚙` settings drawer, draggable handle, anchored `?` explanations, optional Mass–Distance plot and epoch clock, and click-to-inspect planet telemetry.
 
 ## Architecture
 
-- **Pure Rust + `wgpu` 29** single-crate architecture compiled to `wasm32-unknown-unknown` via `wasm-pack`.
-- **7 WGSL shaders** (`disk_compute`, `backdrop`, `nebula_disk`, `particles`, `planets`, `overlays`, `post`) statically validated in `cargo test` via `naga`.
-- **Analytic ray-cast 3D spheres & shadowed planetary rings** in `planets.wgsl` — smooth at every zoom level from 50 AU down to hovering beside a molten protoplanet.
-- **HDR `Rgba16Float` pipeline** with soft-knee bright-pass, separable Gaussian bloom, and ACES Filmic tonemapping.
-- **Deployed on Cloudflare Workers Static Assets** at `accreto.tre.systems`.
+| Layer | Technology | Responsibility |
+| --- | --- | --- |
+| Astrophysics & 1D Disk | Rust (`src/disk.rs`, `src/physics.rs`, `src/units.rs`) | `f64` N-body Verlet, 128-bin `DiskGrid`, accretion, migration, collisions, XUV |
+| GPU Compute & HDR Render | `wgpu` 29 + WGSL (`src/renderer.rs`, `src/postprocess.rs`, `src/shaders/*.wgsl`) | 60k–100k tracer swarm, half-res volumetric disk, raycast worlds, Karis bloom, AgX |
+| Minimalist HUD & Docs | Vanilla ES modules + HTML/CSS (`static/`) | Pointer-reveal `⚙` glass drawer, HiDPI Mass Plot, `/physics` illustrated article |
+| Hosting | Cloudflare Workers Static Assets (`wrangler.jsonc`) | Edge-cached hashed bundles + clean `/physics` routing on `accreto.tre.systems` |
 
 ## Development
 
+Prerequisites: Rust (`rustup target add wasm32-unknown-unknown`), `wasm-pack`, Node.js 22+.
+
 ```bash
-# Run astrophysics unit tests + naga WGSL shader validation
+# Run all 25 physics, conservation, DiskGrid, camera, and strict core-WebGPU WGSL tests
 npm test
 
-# Type-check WASM target and run strict clippy lints
-npm run check
-npm run lint
+# Type-check wasm32 target, run strict Clippy, and check JS syntax
+npm run check && npm run lint && npm run lint:js
 
-# Build release WASM + dist/ bundle and serve locally on http://127.0.0.1:8787
-npm run dev
+# Build release WASM + content-hashed dist/ bundle
+npm run build
 
-# Dry-run or deploy to Cloudflare Workers (accreto.tre.systems)
-npm run deploy:dry-run
-npm run deploy
+# Serve dist/ locally on http://127.0.0.1:8787
+npm run serve
 ```
 
-## Controls
+## Deploying
 
-| Input | Action |
-| --- | --- |
-| **Drag** | Orbit 3D camera |
-| **Scroll** | Zoom in / out |
-| **Click planet** (3D or chart) | Inspect composition & follow with camera |
-| **Space** | Pause / resume |
-| **R** | Reset camera to oblique disk view |
-| **C** | Toggle Astrophysics controls panel |
-| **M** | Toggle Mass vs. Distance log-log diagram |
-| **Esc** | Clear planet selection / unfollow |
+```bash
+npm run build
+npx wrangler deploy --dry-run
+npx wrangler deploy
+```
 
 ## License
 
-MIT
+MIT — Total Reality Engineering (`tre.systems`)

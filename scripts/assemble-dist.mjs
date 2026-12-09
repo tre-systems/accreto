@@ -21,7 +21,7 @@ if (!existsSync(join(pkgDir, 'accreto.js')) || !existsSync(join(pkgDir, 'accreto
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 
-// Copy static files
+// Copy static assets
 cpSync(staticDir, outDir, { recursive: true });
 
 // Copy only runtime WASM + JS glue from pkg/
@@ -30,36 +30,72 @@ mkdirSync(distPkg, { recursive: true });
 cpSync(join(pkgDir, 'accreto.js'), join(distPkg, 'accreto.js'));
 cpSync(join(pkgDir, 'accreto_bg.wasm'), join(distPkg, 'accreto_bg.wasm'));
 
-// Compute short content hash for cache busting app.js, styles.css, and pkg/accreto.js
 const hashFile = (filePath) =>
   createHash('sha256').update(readFileSync(filePath)).digest('hex').slice(0, 10);
 
-const cssHash = hashFile(join(outDir, 'styles.css'));
-const appHash = hashFile(join(outDir, 'app.js'));
+const replaceChecked = (content, target, replacement, fileLabel) => {
+  if (!content.includes(target)) {
+    console.error(`Cache-bust replacement failed in ${fileLabel}: missing token ${JSON.stringify(target)}`);
+    process.exit(1);
+  }
+  return content.replaceAll(target, replacement);
+};
+
+// 1. Hash WASM first, then rewrite glue, then hash glue, then rewrite app.js, then hash app.js!
 const wasmHash = hashFile(join(distPkg, 'accreto_bg.wasm'));
 
-const indexPath = join(outDir, 'index.html');
-let indexHtml = readFileSync(indexPath, 'utf8');
-indexHtml = indexHtml
-  .replace('href="./styles.css"', `href="./styles.css?v=${cssHash}"`)
-  .replace('src="./app.js"', `src="./app.js?v=${appHash}"`);
-writeFileSync(indexPath, indexHtml, 'utf8');
+const gluePath = join(distPkg, 'accreto.js');
+let glueJs = readFileSync(gluePath, 'utf8');
+if (glueJs.includes("'accreto_bg.wasm'")) {
+  glueJs = glueJs.replaceAll("'accreto_bg.wasm'", `'accreto_bg.wasm?v=${wasmHash}'`);
+  writeFileSync(gluePath, glueJs, 'utf8');
+}
+const glueHash = hashFile(gluePath);
 
 const appPath = join(outDir, 'app.js');
 let appJs = readFileSync(appPath, 'utf8');
-appJs = appJs.replace('./pkg/accreto.js', `./pkg/accreto.js?v=${wasmHash}`);
+appJs = replaceChecked(appJs, './pkg/accreto.js', `./pkg/accreto.js?v=${glueHash}`, 'dist/app.js');
+appJs = replaceChecked(appJs, './pkg/accreto_bg.wasm', `./pkg/accreto_bg.wasm?v=${wasmHash}`, 'dist/app.js');
 writeFileSync(appPath, appJs, 'utf8');
 
-// Also cache-bust the .wasm URL referenced inside wasm-pack's generated accreto.js glue!
-const gluePath = join(distPkg, 'accreto.js');
-let glueJs = readFileSync(gluePath, 'utf8');
-glueJs = glueJs.replaceAll("'accreto_bg.wasm'", `'accreto_bg.wasm?v=${wasmHash}'`);
-writeFileSync(gluePath, glueJs, 'utf8');
+const appHash = hashFile(appPath);
+const cssHash = hashFile(join(outDir, 'styles.css'));
 
-// Verify expected output files exist
+// 2. Rewrite index.html with final hashes
+const indexPath = join(outDir, 'index.html');
+let indexHtml = readFileSync(indexPath, 'utf8');
+indexHtml = replaceChecked(indexHtml, 'href="./styles.css"', `href="./styles.css?v=${cssHash}"`, 'dist/index.html');
+indexHtml = replaceChecked(indexHtml, 'src="./app.js"', `src="./app.js?v=${appHash}"`, 'dist/index.html');
+writeFileSync(indexPath, indexHtml, 'utf8');
+
+// 3. Cache-bust /physics and 404 companion pages
+const physicsPath = join(outDir, 'physics.html');
+const notFoundPath = join(outDir, '404.html');
+const articleCssPath = join(outDir, 'article.css');
+if (existsSync(articleCssPath)) {
+  const articleCssHash = hashFile(articleCssPath);
+  for (const [pagePath, label] of [
+    [physicsPath, 'dist/physics.html'],
+    [notFoundPath, 'dist/404.html'],
+  ]) {
+    if (existsSync(pagePath)) {
+      let html = readFileSync(pagePath, 'utf8');
+      html = replaceChecked(html, 'href="/article.css"', `href="/article.css?v=${articleCssHash}"`, label);
+      writeFileSync(pagePath, html, 'utf8');
+    }
+  }
+}
+
+// 4. Verify all required production files exist
 const required = [
+  '_headers',
   'index.html',
+  'physics.html',
+  '404.html',
+  'robots.txt',
+  'sitemap.xml',
   'styles.css',
+  'article.css',
   'app.js',
   'favicon.svg',
   'manifest.json',
@@ -73,4 +109,6 @@ for (const rel of required) {
   }
 }
 
-console.log(`Assembled dist/ cleanly (wasm=${wasmHash}, app=${appHash}, css=${cssHash})`);
+console.log(
+  `Assembled dist/ cleanly (wasm=${wasmHash}, glue=${glueHash}, app=${appHash}, css=${cssHash})`,
+);

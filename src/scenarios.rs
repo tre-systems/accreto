@@ -1,21 +1,25 @@
-//! Scientifically grounded planetary-system formation scenarios and tunable parameters.
+//! Scientifically grounded planetary-system formation scenarios.
+//!
+//! Every scenario runs the EXACT SAME emergent astrophysics equations — differing ONLY in
+//! physical initial disk/stellar conditions (stellar mass, disk mass, metallicity, disk lifetime,
+//! migration efficiency, turbulent viscosity, and deterministic seed).
 
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScenarioId {
-    /// 1.0 M_sun Solar System analog: dry inner rocky planets, snow-line Jupiter & Saturn, outer ice giants.
+    /// 1.0 M_sun Solar System analog: snow-line gas giants, timescale-limited outer ice giants, rocky inner worlds.
     SolarAnalog,
-    /// 0.35 M_sun M-dwarf compact super-Earth resonant chain (TRAPPIST-1 / Kepler style).
+    /// 0.35 M_sun M-dwarf compact super-Earth / sub-Neptune chain with XUV photoevaporation radius valley.
     CompactSuperEarths,
-    /// 1.1 M_sun heavy disk where an early giant core undergoes rapid Type II inward migration.
+    /// 1.10 M_sun heavy metal-rich nebula: rapid giant formation + Type II inward migration to ~0.06 AU.
     HotJupiter,
-    /// 1.35 M_sun metal-rich massive nebula forming multiple giants and carving dramatic ALMA rings.
+    /// 1.35 M_sun massive metal-rich nebula: multiple giants carving multi-ring ALMA gaps + scattering chaos.
     HeavyMultiGiant,
-    /// 0.92 M_sun metal-poor disk where gas disperses before runaway gas capture can occur.
+    /// 0.92 M_sun metal-poor short-lived disk: low pebble flux suppresses runaway gas capture naturally.
     MetalPoorRocky,
-    /// 1.0 M_sun resonant Jupiter-Saturn Grand Tack architecture sculpting the asteroid belt.
+    /// 1.00 M_sun resonant Jupiter-Saturn disk: inward migration followed by emergent shared-gap outward tack.
     GrandTack,
 }
 
@@ -60,14 +64,16 @@ pub struct SimConfig {
     pub scenario: ScenarioId,
     /// Central protostar mass in Solar masses (0.20 - 2.00 M_sun).
     pub star_mass_solar: f64,
-    /// Protoplanetary disk mass relative to Minimum Mass Solar Nebula (0.3 - 3.0x MMSN).
+    /// Protoplanetary disk mass relative to MMSN (scaled by M_star^1.2; 0.3 - 3.0x).
     pub disk_mass_mmsn: f64,
-    /// Heavy-element metallicity Z / Z_sun (0.25 - 3.0x), directly scaling dust/pebble density.
+    /// Linear heavy-element abundance Z / Z_sun (0.25 - 3.0x).
     pub metallicity: f64,
-    /// Photoevaporation & viscous gas-disk dispersal timescale in Myr (1.5 - 10.0 Myr).
+    /// Gas-disk viscous & photoevaporation lifetime in Myr (1.5 - 10.0 Myr).
     pub disk_lifetime_myr: f64,
-    /// Multiplier on Type I & Type II disk migration torques (0.0 - 2.5x).
+    /// Multiplier on Paardekooper / Kanagawa disk migration torques (0.0 - 2.5x).
     pub migration_strength: f64,
+    /// Shakura-Sunyaev viscous turbulence alpha (~2e-4 to 1.2e-3).
+    pub alpha_visc: f64,
     /// Deterministic RNG seed.
     pub seed: u64,
 }
@@ -78,55 +84,61 @@ impl SimConfig {
             ScenarioId::SolarAnalog => Self {
                 scenario,
                 star_mass_solar: 1.0,
-                disk_mass_mmsn: 1.15,
-                metallicity: 1.05,
-                disk_lifetime_myr: 4.5,
-                migration_strength: 0.75,
+                disk_mass_mmsn: 1.25,
+                metallicity: 1.15,
+                disk_lifetime_myr: 4.8,
+                migration_strength: 0.55,
+                alpha_visc: 4.0e-4,
                 seed: 2026_0101,
             },
             ScenarioId::CompactSuperEarths => Self {
                 scenario,
                 star_mass_solar: 0.35,
-                disk_mass_mmsn: 0.95,
-                metallicity: 1.25,
+                disk_mass_mmsn: 1.10,
+                metallicity: 1.40,
                 disk_lifetime_myr: 5.5,
                 migration_strength: 1.15,
+                alpha_visc: 3.5e-4,
                 seed: 2026_0202,
             },
             ScenarioId::HotJupiter => Self {
                 scenario,
                 star_mass_solar: 1.10,
                 disk_mass_mmsn: 1.85,
-                metallicity: 1.65,
-                disk_lifetime_myr: 6.2,
-                migration_strength: 2.10,
+                metallicity: 1.75,
+                disk_lifetime_myr: 6.8,
+                migration_strength: 2.20,
+                alpha_visc: 1.25e-3,
                 seed: 2026_0303,
             },
             ScenarioId::HeavyMultiGiant => Self {
                 scenario,
                 star_mass_solar: 1.35,
-                disk_mass_mmsn: 2.30,
+                disk_mass_mmsn: 2.25,
                 metallicity: 1.95,
                 disk_lifetime_myr: 5.8,
-                migration_strength: 0.95,
+                migration_strength: 0.65,
+                alpha_visc: 4.5e-4,
                 seed: 2026_0404,
             },
             ScenarioId::MetalPoorRocky => Self {
                 scenario,
                 star_mass_solar: 0.92,
-                disk_mass_mmsn: 0.65,
-                metallicity: 0.35,
-                disk_lifetime_myr: 2.8,
-                migration_strength: 0.60,
+                disk_mass_mmsn: 0.60,
+                metallicity: 0.32,
+                disk_lifetime_myr: 2.6,
+                migration_strength: 0.50,
+                alpha_visc: 3.5e-4,
                 seed: 2026_0505,
             },
             ScenarioId::GrandTack => Self {
                 scenario,
                 star_mass_solar: 1.0,
-                disk_mass_mmsn: 1.35,
-                metallicity: 1.25,
-                disk_lifetime_myr: 4.8,
-                migration_strength: 1.25,
+                disk_mass_mmsn: 1.50,
+                metallicity: 1.35,
+                disk_lifetime_myr: 5.2,
+                migration_strength: 1.45,
+                alpha_visc: 5.5e-4,
                 seed: 2026_0606,
             },
         }

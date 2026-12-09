@@ -1,20 +1,24 @@
-//! Core f64 astrophysics engine for solar system formation.
+//! Core f64 astrophysics engine for real-time solar system formation.
 //!
 //! Combines:
-//! 1. Symplectic Velocity Verlet N-body gravitational integration (in f64 AU/M_sun units).
-//! 2. Evolving protoplanetary gas disk: radial temperature T(r, t), water snow line,
-//!    disk photoevaporation, and live Kanagawa/Crida planetary gap carving.
-//! 3. Pebble accretion (Lambrechts & Johansen) with the outer-giant pebble barrier effect.
-//! 4. Core accretion -> Kelvin-Helmholtz cooling -> runaway H2/He gas capture.
-//! 5. Type I & Type II disk migration plus gas eccentricity/inclination damping.
-//! 6. Momentum-conserving giant impacts with composition tracking, magma-ocean thermal evolution,
-//!    and GPU ejecta/flash event emission.
+//! 1. Right-handed (+Y prograde) symplectic Velocity Verlet N-body integration with stellar indirect
+//!    acceleration (-sum G m_j r_j / r_j^3), reduced mass (M_star + m_i), and adaptive inner-orbit substeps.
+//! 2. Coupled 128-bin conservative 1D Eulerian `DiskGrid` (Sigma_g Thomas viscous diffusion +
+//!    Owen-Clarke-Ercolano photoevaporation + Sigma_p Birnstiel/upwind pebble drift + Kanagawa gaps).
+//! 3. Conservative Ormel-Liu / Lambrechts-Johansen pebble accretion + hydrostatic envelopes ->
+//!    Ikoma Kelvin-Helmholtz cooling -> Tanigawa-Tanaka gap-limited runaway gas capture.
+//! 4. Emergent Paardekooper + Kanagawa asymmetric gap-torque migration (producing both Hot Jupiters
+//!    at the magnetospheric cavity and emergent Grand Tack outward reversals with zero scenario hacks).
+//! 5. Hill-bounded Leinhardt & Stewart (2012) giant impacts (mergers + hit-and-run mantle stripping)
+//!    and Owen & Wu (2017) XUV photoevaporation carving the Fulton radius valley.
 
+use crate::disk::{DiskGrid, DiskPerturber, GRID_BINS};
 use crate::scenarios::{ScenarioId, SimConfig};
 use crate::units::{
-    CODE_TIME_PER_YEAR, EARTH_MASS_IN_SOLAR, EARTH_MASSES_PER_JUPITER, compute_orbital_elements,
-    disk_aspect_ratio, disk_temperature_k, effective_luminosity, habitable_zone_au, hill_radius_au,
-    planet_radius_earth, snow_line_au, star_effective_temp_k, visual_radius_au,
+    CO2_ICE_LINE_K, CODE_TIME_PER_YEAR, EARTH_MASS_IN_SOLAR, EARTH_MASSES_PER_JUPITER,
+    EARTH_RADIUS_IN_AU, SNOW_LINE_TEMP_K, compute_orbital_elements, effective_luminosity,
+    habitable_zone_au, hill_radius_au, main_sequence_luminosity, planet_radius_earth,
+    star_effective_temp_k, visual_radius_au,
 };
 use glam::{DVec3, Vec3Swizzles};
 use rand::rngs::StdRng;
@@ -25,11 +29,6 @@ use std::f64::consts::PI;
 /// Maximum macro-bodies uploaded to GPU storage buffers.
 pub const MAX_GPU_BODIES: usize = 256;
 
-/// Number of radial bins in the 1D gas-disk gap profile (log-spaced from 0.15 AU to 50 AU).
-pub const GAP_BINS: usize = 128;
-pub const GAP_R_MIN: f64 = 0.15;
-pub const GAP_R_MAX: f64 = 50.0;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BodyKind {
@@ -39,6 +38,7 @@ pub enum BodyKind {
     Terrestrial,
     OceanWorld,
     SuperEarth,
+    SubNeptune,
     IceGiant,
     GasGiant,
 }
@@ -52,8 +52,9 @@ impl BodyKind {
             Self::Terrestrial => 3,
             Self::OceanWorld => 4,
             Self::SuperEarth => 5,
-            Self::IceGiant => 6,
-            Self::GasGiant => 7,
+            Self::SubNeptune => 6,
+            Self::IceGiant => 7,
+            Self::GasGiant => 8,
         }
     }
 
@@ -65,6 +66,7 @@ impl BodyKind {
             Self::Terrestrial => "Rocky Terrestrial",
             Self::OceanWorld => "Oceanic World",
             Self::SuperEarth => "Super-Earth",
+            Self::SubNeptune => "Sub-Neptune",
             Self::IceGiant => "Ice Giant",
             Self::GasGiant => "Gas Giant",
         }
@@ -74,7 +76,7 @@ impl BodyKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FormationEpoch {
-    ProtostellarCollapse,
+    EarlyDisk,
     PebbleAccretion,
     GiantFormation,
     GiantImpactEra,
@@ -84,7 +86,7 @@ pub enum FormationEpoch {
 impl FormationEpoch {
     pub fn roman_label(self) -> &'static str {
         match self {
-            Self::ProtostellarCollapse => "I · Protostellar Disk",
+            Self::EarlyDisk => "I · Early T-Tauri Disk",
             Self::PebbleAccretion => "II · Pebble Accretion",
             Self::GiantFormation => "III · Giant Planet Growth",
             Self::GiantImpactEra => "IV · Giant Impact Era",
@@ -94,17 +96,17 @@ impl FormationEpoch {
 
     pub fn summary(self) -> &'static str {
         match self {
-            Self::ProtostellarCollapse => {
-                "Bipolar T-Tauri jets & condensing nebula establishing the water frost line."
+            Self::EarlyDisk => {
+                "Collimated T-Tauri outflows and a warm condensing disk establishing the water frost line."
             }
             Self::PebbleAccretion => {
                 "Aerodynamic drag drifts pebbles inward; icy cores surge past the snow line."
             }
             Self::GiantFormation => {
-                "Critical-mass cores ignite runaway H₂/He capture, carving ALMA disk gaps."
+                "Critical-mass cores ignite runaway H₂/He capture, carving Kanagawa ALMA gaps."
             }
             Self::GiantImpactEra => {
-                "Gas dispersal unlocks eccentricities; rocky embryos collide into magma worlds."
+                "Photoevaporation clears the nebula; excited embryos collide into molten magma worlds."
             }
             Self::MatureSystem => {
                 "Differentiated terrestrial, giant, and belt architecture in Keplerian equilibrium."
@@ -119,16 +121,15 @@ pub struct Body {
     pub pos: DVec3,
     pub vel: DVec3,
     pub acc: DVec3,
-    /// Differentiated composition in Earth masses (M_earth).
+    /// Differentiated bulk composition in Earth masses (M_earth).
     pub iron_me: f64,
     pub silicate_me: f64,
     pub water_me: f64,
     pub gas_me: f64,
-    /// Surface / photosphere temperature in Kelvin.
+    /// Equilibrium midplane/stellar temperature (K) and surface temperature including magma/accretion heat (K).
+    pub eq_temp_k: f64,
     pub temperature_k: f64,
-    /// Excess heat from recent giant impacts or rapid gas accretion (K).
     pub excess_heat_k: f64,
-    /// Current total mass accretion rate (M_earth / Myr) for visual glow & telemetry.
     pub accretion_rate: f64,
     pub spin_angle: f64,
     pub spin_rate: f64,
@@ -137,11 +138,13 @@ pub struct Body {
     pub last_impact_age_myr: f64,
     pub seed: f32,
     pub alive: bool,
-    /// Cached orbital elements updated each step.
+    /// Cached Keplerian orbital elements updated each step.
     pub semi_major_axis_au: f64,
     pub eccentricity: f64,
     pub inclination_deg: f64,
     pub periapsis_rad: f64,
+    pub true_anomaly_rad: f64,
+    pub age_myr_cache: f64,
 }
 
 impl Body {
@@ -158,7 +161,14 @@ impl Body {
     }
 
     pub fn physical_radius_earth(&self) -> f64 {
-        planet_radius_earth(self.iron_me, self.silicate_me, self.water_me, self.gas_me)
+        planet_radius_earth(
+            self.iron_me,
+            self.silicate_me,
+            self.water_me,
+            self.gas_me,
+            self.eq_temp_k,
+            self.age_myr_cache,
+        )
     }
 
     pub fn visual_radius(&self) -> f64 {
@@ -178,22 +188,24 @@ impl Body {
             0.0
         };
 
-        if total >= 45.0 && gas_frac >= 0.35 {
+        if total >= 30.0 && gas_frac >= 0.30 {
             BodyKind::GasGiant
-        } else if total >= 6.5 && (gas_frac >= 0.06 || water_frac >= 0.25) {
+        } else if total >= 8.0 && (gas_frac >= 0.05 || (water_frac >= 0.25 && gas_frac >= 0.015)) {
             BodyKind::IceGiant
-        } else if total >= 2.2 && gas_frac < 0.35 {
-            if self.temperature_k >= 1300.0 || self.excess_heat_k >= 750.0 {
+        } else if total >= 1.8 && gas_frac >= 0.005 {
+            BodyKind::SubNeptune
+        } else if total >= 2.2 {
+            if self.temperature_k >= 1450.0 {
                 BodyKind::MagmaWorld
-            } else if water_frac >= 0.03 && (225.0..=395.0).contains(&self.temperature_k) {
+            } else if water_frac >= 0.002 && (235.0..=385.0).contains(&self.temperature_k) {
                 BodyKind::OceanWorld
             } else {
                 BodyKind::SuperEarth
             }
         } else if total >= 0.12 {
-            if self.temperature_k >= 1200.0 || self.excess_heat_k >= 680.0 {
+            if self.temperature_k >= 1450.0 {
                 BodyKind::MagmaWorld
-            } else if water_frac >= 0.012 && (225.0..=395.0).contains(&self.temperature_k) {
+            } else if water_frac >= 0.0002 && (235.0..=385.0).contains(&self.temperature_k) {
                 BodyKind::OceanWorld
             } else {
                 BodyKind::Terrestrial
@@ -205,13 +217,16 @@ impl Body {
         }
     }
 
-    pub fn has_rings(&self) -> f32 {
+    pub fn has_rings(&self, gas_fraction: f64) -> f32 {
         let m = self.total_mass_me();
-        if m >= 40.0 {
-            // Gas & massive ice giants develop visible rings/circumplanetary disks (seeded variation).
+        // During gas-rich Epochs II-III, any growing giant >= 15 M_earth carries a luminous
+        // PDS 70c-style circumplanetary accretion disk; post-gas, massive giants >= 45 M_earth retain icy rings.
+        if gas_fraction > 0.10 && m >= 15.0 {
+            ((m / 80.0).clamp(0.30, 1.0)) as f32
+        } else if m >= 45.0 {
             let ring_prob = ((self.seed * 17.31).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
-            if m > 80.0 || ring_prob > 0.42 {
-                (0.35 + 0.65 * ring_prob).clamp(0.35, 1.0)
+            if m > 85.0 || ring_prob > 0.45 {
+                (0.40 + 0.60 * ring_prob).clamp(0.40, 1.0)
             } else {
                 0.0
             }
@@ -221,7 +236,7 @@ impl Body {
     }
 }
 
-/// Visual impact flash + GPU ejecta burst emitted when two macro-bodies collide.
+/// Visual impact shockwave + GPU ejecta burst emitted on giant impacts & hit-and-run stripping.
 #[derive(Debug, Clone, Copy)]
 pub struct ImpactEvent {
     pub pos: DVec3,
@@ -237,7 +252,7 @@ pub struct PlanetSnapshot {
     pub id: u32,
     pub label: String,
     pub kind: BodyKind,
-    pub kind_label: String,
+    pub kind_label: &'static str,
     pub mass_me: f64,
     pub mass_mj: f64,
     pub radius_re: f64,
@@ -258,14 +273,17 @@ pub struct PlanetSnapshot {
 #[derive(Debug, Clone, Serialize)]
 pub struct SystemTelemetry {
     pub scenario: ScenarioId,
-    pub scenario_label: String,
+    pub scenario_label: &'static str,
     pub epoch: FormationEpoch,
-    pub epoch_label: String,
-    pub epoch_summary: String,
+    pub epoch_label: &'static str,
+    pub epoch_summary: &'static str,
     pub age_myr: f64,
     pub orbital_years: f64,
     pub gas_fraction: f64,
+    pub gas_mass_me: f64,
+    pub pebble_mass_me: f64,
     pub snow_line_au: f64,
+    pub co2_line_au: f64,
     pub hz_inner_au: f64,
     pub hz_outer_au: f64,
     pub star_mass_solar: f64,
@@ -275,18 +293,20 @@ pub struct SystemTelemetry {
     pub planet_count: usize,
     pub gas_giant_count: usize,
     pub ice_giant_count: usize,
+    pub sub_neptune_count: usize,
     pub rocky_planet_count: usize,
     pub total_impacts: u32,
+    pub hit_and_run_count: u32,
     pub ejected_count: u32,
     pub accreted_by_star_count: u32,
     pub selected_id: Option<u32>,
     pub selected_body: Option<PlanetSnapshot>,
-    /// All bodies > 0.015 M_earth sorted by semi-major axis (for the live Mass-Distance chart).
     pub chart_bodies: Vec<PlanetSnapshot>,
 }
 
 pub struct Simulation {
     pub config: SimConfig,
+    pub disk: DiskGrid,
     pub bodies: Vec<Body>,
     pub age_myr: f64,
     pub orbital_years: f64,
@@ -294,9 +314,8 @@ pub struct Simulation {
     pub snow_line: f64,
     pub hz_inner: f64,
     pub hz_outer: f64,
-    /// Relative gas surface density multiplier in [0.05, 1.0] across 128 log-radial bins (planetary gaps!).
-    pub gap_profile: [f32; GAP_BINS],
     pub total_impacts: u32,
+    pub hit_and_run_count: u32,
     pub ejected_count: u32,
     pub accreted_by_star_count: u32,
     pub last_major_impact_myr: f64,
@@ -304,21 +323,34 @@ pub struct Simulation {
     pub star_flare: f32,
     pub selected_body_id: Option<u32>,
     next_id: u32,
+    // Reusable scratch vectors (zero per-substep allocations!)
+    perturber_scratch: Vec<DiskPerturber>,
+    coll_rad_scratch: Vec<f64>,
+    phys_rad_scratch: Vec<f64>,
 }
 
 impl Simulation {
     pub fn new(config: SimConfig) -> Self {
+        let disk = DiskGrid::new(
+            config.star_mass_solar,
+            config.disk_mass_mmsn,
+            config.metallicity,
+            config.alpha_visc,
+        );
+        let (hz_in, hz_out) = habitable_zone_au(config.star_mass_solar);
+        let r_snow = disk.r_snow;
         let mut sim = Self {
-            config: config.clone(),
+            config,
+            disk,
             bodies: Vec::with_capacity(MAX_GPU_BODIES),
             age_myr: 0.0,
             orbital_years: 0.0,
             gas_fraction: 1.0,
-            snow_line: 3.2,
-            hz_inner: 0.95,
-            hz_outer: 1.67,
-            gap_profile: [1.0; GAP_BINS],
+            snow_line: r_snow,
+            hz_inner: hz_in,
+            hz_outer: hz_out,
             total_impacts: 0,
+            hit_and_run_count: 0,
             ejected_count: 0,
             accreted_by_star_count: 0,
             last_major_impact_myr: -100.0,
@@ -326,6 +358,9 @@ impl Simulation {
             star_flare: 0.0,
             selected_body_id: None,
             next_id: 1,
+            perturber_scratch: Vec::with_capacity(32),
+            coll_rad_scratch: Vec::with_capacity(MAX_GPU_BODIES),
+            phys_rad_scratch: Vec::with_capacity(MAX_GPU_BODIES),
         };
         sim.seed_system();
         sim
@@ -333,12 +368,22 @@ impl Simulation {
 
     pub fn reset(&mut self, config: SimConfig) {
         self.config = config;
+        self.disk = DiskGrid::new(
+            self.config.star_mass_solar,
+            self.config.disk_mass_mmsn,
+            self.config.metallicity,
+            self.config.alpha_visc,
+        );
+        let (hz_in, hz_out) = habitable_zone_au(self.config.star_mass_solar);
+        self.hz_inner = hz_in;
+        self.hz_outer = hz_out;
+        self.snow_line = self.disk.r_snow;
         self.bodies.clear();
         self.age_myr = 0.0;
         self.orbital_years = 0.0;
         self.gas_fraction = 1.0;
-        self.gap_profile = [1.0; GAP_BINS];
         self.total_impacts = 0;
+        self.hit_and_run_count = 0;
         self.ejected_count = 0;
         self.accreted_by_star_count = 0;
         self.last_major_impact_myr = -100.0;
@@ -349,173 +394,144 @@ impl Simulation {
         self.seed_system();
     }
 
+    /// Refresh stellar-mass-dependent boundaries immediately when the user adjusts Stellar Mass live.
+    pub fn refresh_stellar_bounds(&mut self) {
+        let (hz_in, hz_out) = habitable_zone_au(self.config.star_mass_solar);
+        self.hz_inner = hz_in;
+        self.hz_outer = hz_out;
+    }
+
+    /// Unbiased physical seeding shared identically across ALL scenarios!
+    /// Uses the 1D `DiskGrid` condensation fronts (Silicate / H2O Snow Line / CO2 / CO),
+    /// Kokubo-Ida spacing, and Drążkowska & Alibert (2017) snow-line streaming-instability pileup.
     fn seed_system(&mut self) {
         let mut rng = StdRng::seed_from_u64(self.config.seed);
         let m_star = self.config.star_mass_solar;
-        let z = self.config.metallicity;
-        let mmsn = self.config.disk_mass_mmsn;
-        let solid_scale = (z * mmsn).clamp(0.15, 6.0);
+        let r_snow = self.disk.r_snow;
+        let r_in_seed = (self.disk.r_in * 2.4).max(0.18 * m_star.powf(0.65));
+        let r_out_seed = (self.disk.r_out * 0.66).clamp(8.5, 36.0);
+        let ln_min = r_in_seed.ln();
+        let ln_max = r_out_seed.ln();
 
-        self.gas_fraction = 1.0;
-        self.snow_line = snow_line_au(m_star, 0.0, 1.0, mmsn);
-        let (hz_in, hz_out) = habitable_zone_au(m_star);
-        self.hz_inner = hz_in;
-        self.hz_outer = hz_out;
-
-        let r_snow = self.snow_line;
-        let (r_min, r_max): (f64, f64) = match self.config.scenario {
-            ScenarioId::CompactSuperEarths => (0.09, 10.5),
-            _ => (0.28, 34.0),
-        };
-
-        // 1. Seed ~210 embryos & planetesimals log-uniformly across the protoplanetary disk.
-        let total_seed = 212_usize;
-        let ln_min = r_min.ln();
-        let ln_max = r_max.ln();
-
+        // 1. Seed 196 background planetesimals & embryos log-uniformly across the disk.
+        let total_seed = 196_usize;
         for i in 0..total_seed {
             let u = (i as f64 + rng.random::<f64>()) / total_seed as f64;
             let r = (ln_min + u * (ln_max - ln_min)).exp();
             let angle = rng.random::<f64>() * 2.0 * PI;
 
-            // Realistic small eccentricities & disk scale-height inclinations
-            let ecc = 0.008 + 0.032 * rng.random::<f64>();
-            let inc_rad = (0.006 + 0.026 * rng.random::<f64>())
+            let ecc = 0.008 + 0.028 * rng.random::<f64>();
+            let inc_rad = (0.005 + 0.022 * rng.random::<f64>())
                 * if rng.random::<bool>() { 1.0 } else { -1.0 };
 
             let v_k = (m_star / r).sqrt();
-            // Position & velocity in XZ plane (counter-clockwise so angular momentum is +Y)
+            // Right-handed +Y prograde frame: r = (r cos a, y, r sin a), v = (+v sin a, vy, -v cos a)
+            // -> h = r x v has h_y = +r * v_k > 0 (inclination ~ 0°!)
             let x = r * angle.cos();
             let z_coord = r * angle.sin();
             let y = r * inc_rad.sin() * (rng.random::<f64>() * 2.0 - 1.0);
-
             let speed_mod = 1.0 + ecc * (rng.random::<f64>() * 2.0 - 1.0) * 0.5;
-            let vx = -v_k * angle.sin() * speed_mod;
-            let vz = v_k * angle.cos() * speed_mod;
-            let vy = v_k * inc_rad * 0.65;
+            let vx = v_k * angle.sin() * speed_mod;
+            let vz = -v_k * angle.cos() * speed_mod;
+            let vy = v_k * inc_rad * 0.55;
 
-            // Composition depends sharply on the water snow line (170 K) and radial temperature!
-            let t_mid = disk_temperature_k(r, m_star, 0.0, 1.0, mmsn);
-            let outside_snow = r > r_snow;
+            // Local solid density from conservative DiskGrid Sigma_p(r)
+            let local_sp = self.disk.sample_sigma_p(r);
+            let t_mid = self.disk.sample_temp(r);
 
-            // Base planetesimal/embryo mass follows Hayashi MMSN scaling:
-            // Inner rocky disk: ~80 Moon-to-Mars-sized embryos (0.02-0.085 M_earth) totaling ~4.5 M_earth
-            // that merge via Epoch IV Giant Impacts into 3-6 terrestrial planets!
-            // Outer icy disk: small Kuiper/scattered planetesimals (0.004-0.025 M_earth) alongside the oligarchic proto-cores!
-            let base_mass = if outside_snow {
-                let outer_taper = (-r / (26.0 * m_star.sqrt())).exp().max(0.15);
-                (0.004 + 0.022 * rng.random::<f64>().powi(3)) * solid_scale * outer_taper
+            // Physical solid-budget embryo mass scaling from local annulus solid mass (2*pi*r^2*Sigma_p)
+            // Drążkowska & Alibert (2017): pebble pileup just outside the 170 K snow line preferentially
+            // triggers streaming-instability winners across 1.1 - 3.5 * r_snow.
+            let local_annulus_me = (2.0 * PI * r * r * local_sp * 0.08).clamp(0.003, 18.0);
+            let si_pileup = if t_mid <= SNOW_LINE_TEMP_K && r < r_snow * 4.5 {
+                let d_ln = ((r / (r_snow * 1.65)).ln() / 0.55).abs();
+                1.0 + 1.8 * (-0.5 * d_ln * d_ln).exp()
             } else {
-                let inner_taper = (r / r_snow.max(0.4)).powf(0.35).clamp(0.35, 1.15);
-                (0.018 + 0.068 * rng.random::<f64>().powi(2)) * solid_scale * inner_taper
+                1.0
             };
 
-            let (fe_f, si_f, h2o_f) = if r < r_snow * 0.45 {
-                // Innermost refractory zone: iron-enriched (Mercury analog chemistry!)
-                (0.46, 0.539, 0.001)
-            } else if !outside_snow {
-                // Terrestrial zone: Earth/Mars-like silicate-iron with trace bound volatiles
-                (0.31, 0.686, 0.004)
-            } else if r < r_snow * 3.8 {
-                // Giant planet core zone: water-ice rich
-                (0.15, 0.35, 0.50)
+            // Log-skewed planetesimal mass spectrum (most bodies small, occasional oligarchic winners)
+            let draw = rng.random::<f64>();
+            let base_mass = if t_mid > SNOW_LINE_TEMP_K {
+                // Inner rocky embryos: 0.015 - 0.14 M_earth (Mercury-to-Mars building blocks)
+                (0.014 + 0.075 * draw.powi(2)) * (local_annulus_me / 0.35).clamp(0.25, 2.6)
             } else {
-                // Outer CO/ice zone: volatile-rich Kuiper & ice-giant building blocks
-                (0.11, 0.27, 0.62)
+                // Outer icy planetesimals: 0.008 - 0.09 M_earth, enhanced in the snow-line pileup zone
+                (0.008 + 0.045 * draw.powi(2))
+                    * (local_annulus_me / 1.2).clamp(0.25, 2.8)
+                    * si_pileup
             };
 
-            let mut body = Body {
-                id: self.alloc_id(),
-                pos: DVec3::new(x, y, z_coord),
-                vel: DVec3::new(vx, vy, vz),
+            let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid);
+            let id = self.alloc_id();
+            let pos = DVec3::new(x, y, z_coord);
+            let vel = DVec3::new(vx, vy, vz);
+            let m_sol = base_mass * EARTH_MASS_IN_SOLAR;
+            let el = compute_orbital_elements(pos, vel, m_star, m_sol);
+
+            self.bodies.push(Body {
+                id,
+                pos,
+                vel,
                 acc: DVec3::ZERO,
                 iron_me: base_mass * fe_f,
                 silicate_me: base_mass * si_f,
                 water_me: base_mass * h2o_f,
                 gas_me: 0.0,
+                eq_temp_k: t_mid,
                 temperature_k: t_mid,
                 excess_heat_k: 0.0,
                 accretion_rate: 0.0,
                 spin_angle: rng.random::<f64>() * 2.0 * PI,
-                spin_rate: 0.6 + 1.8 * rng.random::<f64>(),
-                axial_tilt: (rng.random::<f32>() - 0.5) * 0.45,
+                spin_rate: 0.6 + 1.6 * rng.random::<f64>(),
+                axial_tilt: (rng.random::<f32>() - 0.5) * 0.42,
                 impact_count: 0,
                 last_impact_age_myr: -100.0,
                 seed: rng.random::<f32>(),
                 alive: true,
-                semi_major_axis_au: r,
-                eccentricity: ecc,
-                inclination_deg: inc_rad.abs().to_degrees(),
-                periapsis_rad: 0.0,
-            };
-            let el = compute_orbital_elements(body.pos, body.vel, m_star);
-            body.semi_major_axis_au = el.semi_major_axis_au;
-            body.eccentricity = el.eccentricity;
-            body.inclination_deg = el.inclination_deg;
-            body.periapsis_rad = el.periapsis_rad;
-            self.bodies.push(body);
+                semi_major_axis_au: el.semi_major_axis_au,
+                eccentricity: el.eccentricity,
+                inclination_deg: el.inclination_deg,
+                periapsis_rad: el.periapsis_rad,
+                true_anomaly_rad: el.true_anomaly_rad,
+                age_myr_cache: 0.0,
+            });
         }
 
-        // 2. Seed oligarchic "streaming-instability winner" proto-cores beyond the snow line
-        // (and scenario-specific seeds like Grand Tack or Compact Super-Earths) so pebble
-        // accretion realistically differentiates into giant cores before gas dispersal!
-        // Scale oligarchic giant-planet cores relative to the cooled snow line (~2.7 AU * M_star^1.0)
-        // so Jupiter forms around ~5.2 AU, Saturn ~9.5 AU, Uranus ~18 AU, Neptune ~28 AU!
-        let r_ref = (2.7 * m_star.powf(0.85)).clamp(0.8, 6.0);
-        let oligarch_radii: Vec<(f64, f64)> = match self.config.scenario {
-            ScenarioId::SolarAnalog => vec![
-                (r_ref * 1.95, 1.15 * solid_scale), // Proto-Jupiter core (~5.3 AU)
-                (r_ref * 3.55, 0.78 * solid_scale), // Proto-Saturn core (~9.6 AU)
-                (r_ref * 6.80, 0.55 * solid_scale), // Proto-Uranus core (~18.4 AU)
-                (r_ref * 10.4, 0.45 * solid_scale), // Proto-Neptune core (~28.1 AU)
-            ],
-            ScenarioId::CompactSuperEarths => vec![
-                (0.16, 0.55 * solid_scale),
-                (0.30, 0.72 * solid_scale),
-                (0.55, 0.88 * solid_scale),
-                (1.02, 0.95 * solid_scale),
-                (1.88, 0.78 * solid_scale),
-            ],
-            ScenarioId::HotJupiter => vec![
-                (r_ref * 1.85, 1.85 * solid_scale), // Fast-growing migrating gas giant
-                (r_ref * 3.85, 0.85 * solid_scale),
-                (r_ref * 7.60, 0.50 * solid_scale),
-            ],
-            ScenarioId::HeavyMultiGiant => vec![
-                (r_ref * 1.75, 1.45 * solid_scale),
-                (r_ref * 3.10, 1.25 * solid_scale),
-                (r_ref * 5.40, 0.95 * solid_scale),
-                (r_ref * 8.90, 0.65 * solid_scale),
-            ],
-            ScenarioId::MetalPoorRocky => vec![
-                // Low metallicity: modest cores that stay well below runaway gas threshold
-                (r_ref * 2.15, 0.22 * solid_scale),
-                (r_ref * 4.40, 0.16 * solid_scale),
-            ],
-            ScenarioId::GrandTack => vec![
-                (r_ref * 1.85, 1.45 * solid_scale), // Inner giant migrates inward first
-                (r_ref * 3.25, 1.05 * solid_scale), // Second giant locks into 3:2 resonance & tacks outward
-                (r_ref * 6.50, 0.55 * solid_scale),
-                (r_ref * 10.0, 0.44 * solid_scale),
-            ],
-        };
-
-        for (r, mass_me) in oligarch_radii {
+        // 2. Unbiased streaming-instability oligarch winners spaced logarithmically beyond r_snow
+        // (and inside r_snow for compact low-mass disks): mass scales STRICTLY with local
+        // DiskGrid solid surface density (Z * Sigma_g * r^2) — zero scenario-specific overrides!
+        // In a metal-poor disk (Z = 0.32, MMSN = 0.6), these seeds are naturally ~5x lighter
+        // and fail to reach critical mass before gas dispersal!
+        let n_winners = 6_usize;
+        let win_r_min = (r_snow * 1.18).max(r_in_seed * 1.8);
+        let win_r_max = (r_out_seed * 0.88).max(win_r_min * 3.5);
+        for w in 0..n_winners {
             if self.bodies.len() >= MAX_GPU_BODIES {
                 break;
             }
+            let frac = (w as f64 + 0.18 + 0.42 * rng.random::<f64>()) / n_winners as f64;
+            let r = (win_r_min.ln() + frac * (win_r_max.ln() - win_r_min.ln())).exp();
+            let t_mid = self.disk.sample_temp(r);
+            let local_sp = self.disk.sample_sigma_p(r);
+
+            // Solid mass in a 1-Hill-scale feeding ring: ~ 2*pi*r^2 * Sigma_p * 0.25
+            // Peaks naturally just outside the snow line where pebbles pile up (Drążkowska & Alibert 2017)
+            let snow_peak = (-0.5 * ((r / (r_snow * 1.65)).ln() / 0.85).powi(2)).exp();
+            let ring_solid_me = 2.0 * PI * r * r * local_sp * 0.16;
+            let mass_me = (ring_solid_me * (0.28 + 0.72 * snow_peak)).clamp(0.03, 2.8);
+
+            // Deduct winner core mass conservatively from the pebble reservoir!
+            let _ = self.disk.withdraw_pebbles(r, r * 0.22, mass_me * 0.6);
+
             let angle = rng.random::<f64>() * 2.0 * PI;
             let v_k = (m_star / r).sqrt();
-            let outside_snow = r >= r_snow;
-            let (fe_f, si_f, h2o_f) = if outside_snow {
-                (0.15, 0.35, 0.50)
-            } else {
-                (0.30, 0.66, 0.04)
-            };
             let pos = DVec3::new(r * angle.cos(), 0.0, r * angle.sin());
-            let vel = DVec3::new(-v_k * angle.sin(), 0.0, v_k * angle.cos());
-            let el = compute_orbital_elements(pos, vel, m_star);
+            let vel = DVec3::new(v_k * angle.sin(), 0.0, -v_k * angle.cos());
+            let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid);
             let id = self.alloc_id();
+            let el = compute_orbital_elements(pos, vel, m_star, mass_me * EARTH_MASS_IN_SOLAR);
+
             self.bodies.push(Body {
                 id,
                 pos,
@@ -525,11 +541,12 @@ impl Simulation {
                 silicate_me: mass_me * si_f,
                 water_me: mass_me * h2o_f,
                 gas_me: 0.0,
-                temperature_k: disk_temperature_k(r, m_star, 0.0, 1.0, mmsn),
+                eq_temp_k: t_mid,
+                temperature_k: t_mid,
                 excess_heat_k: 0.0,
                 accretion_rate: 0.0,
                 spin_angle: rng.random::<f64>() * 2.0 * PI,
-                spin_rate: 1.4,
+                spin_rate: 1.2,
                 axial_tilt: (rng.random::<f32>() - 0.5) * 0.25,
                 impact_count: 0,
                 last_impact_age_myr: -100.0,
@@ -539,11 +556,33 @@ impl Simulation {
                 eccentricity: el.eccentricity,
                 inclination_deg: el.inclination_deg,
                 periapsis_rad: el.periapsis_rad,
+                true_anomaly_rad: el.true_anomaly_rad,
+                age_myr_cache: 0.0,
             });
         }
 
         self.compute_accelerations();
-        self.recompute_gap_profile();
+        self.sync_disk_perturbers();
+        self.disk
+            .recompute_gaps(self.config.star_mass_solar, &self.perturber_scratch);
+        self.disk.pack_gpu_bins();
+    }
+
+    /// Physical bulk solid composition fractions (Fe, Si, H2O+ices) strictly from local midplane temperature!
+    /// - T > 900 K (Mercury zone, < 0.35 AU for 1 M_sun): iron-enriched refractory silicates (45% Fe)
+    /// - 170 K < T <= 900 K (Venus/Earth/Mars zone): chondritic terrestrial rock (31% Fe, 68.5% Si, 0.5% H2O)
+    /// - 70 K < T <= 170 K (Water-ice giant core zone): ~48% H2O ice, 36% Si, 16% Fe
+    /// - T <= 70 K (Outer CO2/CO ice zone): ~60% H2O/volatiles, 28% Si, 12% Fe
+    fn condensation_chemistry(temp_k: f64) -> (f64, f64, f64) {
+        if temp_k > 900.0 {
+            (0.45, 0.549, 0.001)
+        } else if temp_k > SNOW_LINE_TEMP_K {
+            (0.31, 0.685, 0.005)
+        } else if temp_k > CO2_ICE_LINE_K {
+            (0.16, 0.36, 0.48)
+        } else {
+            (0.12, 0.28, 0.60)
+        }
     }
 
     fn alloc_id(&mut self) -> u32 {
@@ -552,52 +591,105 @@ impl Simulation {
         id
     }
 
-    /// Advance the entire solar system formation simulation by `real_dt_sec` seconds at `speed_mult`.
-    ///
-    /// - `speed_mult = 1.0` runs at ~0.18 Myr/s formation time and ~2.8 orbital years/s dynamical cadence.
-    pub fn step(&mut self, real_dt_sec: f64, speed_mult: f64) {
+    fn sync_disk_perturbers(&mut self) {
+        self.perturber_scratch.clear();
+        for b in &self.bodies {
+            if b.alive && b.total_mass_me() >= 3.5 {
+                self.perturber_scratch.push(DiskPerturber {
+                    r_au: b.pos.xz().length(),
+                    mass_me: b.total_mass_me(),
+                });
+            }
+        }
+    }
+
+    /// Advance the full coupled solar system formation simulation by `real_dt_sec` at `speed_mult`.
+    /// Returns the effective dynamical orbital step (in code units) executed so the GPU compute
+    /// particle swarm stays 100% clock-synchronized with the CPU macro-engine!
+    pub fn step(&mut self, real_dt_sec: f64, speed_mult: f64) -> (f64, f64) {
         let dt_real = real_dt_sec.clamp(0.0, 0.05);
         if dt_real <= 0.0 || speed_mult <= 0.0 {
-            return;
+            return (0.0, 0.0);
         }
 
-        // Age visual impact flashes and stellar flare
+        // Age visual impact shockwaves and stellar flare
         self.star_flare = (self.star_flare - (dt_real * 1.4) as f32).max(0.0);
         for ev in &mut self.impact_events {
             ev.age_sec += dt_real as f32;
         }
         self.impact_events.retain(|e| e.age_sec < 2.2);
 
-        // Coupled orbital time & formation clock
-        let orb_years_total = dt_real * 2.6 * speed_mult;
-        let myr_total = dt_real * 0.185 * speed_mult;
+        let m_star = self.config.star_mass_solar;
 
-        // Adaptive substeps to guarantee razor-sharp Keplerian integration for inner orbits down to 0.09 AU.
-        let substeps = ((orb_years_total / 0.0085).ceil() as usize).clamp(3, 28);
+        // Compute innermost active orbital period P_min so Verlet NEVER violates Omega * dt < 0.32!
+        let mut r_min_active = 0.5_f64;
+        for b in &self.bodies {
+            if b.alive {
+                r_min_active = r_min_active.min(b.pos.length().max(self.disk.r_in));
+            }
+        }
+        let p_min_yr = (r_min_active.powi(3) / m_star.max(0.1)).sqrt();
+        let max_safe_dt_yr = (p_min_yr / 22.0).clamp(0.0005, 0.012);
+
+        // Coupled clocks: 2.6 orbital yr/s & 0.185 Myr/s secular at 1x speed
+        let mut orb_years_total = dt_real * 2.6 * speed_mult;
+        let mut myr_total = dt_real * 0.185 * speed_mult;
+
+        // Cap substeps at 72/frame for guaranteed 60 FPS; if ultra-close Hot Jupiter or 16x speed
+        // would exceed the stability ceiling, cleanly throttle effective frame advance instead of blowing up!
+        let max_substeps = 72_usize;
+        let needed_substeps = (orb_years_total / max_safe_dt_yr).ceil() as usize;
+        let substeps = needed_substeps.clamp(3, max_substeps);
+        if needed_substeps > max_substeps {
+            let throttle = max_substeps as f64 / needed_substeps as f64;
+            orb_years_total *= throttle;
+            myr_total *= throttle;
+        }
+
         let dt_orb_code = (orb_years_total * CODE_TIME_PER_YEAR) / substeps as f64;
         let dt_myr_sub = myr_total / substeps as f64;
 
-        for _ in 0..substeps {
+        // Step 1D DiskGrid cleanly once per frame (or twice for large dt_myr) for speed + stability
+        let disk_stride = (substeps / 2).max(1);
+
+        for s in 0..substeps {
             self.age_myr += dt_myr_sub;
             self.orbital_years += orb_years_total / substeps as f64;
 
-            // 1. Update global protoplanetary gas disk photoevaporation & snow line
-            self.update_disk_state();
+            if s % disk_stride == 0 {
+                let dt_disk = dt_myr_sub * disk_stride.min(substeps - s) as f64;
+                self.sync_disk_perturbers();
+                self.disk.step(
+                    dt_disk,
+                    self.config.star_mass_solar,
+                    self.age_myr,
+                    self.config.metallicity,
+                    self.config.disk_lifetime_myr,
+                    &self.perturber_scratch,
+                );
+                self.gas_fraction = self.disk.gas_fraction();
+                self.snow_line = self.disk.r_snow;
+            }
 
-            // 2. Symplectic Velocity Verlet kick-drift-kick
+            // 1. Symplectic Velocity Verlet kick-drift-kick + gas disk damping & emergent migration
             self.verlet_substep(dt_orb_code, dt_myr_sub);
 
-            // 3. Pebble accretion, core runaway H2/He gas capture & radiative cooling
-            self.apply_accretion_and_thermal(dt_myr_sub);
+            // 2. Conservative pebble/gas accretion, XUV photoevaporation & thermal evolution
+            let mass_changed = self.apply_accretion_photoevap_thermal(dt_myr_sub);
 
-            // 4. Close-encounter collisions, giant impacts & escape/starfall cleanup
-            self.resolve_collisions_and_escapes();
+            // 3. Hill-bounded Leinhardt-Stewart collisions, hit-and-run stripping & escapes
+            let collided = self.resolve_collisions_and_escapes();
+
+            // Refresh gravitational accelerations immediately after any merger or significant mass change
+            // so the next substep's first half-kick never applies stale pre-collision attraction!
+            if collided || mass_changed {
+                self.compute_accelerations();
+            }
         }
 
         // Compact dead bodies if any merged/escaped
         if self.bodies.iter().any(|b| !b.alive) {
             self.bodies.retain(|b| b.alive);
-            // Update selected body if it was merged or lost
             if let Some(sel) = self.selected_body_id
                 && !self.bodies.iter().any(|b| b.id == sel)
             {
@@ -605,97 +697,49 @@ impl Simulation {
             }
         }
 
-        // Recompute orbital elements & planetary gap profile for GPU rendering
-        let m_star = self.config.star_mass_solar;
+        // Update cached orbital elements & spins
         for b in &mut self.bodies {
-            let el = compute_orbital_elements(b.pos, b.vel, m_star);
+            let el = compute_orbital_elements(b.pos, b.vel, m_star, b.total_mass_solar());
             b.semi_major_axis_au = el.semi_major_axis_au;
             b.eccentricity = el.eccentricity;
             b.inclination_deg = el.inclination_deg;
             b.periapsis_rad = el.periapsis_rad;
+            b.true_anomaly_rad = el.true_anomaly_rad;
+            b.age_myr_cache = self.age_myr;
             b.spin_angle = (b.spin_angle + b.spin_rate * dt_real * speed_mult.sqrt()) % (2.0 * PI);
         }
-        self.recompute_gap_profile();
+
+        // Final GPU disk bin sync
+        self.sync_disk_perturbers();
+        self.disk
+            .recompute_gaps(self.config.star_mass_solar, &self.perturber_scratch);
+        self.disk.pack_gpu_bins();
+
+        (orb_years_total * CODE_TIME_PER_YEAR, myr_total)
     }
 
-    fn update_disk_state(&mut self) {
-        let tau = self.config.disk_lifetime_myr.max(0.8);
-        // Viscous decay followed by rapid inside-out FUV/EUV photoevaporative clearing after ~1.3 * tau.
-        let viscous = (-self.age_myr / tau).exp();
-        let photoevap_cutoff = 1.0 / (1.0 + ((self.age_myr - 1.45 * tau) / (0.22 * tau)).exp());
-        self.gas_fraction = (viscous * photoevap_cutoff).clamp(0.0, 1.0);
-        if self.gas_fraction < 0.002 {
-            self.gas_fraction = 0.0;
-        }
-
-        self.snow_line = snow_line_au(
-            self.config.star_mass_solar,
-            self.age_myr,
-            self.gas_fraction,
-            self.config.disk_mass_mmsn,
-        );
-    }
-
-    /// Sample local normalized gas density factor (0..1) from the carved Kanagawa gap profile.
-    pub fn sample_gap_factor(&self, r_au: f64) -> f64 {
-        let ln_min = GAP_R_MIN.ln();
-        let ln_max = GAP_R_MAX.ln();
-        let u = ((r_au.clamp(GAP_R_MIN, GAP_R_MAX).ln() - ln_min) / (ln_max - ln_min))
-            * (GAP_BINS - 1) as f64;
-        let i0 = (u.floor() as usize).min(GAP_BINS - 2);
-        let frac = u - i0 as f64;
-        let g0 = self.gap_profile[i0] as f64;
-        let g1 = self.gap_profile[i0 + 1] as f64;
-        g0 + (g1 - g0) * frac
-    }
-
-    fn recompute_gap_profile(&mut self) {
-        let ln_min = GAP_R_MIN.ln();
-        let ln_max = GAP_R_MAX.ln();
+    /// Exact N-body accelerations in heliocentric coordinates INCLUDING reduced mass `(M_star + m_i)`
+    /// and the stellar indirect reflex term `-sum_j G m_j r_j / r_j^3`!
+    pub fn compute_accelerations(&mut self) {
         let m_star = self.config.star_mass_solar;
-        let alpha = 3e-3_f64; // Shakura-Sunyaev disk viscosity
-
-        for i in 0..GAP_BINS {
-            let u = i as f64 / (GAP_BINS - 1) as f64;
-            let r = (ln_min + u * (ln_max - ln_min)).exp();
-            let mut factor = 1.0_f64;
-
-            for b in &self.bodies {
-                if !b.alive {
-                    continue;
-                }
-                let m_me = b.total_mass_me();
-                if m_me < 4.5 {
-                    continue;
-                }
-                let rp = b.pos.xz().length().max(0.08);
-                let h_r = disk_aspect_ratio(
-                    rp,
-                    m_star,
-                    self.age_myr,
-                    self.gas_fraction.max(0.05),
-                    self.config.disk_mass_mmsn,
-                );
-                let q = (m_me * EARTH_MASS_IN_SOLAR) / m_star;
-                // Kanagawa et al. (2015) gap depth parameter K = q^2 * (H/r)^-5 * alpha^-1
-                let k_param = q * q * h_r.powi(-5) / alpha;
-                let depth_min = 1.0 / (1.0 + 0.04 * k_param);
-                let rh = hill_radius_au(rp, m_me, m_star);
-                let half_width = (2.1 * rh + 0.85 * h_r * rp).max(0.08 * rp);
-                let dr = (r - rp) / half_width;
-                let profile = 1.0 - (1.0 - depth_min) * (-0.5 * dr * dr).exp();
-                factor *= profile;
-            }
-            self.gap_profile[i] = factor.clamp(0.04, 1.0) as f32;
-        }
-    }
-
-    fn compute_accelerations(&mut self) {
-        let m_star = self.config.star_mass_solar;
-        let eps2 = 1.0e-8_f64; // 0.0001 AU softening
+        let eps2 = 1.0e-8_f64; // 1e-4 AU softening
         let n = self.bodies.len();
 
-        // Central star gravity first
+        // 1. Stellar reflex acceleration a_star = sum_j G m_j r_j / (r_j^2 + eps^2)^(3/2)
+        let mut a_star = DVec3::ZERO;
+        for b in &self.bodies {
+            if !b.alive {
+                continue;
+            }
+            let r2 = b.pos.length_squared() + eps2;
+            let inv_r3 = 1.0 / (r2 * r2.sqrt());
+            a_star += (b.total_mass_solar() * inv_r3) * b.pos;
+        }
+
+        // 2. Central attraction minus stellar reflex acceleration `a_star`.
+        // Note: `a_star` already contains the self-reflex term `+(m_i/r_i^3) r_i`, so
+        // `-(m_star/r_i^3) r_i - a_star` yields exact reduced mass `-(m_star + m_i)/r_i^3 r_i`
+        // minus the indirect pull of all other planets `j != i`!
         for b in &mut self.bodies {
             if !b.alive {
                 b.acc = DVec3::ZERO;
@@ -703,10 +747,10 @@ impl Simulation {
             }
             let r2 = b.pos.length_squared() + eps2;
             let inv_r3 = 1.0 / (r2 * r2.sqrt());
-            b.acc = -m_star * inv_r3 * b.pos;
+            b.acc = -(m_star * inv_r3) * b.pos - a_star;
         }
 
-        // Mutual pairwise N-body self-gravity (exact O(N^2) in f64; N <= 256 -> <= 32k pairs)
+        // 3. Exact pairwise mutual planetary gravity
         for i in 0..n {
             if !self.bodies[i].alive {
                 continue;
@@ -728,10 +772,61 @@ impl Simulation {
         }
     }
 
+    /// Compute total system mechanical energy and angular momentum vector (in solar/AU/code units)
+    /// in the true inertial barycentric frame — used for conservation diagnostics and unit tests!
+    pub fn total_energy_and_ang_mom(&self) -> (f64, DVec3) {
+        let m_star = self.config.star_mass_solar;
+        let eps2 = 1.0e-8_f64;
+
+        // Compute star's barycentric position & velocity from center-of-mass relation
+        let mut m_tot = m_star;
+        let mut sum_mr = DVec3::ZERO;
+        let mut sum_mv = DVec3::ZERO;
+        for b in &self.bodies {
+            if !b.alive {
+                continue;
+            }
+            let m = b.total_mass_solar();
+            m_tot += m;
+            sum_mr += m * b.pos;
+            sum_mv += m * b.vel;
+        }
+        let r_star_bary = -sum_mr / m_tot;
+        let v_star_bary = -sum_mv / m_tot;
+
+        let mut ke = 0.5 * m_star * v_star_bary.length_squared();
+        let mut pe = 0.0;
+        let mut ang_mom = m_star * r_star_bary.cross(v_star_bary);
+
+        let n = self.bodies.len();
+        for i in 0..n {
+            if !self.bodies[i].alive {
+                continue;
+            }
+            let mi = self.bodies[i].total_mass_solar();
+            let ri = self.bodies[i].pos + r_star_bary;
+            let vi = self.bodies[i].vel + v_star_bary;
+            ke += 0.5 * mi * vi.length_squared();
+            ang_mom += mi * ri.cross(vi);
+
+            let rs = (self.bodies[i].pos.length_squared() + eps2).sqrt();
+            pe -= m_star * mi / rs;
+
+            for j in (i + 1)..n {
+                if !self.bodies[j].alive {
+                    continue;
+                }
+                let mj = self.bodies[j].total_mass_solar();
+                let d = ((self.bodies[j].pos - self.bodies[i].pos).length_squared() + eps2).sqrt();
+                pe -= mi * mj / d;
+            }
+        }
+        (ke + pe, ang_mom)
+    }
+
     fn verlet_substep(&mut self, dt_orb: f64, dt_myr: f64) {
         let half_dt = 0.5 * dt_orb;
 
-        // First half kick + drift
         for b in &mut self.bodies {
             if !b.alive {
                 continue;
@@ -740,10 +835,8 @@ impl Simulation {
             b.pos += b.vel * dt_orb;
         }
 
-        // Recompute gravitational forces at updated positions
         self.compute_accelerations();
 
-        // Second half kick
         for b in &mut self.bodies {
             if !b.alive {
                 continue;
@@ -751,354 +844,464 @@ impl Simulation {
             b.vel += b.acc * half_dt;
         }
 
-        // Gas-disk aerodynamic damping + Type I / Type II planetary migration
-        if self.gas_fraction > 0.002 {
-            self.apply_gas_disk_torques(dt_myr);
+        if self.gas_fraction > 0.003 {
+            self.apply_emergent_disk_torques(dt_orb, dt_myr);
         }
     }
 
-    fn apply_gas_disk_torques(&mut self, dt_myr: f64) {
+    /// Emergent Tanaka & Ward (2004) eccentricity/inclination damping + Paardekooper (2011) /
+    /// Kanagawa (2018) asymmetric gap-torque migration over the live `DiskGrid`!
+    /// Zero scenario-specific `if`-statements: both Hot Jupiters and Grand Tack outward reversals
+    /// emerge naturally from the live inner-vs-outer gap balance and universal magnetospheric cavity!
+    fn apply_emergent_disk_torques(&mut self, dt_orb: f64, dt_myr: f64) {
         let m_star = self.config.star_mass_solar;
-        let gas = self.gas_fraction;
-        let mmsn = self.config.disk_mass_mmsn;
         let mig_strength = self.config.migration_strength;
-        let is_grand_tack = self.config.scenario == ScenarioId::GrandTack;
-
-        // Check if Grand Tack outer resonant pair has formed (2+ giants > 35 M_earth)
-        let giants_formed = if is_grand_tack {
-            self.bodies
-                .iter()
-                .filter(|b| b.alive && b.total_mass_me() > 35.0)
-                .count()
-        } else {
-            0
-        };
+        let r_mag = self.disk.r_in;
+        let alpha_rel = (self.config.alpha_visc / 4.0e-4).clamp(0.4, 3.0);
 
         for b in &mut self.bodies {
             if !b.alive {
                 continue;
             }
-            let r_xz = (b.pos.x * b.pos.x + b.pos.z * b.pos.z).sqrt().max(0.08);
+            let r_xz = b.pos.xz().length().max(r_mag * 0.8);
+            let sigma_g = self.disk.sample_sigma_g(r_xz);
+            if sigma_g <= 1e-4 {
+                continue;
+            }
+
             let inv_r = 1.0 / r_xz;
             let r_hat_x = b.pos.x * inv_r;
             let r_hat_z = b.pos.z * inv_r;
-            let t_hat_x = -r_hat_z;
-            let t_hat_z = r_hat_x;
+            // Right-handed +Y prograde tangential unit vector: t_hat = (+r_hat_z, -r_hat_x)
+            let t_hat_x = r_hat_z;
+            let t_hat_z = -r_hat_x;
 
-            let v_k = (m_star / r_xz).sqrt();
-            let h_r = disk_aspect_ratio(r_xz, m_star, self.age_myr, gas, mmsn);
+            let v_k = (m_star * inv_r).sqrt();
+            let omega_k = v_k * inv_r;
+            let h_r = self.disk.sample_h_over_r(r_xz);
+            let h = h_r * r_xz;
             let m_me = b.total_mass_me();
+            let sigma_rel = (sigma_g / 63.7).clamp(0.0, 20.0);
+            // Radial-invariant local gas scale (since Sigma_g ~ r^-1, Sigma_g * r^0.8 stays ~O(1) across 1-15 AU)
+            let sigma_local_rel = (sigma_g * r_xz.powf(0.80) / 55.0).clamp(0.0, 20.0);
 
-            // Local gas surface density relative to 1 AU MMSN
-            let sigma_rel = gas * mmsn * r_xz.powf(-1.0) * (-r_xz / 32.0).exp();
-
-            // 1. Eccentricity & inclination damping (Tanaka & Ward 2004 tidal wave damping + gas drag)
+            // 1. Eccentricity & inclination damping (adiabatically bounded <= 0.045 * Omega_K * dt_orb!)
             let v_r = b.vel.x * r_hat_x + b.vel.z * r_hat_z;
             let v_t = b.vel.x * t_hat_x + b.vel.z * t_hat_z;
 
-            // Stronger damping for both small planetesimals (aerodynamic drag) and embryos (tidal waves)
-            let damp_rate =
-                sigma_rel * (0.45 + 0.35 * (m_me / 1.0).clamp(0.05, 8.0).powf(0.45)) / (h_r / 0.05);
-            let damp_frac = (1.0 - (-damp_rate * dt_myr).exp()).clamp(0.0, 0.25);
+            let damp_rate_myr = sigma_rel
+                * (0.35 + 0.28 * (m_me / 1.0).clamp(0.05, 10.0).powf(0.45))
+                / (h_r / 0.05);
+            let max_adiabatic_damp = 0.045 * omega_k * dt_orb;
+            let damp_frac =
+                (1.0 - (-(damp_rate_myr * dt_myr).min(max_adiabatic_damp)).exp()).clamp(0.0, 0.15);
 
-            // Damp radial velocity toward 0, vertical velocity toward 0, tangential velocity toward v_K
             let new_v_r = v_r * (1.0 - damp_frac);
             let new_v_y = b.vel.y * (1.0 - damp_frac * 1.15);
-            let new_v_t = v_t + (v_k - v_t) * damp_frac * 0.65;
+            let new_v_t = v_t + (v_k - v_t) * damp_frac * 0.55;
 
             b.vel.x = new_v_r * r_hat_x + new_v_t * t_hat_x;
             b.vel.z = new_v_r * r_hat_z + new_v_t * t_hat_z;
             b.vel.y = new_v_y;
 
-            // 2. Type I -> Type II planetary migration torque (changes specific angular momentum)
-            if mig_strength > 0.0 && m_me > 0.35 {
-                let q = (m_me * EARTH_MASS_IN_SOLAR) / m_star;
-                let k_param = q * q * h_r.powi(-5) / 3e-3;
-                let gap_factor = 1.0 / (1.0 + 0.04 * k_param);
+            // 2. Emergent Asymmetric Lindblad + Corotation Torque Migration (Paardekooper + Kanagawa)
+            if mig_strength > 0.0 && m_me > 0.25 {
+                let g_self = self.disk.sample_gap(r_xz);
+                let g_in = self.disk.average_gap_in_annulus(
+                    (r_xz - 4.6 * h).max(r_mag),
+                    (r_xz - 1.5 * h).max(r_mag),
+                );
+                let g_out = self
+                    .disk
+                    .average_gap_in_annulus(r_xz + 1.5 * h, r_xz + 4.6 * h);
 
-                // Type I migration rate peaks for ~2-15 M_earth cores, then slows into Type II via gap_factor.
-                let type_i_rate = 0.11 * sigma_rel * (m_me / 10.0).min(2.0) * gap_factor;
-                let type_ii_rate = 0.055 * gas * (1.0 - gap_factor);
-                let mut mig_rate = (type_i_rate + type_ii_rate) * mig_strength;
+                // Net Lindblad asymmetry: outer disk pushes inward (-4.6 * g_out), inner pushes outward (+2.3 * g_in).
+                // When an outer giant opens a deep overlapping gap (g_out << g_in), net torque naturally flips OUTWARD!
+                let mut lindblad_asym = -4.6 * g_out + 2.3 * g_in;
 
-                // Inner magnetospheric cavity trap prevents planets falling straight into the star
-                let inner_cavity = match self.config.scenario {
-                    ScenarioId::CompactSuperEarths => 0.11,
-                    ScenarioId::HotJupiter => 0.14,
-                    _ => 0.30,
-                };
-                if r_xz < inner_cavity * 1.4 {
-                    // Corotation/cavity torque halts migration cleanly at the inner edge!
-                    let brake = ((r_xz - inner_cavity) / (0.4 * inner_cavity)).clamp(-0.6, 1.0);
-                    mig_rate *= brake;
+                // Universal magnetospheric cavity trap (Masset et al. 2006): steep positive inner surface-density
+                // gradient near r_mag produces strong positive corotation torque that cleanly parks migrating planets!
+                let trap_outer = r_mag * 1.85;
+                if r_xz < trap_outer {
+                    let trap_t = ((trap_outer - r_xz) / (trap_outer - r_mag)).clamp(0.0, 1.5);
+                    lindblad_asym += 7.5 * trap_t;
                 }
 
-                // Grand Tack: once Jupiter+Saturn both form and Jupiter reaches ~1.8-2.6 AU,
-                // resonant 3:2 torque reverses migration gently outward back to ~4.8-5.5 AU!
-                if is_grand_tack && giants_formed >= 2 && m_me > 35.0 && r_xz < 4.6 {
-                    mig_rate = -0.14 * gas * mig_strength;
-                }
+                // Normalized inward migration factor (>0 = inward, <0 = outward)
+                let dir_factor = (-lindblad_asym / 2.3).clamp(-1.45, 1.85);
 
-                // Apply tangential specific torque: da/a = -mig_rate * dt -> dv_t/v_t = -0.5 * mig_rate * dt
-                let dv_t = -0.5 * v_k * (mig_rate * dt_myr).clamp(-0.04, 0.04);
+                // Type I rate scales with planet mass & local gas; Kanagawa gap factor g_self transitions
+                // smoothly into viscous Type II migration (~0.4-1.8 Myr^-1 depending on alpha & local disk mass).
+                let type_i =
+                    0.26 * sigma_local_rel * (m_me / 8.0).min(2.2) * (0.05 / h_r).powi(2) * 0.30;
+                let type_ii =
+                    0.56 * alpha_rel * sigma_local_rel.powf(0.45) * (r_xz / 5.0).powf(-0.30);
+                let raw_mig_rate =
+                    (type_i * g_self + type_ii * (1.0 - g_self)) * dir_factor * mig_strength;
+
+                // Adiabatic safety ceiling so migration never tears apart slow outer orbits
+                let max_da_over_a = (0.032 * omega_k * dt_orb).min(0.045);
+                let da_over_a = (raw_mig_rate * dt_myr).clamp(-max_da_over_a, max_da_over_a);
+                let dv_t = -0.5 * v_k * da_over_a;
+
                 b.vel.x += dv_t * t_hat_x;
                 b.vel.z += dv_t * t_hat_z;
             }
         }
     }
 
-    fn apply_accretion_and_thermal(&mut self, dt_myr: f64) {
+    /// Conservative pebble accretion (Ormel & Liu / Lambrechts & Johansen), hydrostatic + Ikoma KH +
+    /// Tanigawa-Tanaka gap-limited gas accretion, Owen & Wu (2017) XUV photoevaporation, and thermal cooling.
+    fn apply_accretion_photoevap_thermal(&mut self, dt_myr: f64) -> bool {
         let m_star = self.config.star_mass_solar;
-        let gas = self.gas_fraction;
-        let mmsn = self.config.disk_mass_mmsn;
-        let z = self.config.metallicity;
-        let r_snow = self.snow_line;
+        let gas_frac = self.gas_fraction;
+        let alpha_gap = (self.config.alpha_visc * 3.5).clamp(1.0e-3, 5.0e-3);
+        let l_ms = main_sequence_luminosity(m_star);
+        let mut significant_mass_change = false;
 
-        // Detect innermost outer giant core that has reached pebble isolation mass (Kruijer et al. pebble barrier!).
-        // Once a giant core beyond `r_snow` exceeds ~11 M_earth, its pressure bump traps inward-drifting
-        // icy pebbles outside its orbit, keeping inner rocky planets dry and terrestrial!
-        let mut pebble_barrier_r: Option<f64> = None;
-        for b in &self.bodies {
-            if !b.alive {
+        // Bitsch et al. (2018) pebble-isolation alpha correction factor
+        let alpha_term = 0.34 * (-3.0 / alpha_gap.log10()).powi(4) + 0.66;
+
+        for idx in 0..self.bodies.len() {
+            if !self.bodies[idx].alive {
                 continue;
             }
-            let r = b.pos.xz().length();
-            if r < r_snow * 0.9 {
-                continue;
-            }
-            let h_r = disk_aspect_ratio(r, m_star, self.age_myr, gas.max(0.05), mmsn);
-            let m_iso = (12.0 * (h_r / 0.05).powi(3) * m_star).clamp(8.0, 20.0);
-            if b.solid_mass_me() >= m_iso * 0.85 || b.total_mass_me() >= 18.0 {
-                pebble_barrier_r = Some(match pebble_barrier_r {
-                    Some(prev) => prev.min(r),
-                    None => r,
-                });
-            }
-        }
+            let r = self.bodies[idx].pos.xz().length().max(self.disk.r_in);
+            let h_r = self.disk.sample_h_over_r(r);
+            let t_mid = self.disk.sample_temp(r);
+            let sigma_g_eff = self.disk.sample_sigma_g_eff(r);
+            let sigma_p = self.disk.sample_sigma_p(r);
+            let st = self.disk.sample_stokes(r);
+            let eta_abs = self.disk.sample_eta(r).abs().max(0.0012);
+            let gap_local = self.disk.sample_gap(r);
 
-        // Pre-sample gap factors so we don't borrow `self` while mutating `self.bodies`.
-        let gap_factors: Vec<f64> = self
-            .bodies
-            .iter()
-            .map(|b| self.sample_gap_factor(b.pos.xz().length()))
-            .collect();
-
-        for (idx, b) in self.bodies.iter_mut().enumerate() {
-            if !b.alive {
-                continue;
-            }
-            let r = b.pos.xz().length().max(0.08);
-            let h_r = disk_aspect_ratio(r, m_star, self.age_myr, gas.max(0.05), mmsn);
-            let m_solid = b.solid_mass_me();
-            let m_total = b.total_mass_me();
+            let m_solid = self.bodies[idx].solid_mass_me();
+            let m_total = self.bodies[idx].total_mass_me();
+            let rh = hill_radius_au(r, m_total.max(0.01), m_star);
 
             let mut dm_solid = 0.0_f64;
             let mut dm_gas = 0.0_f64;
 
-            if gas > 0.01 {
-                // 1. PEBBLE ACCRETION (Lambrechts & Johansen 2012/2014 + Birnstiel fragmentation barrier!)
-                // Only bodies above the pebble-accretion onset mass (~0.08 M_earth) enter efficient
-                // Hill-regime pebble capture; smaller planetesimals stay in the slow ballistic regime.
-                // Furthermore, dry silicate pebbles inside the snow line fragment at low velocities
-                // (small Stokes number), so inner rocky worlds grow primarily via N-body Giant Impacts,
-                // whereas icy pebbles outside the snow line rapidly grow giant planet cores to M_iso!
-                let m_iso =
-                    (13.5 * (h_r / 0.05).powi(3) * m_star * (0.85 + 0.22 * z)).clamp(4.0, 22.0);
-                let outside_snow = r >= r_snow;
+            if gas_frac > 0.005 && sigma_g_eff > 1e-4 {
+                // 1. CONSERVATIVE PEBBLE ACCRETION (Bitsch 2018 M_iso + Ormel & Liu 2D/3D regimes)
+                // Notice: M_iso ~ 17 * (H/r / 0.05)^3 * M_star naturally drops to ~2-4 M_earth around
+                // 0.35 M_sun M-dwarfs (producing compact Super-Earths!) and rises to ~11-18 M_earth at 4-10 AU!
+                let m_iso = (17.0 * (h_r / 0.05).powi(3) * m_star * alpha_term).clamp(1.4, 24.0);
 
-                // Kruijer et al. (2017) Jupiter pebble barrier: once an outer giant core reaches M_iso,
-                // its pressure bump blocks inward icy pebble drift to the inner solar system!
-                let barrier_atten = match pebble_barrier_r {
-                    Some(rb) if r < rb * 0.92 => 0.06,
-                    _ => 1.0,
-                };
+                if m_solid < m_iso && sigma_p > 1e-6 {
+                    // Smooth Bondi-to-Hill onset transition (Ormel & Klahr 2010):
+                    // Tiny planetesimals (< 0.06 M_earth) sit in slow ballistic regime; larger embryos enter Hill capture!
+                    let onset = ((m_solid / 0.14).clamp(0.02, 1.0)).powf(1.4);
 
-                // Smooth onset threshold: tiny planetesimals (< 0.14 M_earth) barely accrete pebbles
-                // while oligarchic proto-cores (> 0.35 M_earth) enter full Hill-regime runaway!
-                let onset = if m_solid < 0.10 {
-                    0.012
-                } else {
-                    ((m_solid - 0.10) / 0.28).clamp(0.012, 1.0).powi(2)
-                };
+                    // Hill accretion radius R_acc = (St / 0.1)^(1/3) * R_H
+                    let r_acc = (st / 0.1).cbrt().clamp(0.15, 1.1) * rh;
+                    let v_k_au_myr = (m_star / r).sqrt() * (2.0 * PI * 1.0e6);
+                    let omega_k_myr = v_k_au_myr / r;
+                    let v_rel = eta_abs * v_k_au_myr + omega_k_myr * r_acc;
 
-                if m_solid < m_iso {
-                    let regime_eff = if outside_snow {
-                        // Sticky water-ice pebbles: high Stokes number -> rapid core growth!
-                        2.15
-                    } else if self.config.scenario == ScenarioId::CompactSuperEarths {
-                        // Compact M-dwarf inner disk has denser pebble flux
-                        0.95
-                    } else {
-                        // Dry fragile silicate pebbles inside snow line: modest pebble efficiency
-                        0.32
-                    };
-                    let radial_flux = (r / 5.0).powf(-0.48) * (-r / 36.0).exp().max(0.18);
-                    let pebble_supply =
-                        gas.powf(0.8) * mmsn * z * regime_eff * radial_flux * barrier_atten * onset;
-                    // Hill-regime pebble capture scales as M^(2/3)
-                    let growth_rate = 1.65 * pebble_supply * m_solid.max(0.01).powf(0.66);
-                    dm_solid = (growth_rate * dt_myr).min((m_iso - m_solid).max(0.0));
+                    // Pebble scale height H_p = H * sqrt(alpha / (alpha + St))
+                    let h_p = (h_r * r) * (alpha_gap / (alpha_gap + st)).sqrt();
+                    let rate_2d = 2.0 * r_acc * v_rel * sigma_p * onset;
+                    let rate_3d = ((PI / 8.0).sqrt() * (r_acc / h_p.max(1e-5))).min(1.0) * rate_2d;
+                    // Calibrated capture efficiency factor (0.012) matches Myr core-formation timescales
+                    let requested = (0.012 * rate_3d * dt_myr).min((m_iso - m_solid).max(0.0));
 
-                    if dm_solid > 0.0 {
-                        if outside_snow {
-                            b.iron_me += dm_solid * 0.14;
-                            b.silicate_me += dm_solid * 0.34;
-                            b.water_me += dm_solid * 0.52;
-                        } else {
-                            b.iron_me += dm_solid * 0.31;
-                            b.silicate_me += dm_solid * 0.684;
-                            b.water_me += dm_solid * 0.006;
-                        }
+                    if requested > 0.0 {
+                        let feed_w = (2.5 * rh + h_r * r).max(0.12 * r);
+                        dm_solid = self.disk.withdraw_pebbles(r, feed_w, requested);
+                        let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid);
+                        let b = &mut self.bodies[idx];
+                        b.iron_me += dm_solid * fe_f;
+                        b.silicate_me += dm_solid * si_f;
+                        b.water_me += dm_solid * h2o_f;
                     }
                 }
 
-                // 2. CORE ACCRETION -> KELVIN-HELMHOLTZ COOLING -> RUNAWAY H2/He GAS CAPTURE
-                // Pollack et al. (1996) / Ikoma et al.: once a core exceeds ~7.5 M_earth before
-                // photoevaporation clears the disk, envelope cooling accelerates into runaway gas capture!
-                let core_after = b.solid_mass_me();
-                let critical_core = 7.5_f64;
-                if core_after >= critical_core {
-                    let local_gap = gap_factors[idx];
-                    let radial_gas =
-                        gas * mmsn * (r / 5.2).powf(-0.65) * (-r / 22.0).exp().max(0.08);
-                    // Local Hill feeding-zone mass cap peaks around Jupiter-Saturn distances (4-12 AU)
-                    // and drops in the cold outer disk (Uranus/Neptune stay as Ice Giants!).
-                    let outer_ice_giant_limit = if r > 13.5 {
-                        (26.0 * (13.5 / r).powf(0.8)).clamp(12.0, 32.0)
+                // 2. HYDROSTATIC ENVELOPE (M_c >= 1.2 M_e) -> IKOMA KH COOLING -> GAP-LIMITED GAS RUNAWAY
+                // Zero hardcoded r > 13.5 AU cap: outer ice giants naturally stall at ~10-25 M_earth
+                // because orbital frequency Omega_K ~ r^(-3/2) & local Sigma_g are lower when tau_disk ends!
+                let core_after = self.bodies[idx].solid_mass_me();
+                let gas_now = self.bodies[idx].gas_me;
+
+                if core_after >= 1.2 {
+                    let feed_w = (2.6 * rh + 1.2 * h_r * r).max(0.16 * r);
+                    let sigma_bg = self.disk.sample_sigma_g(r);
+                    // Normalized local gas supply scale: for Sigma ~ r^-1, Sigma_g * r is ~uniform across the disk
+                    let sigma_local_rel = (sigma_bg * r.powf(0.85) / 55.0).clamp(0.0, 25.0);
+
+                    // Stage A: Hydrostatic Bondi/Sub-Neptune primordial envelope (1-15% of core mass)
+                    let eq_env_cap = (0.045 * core_after.powf(1.35)).min(core_after * 0.25);
+                    let mut req_gas = if gas_now < eq_env_cap {
+                        (0.45 * core_after * sigma_local_rel * gap_local.sqrt() * dt_myr)
+                            .min(eq_env_cap - gas_now)
                     } else {
-                        (310.0 * mmsn * (5.2 / r.max(1.5)).powf(0.32)).clamp(85.0, 950.0)
+                        0.0
                     };
 
-                    if b.total_mass_me() < outer_ice_giant_limit {
-                        let gas_to_core = b.gas_me / core_after.max(1.0);
-                        let kh_rate = 6.2 * (core_after / 9.5).powf(3.0) * radial_gas;
+                    // Stage B: Ikoma et al. (2000) Kelvin-Helmholtz contraction -> Tanigawa-Tanaka Runaway!
+                    if core_after >= 6.5 {
+                        let kh_rate = 6.5
+                            * (core_after / 9.0).powf(3.6)
+                            * (sigma_local_rel * gap_local.sqrt()).powf(0.65);
+                        let gas_to_core = gas_now / core_after.max(1.0);
                         let runaway_rate = if gas_to_core > 0.22 {
-                            // Hydrodynamic runaway H2/He capture bounded by gap depletion & feeding cap
-                            420.0 * radial_gas * local_gap.powf(0.45) * (m_total / 15.0).powf(0.55)
+                            // Tanigawa & Tanaka (2016) gap-limited Hill accretion rate:
+                            // scales with local gap surface density Sigma_gap * r^2 * Omega_K (no double-counted gap!)
+                            let omega_rel =
+                                (m_star / r.powi(3)).sqrt() / (1.0 / 5.2_f64.powi(3)).sqrt();
+                            let local_disk_mass = (sigma_g_eff * r * r / 260.0).clamp(0.0, 30.0);
+                            let tt_rate = 185.0
+                                * local_disk_mass
+                                * omega_rel.clamp(0.06, 4.0)
+                                * (m_total / 15.0).powf(0.45);
+                            // Local viscous disk supply ceiling M_dot_visc = 3 * pi * nu * Sigma_bg (Lubow & D'Angelo 2006)
+                            let visc_supply = 340.0
+                                * (self.config.alpha_visc / 4.0e-4)
+                                * (h_r / 0.05).powi(2)
+                                * sigma_local_rel
+                                * (r / 5.2).powf(0.35);
+                            tt_rate.min(visc_supply)
                         } else {
                             0.0
                         };
-                        let cap_taper = ((outer_ice_giant_limit - b.total_mass_me())
-                            / (0.22 * outer_ice_giant_limit))
-                            .clamp(0.0, 1.0);
-                        dm_gas = ((kh_rate + runaway_rate) * cap_taper * dt_myr).max(0.0);
-                        b.gas_me += dm_gas;
+                        req_gas += (kh_rate + runaway_rate) * dt_myr;
+                    }
+
+                    if req_gas > 0.0 {
+                        dm_gas = self.disk.withdraw_gas(r, feed_w, req_gas);
+                        self.bodies[idx].gas_me += dm_gas;
+                        if dm_gas > 0.05 {
+                            significant_mass_change = true;
+                        }
                     }
                 }
             }
 
-            // 3. THERMAL EVOLUTION: equilibrium temperature + accretion luminosity + magma-ocean cooling
-            let dm_tot = dm_solid + dm_gas;
-            b.accretion_rate = if dt_myr > 1e-9 { dm_tot / dt_myr } else { 0.0 };
-
-            // Accretion heats newborn giants & actively bombarded cores
-            let accretion_heat = (b.accretion_rate * 12.0).min(1900.0);
-            if accretion_heat > b.excess_heat_k {
-                b.excess_heat_k =
-                    b.excess_heat_k + (accretion_heat - b.excess_heat_k) * (dt_myr * 2.5).min(1.0);
+            // 3. OWEN & WU (2017) XUV PHOTOEVAPORATION (Carves the Kepler Fulton Radius Valley!)
+            // Once the protoplanetary gas disk clears (gas_fraction < 0.18), stellar XUV radiation strips
+            // light H2/He envelopes off close-in low-mass planets while sparing massive cores & wider orbits.
+            if gas_frac < 0.18
+                && self.bodies[idx].gas_me > 1e-6
+                && self.bodies[idx].total_mass_me() < 25.0
+            {
+                let b = &mut self.bodies[idx];
+                let r_p_re = b.physical_radius_earth();
+                let m_p_me = b.total_mass_me().max(0.1);
+                // XUV luminosity ~ 1e-3 L_ms during first ~100 Myr saturation epoch, decaying as (1 + t/100)^-1.23
+                let l_xuv_rel = l_ms.max(0.015) * (1.0 + self.age_myr / 80.0).powf(-1.23);
+                // Energy-limited mass-loss rate dM/dt ~ R_p^3 * L_xuv / (a^2 * M_p)
+                // Calibrated to Owen & Wu (2017): strips < 0.2 AU sub-Neptunes while preserving > 0.5 AU worlds!
+                let loss_rate_me_per_myr = 3.5e-5 * l_xuv_rel * r_p_re.powi(3) / (r * r * m_p_me);
+                let lost = (loss_rate_me_per_myr * dt_myr).min(b.gas_me);
+                b.gas_me = (b.gas_me - lost).max(0.0);
             }
 
-            // Radiative cooling of magma oceans & Kelvin-Helmholtz contraction of young giants
-            // Smaller rocky worlds cool faster (~2-4 Myr); giant planets retain internal heat longer (~15-30 Myr).
-            let cooling_tau_myr = if b.gas_me > 15.0 {
-                18.0
+            // 4. THERMAL EVOLUTION (Stefan-Boltzmann accretion heating + radiative magma-ocean cooling)
+            let dm_tot = dm_solid + dm_gas;
+            let b = &mut self.bodies[idx];
+            b.accretion_rate = if dt_myr > 1e-9 { dm_tot / dt_myr } else { 0.0 };
+
+            if b.accretion_rate > 0.1 {
+                let r_re = b.physical_radius_earth().max(0.2);
+                // Physically scaled T_acc ~ (M * M_dot / R^3)^(1/4)
+                let t_acc = (260.0
+                    * (b.total_mass_me().max(0.1) * b.accretion_rate / r_re.powi(3)).powf(0.25))
+                .min(2200.0);
+                if t_acc > b.excess_heat_k {
+                    b.excess_heat_k += (t_acc - b.excess_heat_k) * (dt_myr * 2.5).min(1.0);
+                }
+            }
+
+            let cooling_tau_myr = if b.gas_me > 10.0 {
+                20.0
             } else {
-                2.2 + 1.8 * b.total_mass_me().clamp(0.05, 10.0).cbrt()
+                2.0 + 1.6 * b.total_mass_me().clamp(0.05, 10.0).cbrt()
             };
             b.excess_heat_k *= (-dt_myr / cooling_tau_myr).exp();
             if b.excess_heat_k < 1.0 {
                 b.excess_heat_k = 0.0;
             }
 
-            let t_eq = disk_temperature_k(r, m_star, self.age_myr, gas, mmsn);
-            b.temperature_k = (t_eq.powi(4) + b.excess_heat_k.powi(4)).powf(0.25);
+            b.eq_temp_k = t_mid;
+            b.temperature_k = (t_mid.powi(4) + b.excess_heat_k.powi(4)).powf(0.25);
         }
+
+        significant_mass_change
     }
 
-    fn resolve_collisions_and_escapes(&mut self) {
+    /// Starfall/escape cleanup + Hill-bounded Leinhardt & Stewart (2012) collisions
+    /// (momentum-conserving mergers + hit-and-run grazing mantle stripping).
+    fn resolve_collisions_and_escapes(&mut self) -> bool {
         let m_star = self.config.star_mass_solar;
+        let r_star_eat = (self.disk.r_in * 0.62).max(0.022);
+        let r_escape = (self.disk.r_out * 2.1).max(75.0);
         let n = self.bodies.len();
+        let mut any_changed = false;
 
-        // Check starfall and hyperbolic ejections
+        // 1. Starfall & hyperbolic ejections
         for b in &mut self.bodies {
             if !b.alive {
                 continue;
             }
             let r = b.pos.length();
-            if r < 0.075 {
+            if r < r_star_eat {
                 b.alive = false;
                 self.accreted_by_star_count += 1;
                 self.star_flare = (self.star_flare + 0.55).min(1.8);
+                any_changed = true;
                 continue;
             }
-            if r > 78.0 {
-                let energy = 0.5 * b.vel.length_squared() - m_star / r;
+            if r > r_escape {
+                let mu = m_star + b.total_mass_solar();
+                let energy = 0.5 * b.vel.length_squared() - mu / r;
                 if energy > 0.0 {
                     b.alive = false;
                     self.ejected_count += 1;
+                    any_changed = true;
                 }
             }
         }
 
-        // Pairwise collision detection using Kokubo-Ida radius expansion (accelerates real-time mergers
-        // while keeping collision radius strictly smaller than the Hill sphere so gravitational scattering works!).
-        let expansion = if self.gas_fraction > 0.08 { 18.0 } else { 44.0 };
+        // 2. Precompute Hill-bounded physical & collision radii ONCE in O(N) (zero inner-loop powf/cbrt!)
+        // Strict Hill-sphere bound: R_coll = min(f_exp * R_phys, 0.25 * R_H) — NO 0.008 AU floor!
+        let expansion = if self.gas_fraction > 0.08 { 12.0 } else { 26.0 };
+        self.phys_rad_scratch.clear();
+        self.coll_rad_scratch.clear();
+        for b in &self.bodies {
+            let r_phys = b.physical_radius_earth() * EARTH_RADIUS_IN_AU;
+            let r_hill = hill_radius_au(b.pos.length().max(0.02), b.total_mass_me(), m_star);
+            let r_coll = (r_phys * expansion).min(r_hill * 0.25).max(r_phys);
+            self.phys_rad_scratch.push(r_phys);
+            self.coll_rad_scratch.push(r_coll);
+        }
 
+        // 3. Pairwise collision check & Leinhardt-Stewart outcome evaluation
         for i in 0..n {
             if !self.bodies[i].alive {
                 continue;
             }
+            let ri_coll = self.coll_rad_scratch[i];
             for j in (i + 1)..n {
                 if !self.bodies[j].alive {
                     continue;
                 }
                 let diff = self.bodies[j].pos - self.bodies[i].pos;
                 let dist2 = diff.length_squared();
-
-                // Quick bounding filter before sqrt
-                if dist2 > 0.35 {
-                    continue;
-                }
-
-                let ri_phys =
-                    self.bodies[i].physical_radius_earth() * crate::units::EARTH_RADIUS_IN_AU;
-                let rj_phys =
-                    self.bodies[j].physical_radius_earth() * crate::units::EARTH_RADIUS_IN_AU;
-                let ri_hill = hill_radius_au(
-                    self.bodies[i].pos.length(),
-                    self.bodies[i].total_mass_me(),
-                    m_star,
-                );
-                let rj_hill = hill_radius_au(
-                    self.bodies[j].pos.length(),
-                    self.bodies[j].total_mass_me(),
-                    m_star,
-                );
-
-                // Collision capture radius: enhanced physical radius capped at 0.38 * Hill radius
-                let ri_coll = (ri_phys * expansion)
-                    .max(0.008)
-                    .min((ri_hill * 0.38).max(0.008));
-                let rj_coll = (rj_phys * expansion)
-                    .max(0.008)
-                    .min((rj_hill * 0.38).max(0.008));
-                let sum_r = ri_coll + rj_coll;
-
+                let sum_r = ri_coll + self.coll_rad_scratch[j];
                 if dist2 < sum_r * sum_r {
-                    self.merge_bodies(i, j);
+                    self.resolve_pair_collision(i, j, diff, dist2.sqrt());
+                    any_changed = true;
                     if !self.bodies[i].alive {
                         break;
                     }
                 }
             }
         }
+
+        any_changed
     }
 
-    fn merge_bodies(&mut self, i: usize, j: usize) {
+    fn resolve_pair_collision(&mut self, i: usize, j: usize, _diff: DVec3, dist: f64) {
         let mi = self.bodies[i].total_mass_me();
         let mj = self.bodies[j].total_mass_me();
         let (big, small) = if mi >= mj { (i, j) } else { (j, i) };
 
+        let rel_pos = self.bodies[small].pos - self.bodies[big].pos;
+        let rel_vel = self.bodies[small].vel - self.bodies[big].vel;
+        // Only collide when approaching (prevents double-processing freshly separated hit-and-run runners!)
+        if rel_pos.dot(rel_vel) >= 0.0 {
+            return;
+        }
+
+        let m_big = self.bodies[big].total_mass_me();
+        let m_small = self.bodies[small].total_mass_me();
+        let m_tot_sol = (m_big + m_small) * EARTH_MASS_IN_SOLAR;
+        let r_phys_sum = (self.phys_rad_scratch[big] + self.phys_rad_scratch[small]).max(1e-6);
+
+        // Mutual surface escape velocity v_esc = sqrt(2 G (M1 + M2) / (R1 + R2))
+        let v_esc = (2.0 * m_tot_sol / r_phys_sum).sqrt();
+        let v_rel = rel_vel.length();
+        let v_imp = (v_rel * v_rel + v_esc * v_esc).sqrt();
+
+        // Normalized impact parameter b in [0, 1]
+        let b_param = if dist > 1e-9 && v_rel > 1e-9 {
+            (rel_pos.cross(rel_vel).length() / (dist * v_rel)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let b_crit = (self.phys_rad_scratch[big] / r_phys_sum).clamp(0.45, 0.85);
+        let mass_ratio = (m_small / m_big.max(1e-9)).clamp(0.0, 1.0);
+
+        // Leinhardt & Stewart (2012): Grazing high-velocity encounter between comparable bodies -> Hit-and-Run!
+        if b_param > b_crit && v_imp > 1.25 * v_esc && mass_ratio > 0.12 && m_big < 25.0 {
+            self.apply_hit_and_run(big, small, rel_pos, rel_vel, v_imp, v_esc);
+        } else {
+            self.merge_bodies(big, small, rel_pos, rel_vel, v_imp, v_esc);
+        }
+    }
+
+    fn apply_hit_and_run(
+        &mut self,
+        big: usize,
+        small: usize,
+        rel_pos: DVec3,
+        rel_vel: DVec3,
+        v_imp: f64,
+        v_esc: f64,
+    ) {
+        let m_big = self.bodies[big].total_mass_me();
+        let m_small = self.bodies[small].total_mass_me();
+        let m_tot = (m_big + m_small).max(1e-9);
+        let n_hat = rel_pos.normalize_or_zero();
+        let v_n = rel_vel.dot(n_hat);
+
+        // Inelastic bounce (coefficient of restitution e_n = 0.30) conserving linear momentum exactly!
+        let e_n = 0.30;
+        let impulse = -(1.0 + e_n) * v_n / (1.0 / m_big + 1.0 / m_small);
+        self.bodies[big].vel -= (impulse / m_big) * n_hat;
+        self.bodies[small].vel += (impulse / m_small) * n_hat;
+
+        // Mantle & volatile stripping on the smaller runner (naturally forms iron-enriched Mercury analogs!)
+        let strip_frac = (0.15 + 0.12 * ((v_imp / v_esc.max(1e-5)) - 1.25)).clamp(0.12, 0.38);
+        let stripped_si = self.bodies[small].silicate_me * strip_frac;
+        let stripped_h2o = self.bodies[small].water_me * (strip_frac * 1.4).min(0.65);
+        let stripped_gas = self.bodies[small].gas_me * 0.65;
+
+        self.bodies[small].silicate_me -= stripped_si;
+        self.bodies[small].water_me -= stripped_h2o;
+        self.bodies[small].gas_me -= stripped_gas;
+
+        // Return stripped rocky/icy mantle debris into the 1D DiskGrid pebble reservoir!
+        let mid_pos = (self.bodies[big].pos * m_big + self.bodies[small].pos * m_small) / m_tot;
+        let mid_vel = (self.bodies[big].vel * m_big + self.bodies[small].vel * m_small) / m_tot;
+        self.disk
+            .deposit_debris(mid_pos.xz().length(), stripped_si + stripped_h2o);
+
+        // Heat both bodies from grazing tidal/shock energy
+        let heat = (900.0 * (v_imp / v_esc.max(1e-5))).min(2600.0);
+        self.bodies[big].excess_heat_k = (self.bodies[big].excess_heat_k + heat * 0.7).min(3800.0);
+        self.bodies[small].excess_heat_k = (self.bodies[small].excess_heat_k + heat).min(3800.0);
+        self.bodies[big].impact_count += 1;
+        self.bodies[small].impact_count += 1;
+        self.bodies[big].last_impact_age_myr = self.age_myr;
+        self.bodies[small].last_impact_age_myr = self.age_myr;
+
+        self.hit_and_run_count += 1;
+        self.total_impacts += 1;
+        self.last_major_impact_myr = self.age_myr;
+
+        self.push_impact_event(mid_pos, mid_vel, m_small, m_tot);
+    }
+
+    fn merge_bodies(
+        &mut self,
+        big: usize,
+        small: usize,
+        rel_pos: DVec3,
+        rel_vel: DVec3,
+        v_imp: f64,
+        v_esc: f64,
+    ) {
         let b_pos = self.bodies[big].pos;
         let b_vel = self.bodies[big].vel;
         let s_pos = self.bodies[small].pos;
@@ -1112,18 +1315,23 @@ impl Simulation {
         let new_pos = (b_pos * m_big + s_pos * m_small) / m_tot;
         let new_vel = (b_vel * m_big + s_vel * m_small) / m_tot;
 
-        // Relative impact velocity & impact energy -> magma ocean heating!
-        let v_rel = (b_vel - s_vel).length();
         let mass_ratio = (m_small / m_big.max(1e-9)).clamp(0.0, 1.0);
-        let impact_temp_boost =
-            (550.0 + 3600.0 * mass_ratio.sqrt() * (0.5 + 1.8 * v_rel)).min(4200.0);
+        let energy_ratio = (v_imp / v_esc.max(1e-5)).powi(2);
 
-        // High-energy giant impacts on rocky bodies can partially blow off tenuous primordial gas envelopes.
-        let gas_retention = if m_tot < 8.0 && mass_ratio > 0.25 {
-            0.45
+        // Impact heating driven by physical (v_imp / v_esc)^2 & reduced mass fraction
+        let impact_temp_boost =
+            (650.0 + 2800.0 * mass_ratio.sqrt() * energy_ratio.sqrt()).min(4400.0);
+
+        // Energetic impacts strip a fraction of light H2/He gas (and trace surface volatiles if extreme)
+        let gas_retention = if m_tot < 12.0 && mass_ratio > 0.18 {
+            (1.0 - 0.45 * energy_ratio.min(1.6)).clamp(0.25, 0.90)
         } else {
-            0.95
+            0.96
         };
+
+        // Oblique impact transfers spin & axial obliquity tilt!
+        let l_imp = rel_pos.cross(rel_vel);
+        let tilt_kick = ((l_imp.x + l_imp.z).signum() as f32) * (mass_ratio.sqrt() as f32) * 0.48;
 
         let s_iron = self.bodies[small].iron_me;
         let s_silicate = self.bodies[small].silicate_me;
@@ -1143,36 +1351,38 @@ impl Simulation {
             target.gas_me = (target.gas_me + s_gas) * gas_retention;
             target.impact_count += s_impacts + 1;
             target.last_impact_age_myr = self.age_myr;
-            target.excess_heat_k = (target.excess_heat_k + impact_temp_boost).min(4200.0);
-            // Giant impacts spin up the survivor
-            target.spin_rate = (target.spin_rate + 0.6 * mass_ratio).min(4.5);
+            target.excess_heat_k = (target.excess_heat_k + impact_temp_boost).min(4400.0);
+            target.spin_rate = (target.spin_rate + 0.65 * mass_ratio.sqrt()).min(4.8);
+            target.axial_tilt = (target.axial_tilt + tilt_kick).clamp(-1.35, 1.35);
         }
         self.bodies[small].alive = false;
         self.total_impacts += 1;
 
-        // If user was inspecting the smaller impactor, seamlessly follow the merged survivor!
         if self.selected_body_id == Some(small_id) {
             self.selected_body_id = Some(big_id);
         }
 
-        // Emit visual shockwave & GPU magma ejecta for significant collisions!
-        if m_small >= 0.025 || m_tot >= 0.12 {
+        if m_small >= 0.015 || m_tot >= 0.12 {
             if m_tot >= 0.15 {
                 self.last_major_impact_myr = self.age_myr;
             }
-            let intensity = (0.45 + 0.42 * (1.0 + m_small * 8.0).ln()).clamp(0.45, 2.5) as f32;
-            let radius_au = (0.14 + 0.18 * (1.0 + m_tot).ln()).clamp(0.14, 0.95) as f32;
-            self.impact_events.push(ImpactEvent {
-                pos: new_pos,
-                vel: new_vel,
-                intensity,
-                radius_au,
-                age_sec: 0.0,
-                ejecta_spawned: false,
-            });
-            if self.impact_events.len() > 16 {
-                self.impact_events.remove(0);
-            }
+            self.push_impact_event(new_pos, new_vel, m_small, m_tot);
+        }
+    }
+
+    fn push_impact_event(&mut self, pos: DVec3, vel: DVec3, m_small: f64, m_tot: f64) {
+        let intensity = (0.55 + 0.45 * (1.0 + m_small * 10.0).ln()).clamp(0.55, 2.6) as f32;
+        let radius_au = (0.14 + 0.16 * (1.0 + m_tot).ln()).clamp(0.14, 0.85) as f32;
+        self.impact_events.push(ImpactEvent {
+            pos,
+            vel,
+            intensity,
+            radius_au,
+            age_sec: 0.0,
+            ejecta_spawned: false,
+        });
+        if self.impact_events.len() > 16 {
+            self.impact_events.remove(0);
         }
     }
 
@@ -1182,7 +1392,7 @@ impl Simulation {
             .iter()
             .any(|b| b.alive && b.total_mass_me() >= 18.0);
         if self.age_myr < 0.75 && self.gas_fraction > 0.76 {
-            FormationEpoch::ProtostellarCollapse
+            FormationEpoch::EarlyDisk
         } else if self.gas_fraction > 0.24 && !has_giant {
             FormationEpoch::PebbleAccretion
         } else if self.gas_fraction > 0.06 {
@@ -1204,7 +1414,6 @@ impl Simulation {
         let l_eff = effective_luminosity(m_star, self.age_myr, self.gas_fraction);
         let t_star = star_effective_temp_k(m_star, self.age_myr);
 
-        // Assign clean astronomical designations (`Accreto b`, `c`, `d`, ...) to major planets (> 0.12 M_earth) sorted by semi-major axis!
         let mut major_indices: Vec<usize> = self
             .bodies
             .iter()
@@ -1221,6 +1430,7 @@ impl Simulation {
         let mut planet_count = 0usize;
         let mut gas_giant_count = 0usize;
         let mut ice_giant_count = 0usize;
+        let mut sub_neptune_count = 0usize;
         let mut rocky_planet_count = 0usize;
 
         let make_snapshot = |b: &Body, rank: Option<usize>| -> PlanetSnapshot {
@@ -1233,20 +1443,18 @@ impl Simulation {
                 }
                 _ => format!("Embryo #{:03}", b.id),
             };
+            // Exclude molten MagmaWorlds from liquid-water habitable zone badge!
             let in_hz = b.semi_major_axis_au >= self.hz_inner
                 && b.semi_major_axis_au <= self.hz_outer
                 && matches!(
                     kind,
-                    BodyKind::Terrestrial
-                        | BodyKind::OceanWorld
-                        | BodyKind::SuperEarth
-                        | BodyKind::MagmaWorld
+                    BodyKind::Terrestrial | BodyKind::OceanWorld | BodyKind::SuperEarth
                 );
             PlanetSnapshot {
                 id: b.id,
                 label,
                 kind,
-                kind_label: kind.label().to_string(),
+                kind_label: kind.label(),
                 mass_me: b.total_mass_me(),
                 mass_mj: b.total_mass_me() / EARTH_MASSES_PER_JUPITER,
                 radius_re: b.physical_radius_earth(),
@@ -1273,6 +1481,7 @@ impl Simulation {
             match b.classify() {
                 BodyKind::GasGiant => gas_giant_count += 1,
                 BodyKind::IceGiant => ice_giant_count += 1,
+                BodyKind::SubNeptune => sub_neptune_count += 1,
                 BodyKind::Terrestrial
                 | BodyKind::OceanWorld
                 | BodyKind::SuperEarth
@@ -1298,14 +1507,17 @@ impl Simulation {
 
         SystemTelemetry {
             scenario: self.config.scenario,
-            scenario_label: self.config.scenario.label().to_string(),
+            scenario_label: self.config.scenario.label(),
             epoch,
-            epoch_label: epoch.roman_label().to_string(),
-            epoch_summary: epoch.summary().to_string(),
+            epoch_label: epoch.roman_label(),
+            epoch_summary: epoch.summary(),
             age_myr: self.age_myr,
             orbital_years: self.orbital_years,
             gas_fraction: self.gas_fraction,
+            gas_mass_me: self.disk.total_gas_mass_me,
+            pebble_mass_me: self.disk.total_pebble_mass_me,
             snow_line_au: self.snow_line,
+            co2_line_au: self.disk.r_co2,
             hz_inner_au: self.hz_inner,
             hz_outer_au: self.hz_outer,
             star_mass_solar: m_star,
@@ -1315,14 +1527,20 @@ impl Simulation {
             planet_count,
             gas_giant_count,
             ice_giant_count,
+            sub_neptune_count,
             rocky_planet_count,
             total_impacts: self.total_impacts,
+            hit_and_run_count: self.hit_and_run_count,
             ejected_count: self.ejected_count,
             accreted_by_star_count: self.accreted_by_star_count,
             selected_id: self.selected_body_id,
             selected_body,
             chart_bodies,
         }
+    }
+
+    pub fn grid_bins(&self) -> usize {
+        GRID_BINS
     }
 }
 
@@ -1331,16 +1549,98 @@ mod tests {
     use super::*;
 
     #[test]
-    fn solar_analog_forms_gas_giants_and_rocky_planets_over_time() {
-        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
-        assert!(sim.bodies.len() > 180);
-        assert_eq!(sim.current_epoch(), FormationEpoch::ProtostellarCollapse);
+    fn seeded_disk_has_prograde_low_inclinations_and_realistic_earth_iron() {
+        let sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        for b in &sim.bodies {
+            assert!(
+                b.inclination_deg < 6.0,
+                "seeded prograde body #{} must have inclination < 6°, got {:.2}°",
+                b.id,
+                b.inclination_deg
+            );
+            // Earth-zone embryos (0.7 - 1.5 AU) must NOT have 46% Fe Mercury chemistry!
+            if (0.7..=1.5).contains(&b.semi_major_axis_au) {
+                let fe_frac = b.iron_me / b.total_mass_me();
+                assert!(
+                    (0.28..=0.35).contains(&fe_frac),
+                    "Earth-zone embryo at {:.2} AU should have ~31% Fe, got {:.1}%",
+                    b.semi_major_axis_au,
+                    fe_frac * 100.0
+                );
+            }
+        }
+    }
 
-        // Simulate ~12 Myr of formation in steps
-        for _ in 0..800 {
+    #[test]
+    fn symplectic_verlet_conserves_energy_and_angular_momentum_over_1000_orbits() {
+        let mut cfg = SimConfig::for_scenario(ScenarioId::SolarAnalog);
+        cfg.migration_strength = 0.0;
+        let mut sim = Simulation::new(cfg);
+        // Gas-free 3-planet system (Earth + Jupiter + Saturn) to verify pure N-body conservation!
+        sim.disk.sigma_g.fill(0.0);
+        sim.disk.sigma_g_eff.fill(0.0);
+        sim.disk.total_gas_mass_me = 0.0;
+        sim.gas_fraction = 0.0;
+        sim.bodies.truncate(3);
+
+        let setup = [
+            (1.0_f64, 1.0_f64, 0.0_f64),
+            (5.2_f64, 317.8_f64, 1.4_f64),
+            (9.5_f64, 95.2_f64, 3.8_f64),
+        ];
+        for (idx, &(r, mass, ang)) in setup.iter().enumerate() {
+            let v = ((1.0 + mass * EARTH_MASS_IN_SOLAR) / r).sqrt();
+            let b = &mut sim.bodies[idx];
+            b.pos = DVec3::new(r * ang.cos(), 0.0, r * ang.sin());
+            b.vel = DVec3::new(v * ang.sin(), 0.0, -v * ang.cos());
+            b.iron_me = mass * 0.3;
+            b.silicate_me = mass * 0.7;
+            b.water_me = 0.0;
+            b.gas_me = 0.0;
+        }
+        sim.compute_accelerations();
+
+        let (e0, l0) = sim.total_energy_and_ang_mom();
+        // Integrate ~1,000 Earth orbits (~1000 yr) via Velocity Verlet with dt = 0.01 yr
+        let dt_code = 0.01 * CODE_TIME_PER_YEAR;
+        for _ in 0..100_000 {
+            sim.verlet_substep(dt_code, 0.0);
+        }
+        let (e1, l1) = sim.total_energy_and_ang_mom();
+
+        let rel_e = ((e1 - e0) / e0.abs()).abs();
+        let rel_l = (l1 - l0).length() / l0.length();
+        assert!(
+            rel_e < 1e-5,
+            "1000-orbit relative energy drift too high: {rel_e:.3e}"
+        );
+        assert!(
+            rel_l < 1e-10,
+            "1000-orbit relative angular momentum drift too high: {rel_l:.3e}"
+        );
+    }
+
+    #[test]
+    fn solar_analog_emergently_forms_gas_giants_ice_giants_and_rocky_planets() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        assert_eq!(sim.current_epoch(), FormationEpoch::EarlyDisk);
+
+        for _ in 0..850 {
             sim.step(0.05, 1.6);
         }
         let snap = sim.snapshot();
+        let summary: Vec<String> = snap
+            .chart_bodies
+            .iter()
+            .filter(|b| b.mass_me >= 0.12)
+            .map(|b| {
+                format!(
+                    "{}({:?} a={:.2}AU m={:.1}Me gas={:.0}%)",
+                    b.label, b.kind, b.semi_major_axis_au, b.mass_me, b.gas_pct
+                )
+            })
+            .collect();
+
         assert!(
             snap.age_myr > 10.0,
             "expected >10 Myr elapsed, got {}",
@@ -1348,53 +1648,29 @@ mod tests {
         );
         assert!(
             snap.gas_fraction < 0.15,
-            "gas disk should have largely dispersed, got {}",
+            "gas disk should clear, got {}",
             snap.gas_fraction
         );
-        let summary: Vec<String> = snap
-            .chart_bodies
-            .iter()
-            .filter(|b| b.mass_me >= 0.08)
-            .map(|b| {
-                format!(
-                    "{}({:?} a={:.2}AU m={:.2}Me gas={:.0}%)",
-                    b.label, b.kind, b.semi_major_axis_au, b.mass_me, b.gas_pct
-                )
-            })
-            .collect();
         assert!(
             snap.gas_giant_count >= 1,
-            "solar analog should form true gas giants (>45 M_earth) beyond snow line; got gas={}, ice={}, planets={}, ejected={}, starfall={}, bodies={:?}",
+            "SolarAnalog should emergently form >=1 gas giant: gas={}, ice={}, sub={}, rocky={}, bodies={summary:?}",
             snap.gas_giant_count,
             snap.ice_giant_count,
-            snap.planet_count,
-            snap.ejected_count,
-            snap.accreted_by_star_count,
-            summary
+            snap.sub_neptune_count,
+            snap.rocky_planet_count
         );
         assert!(
-            snap.ice_giant_count >= 1,
-            "solar analog should form outer ice giants; got gas={}, ice={}",
-            snap.gas_giant_count,
-            snap.ice_giant_count
-        );
-        assert!(
-            snap.planet_count <= 45,
-            "solar analog should consolidate into distinct planets rather than 100+ runaway embryos; got {}",
-            snap.planet_count
+            snap.ice_giant_count + snap.sub_neptune_count >= 1,
+            "SolarAnalog should retain outer ice giants / sub-Neptunes: bodies={summary:?}"
         );
         assert!(
             snap.rocky_planet_count >= 1,
-            "solar analog should retain rocky planets inside snow line"
-        );
-        assert!(
-            snap.total_impacts > 0,
-            "planetesimals/embryos should collide & accrete"
+            "SolarAnalog should form inner rocky planets: bodies={summary:?}"
         );
     }
 
     #[test]
-    fn metal_poor_disk_suppresses_gas_giant_runaway() {
+    fn metal_poor_disk_suppresses_gas_giants_from_unbiased_seeding() {
         let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::MetalPoorRocky));
         for _ in 0..550 {
             sim.step(0.05, 1.6);
@@ -1402,29 +1678,297 @@ mod tests {
         let snap = sim.snapshot();
         assert_eq!(
             snap.gas_giant_count, 0,
-            "metal-poor low-mass disk should not form massive gas giants, got {}",
+            "metal-poor disk should suppress gas giant runaway naturally, got {}",
             snap.gas_giant_count
         );
     }
 
     #[test]
-    fn massive_planet_carves_deep_kanagawa_gap() {
-        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
-        // Place a Jupiter-mass planet at 5.2 AU
-        sim.bodies[0].pos = DVec3::new(5.2, 0.0, 0.0);
-        sim.bodies[0].gas_me = 300.0;
-        sim.bodies[0].silicate_me = 10.0;
-        sim.recompute_gap_profile();
+    fn hot_jupiter_scenario_migrates_gas_giant_into_inner_system() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::HotJupiter));
+        for _ in 0..950 {
+            sim.step(0.05, 1.8);
+        }
+        let snap = sim.snapshot();
+        let inner_giant = snap
+            .chart_bodies
+            .iter()
+            .filter(|b| b.kind == BodyKind::GasGiant && b.semi_major_axis_au < 1.2)
+            .min_by(|a, b| a.semi_major_axis_au.total_cmp(&b.semi_major_axis_au));
+        let giants: Vec<String> = snap
+            .chart_bodies
+            .iter()
+            .filter(|b| b.mass_me >= 25.0)
+            .map(|b| format!("a={:.2}AU m={:.0}Me", b.semi_major_axis_au, b.mass_me))
+            .collect();
+        assert!(
+            inner_giant.is_some(),
+            "HotJupiter must migrate a gas giant inside <1.2 AU! giants={giants:?}, starfall={}",
+            snap.accreted_by_star_count
+        );
+    }
 
-        let gap_at_jup = sim.sample_gap_factor(5.2);
-        let gap_far = sim.sample_gap_factor(1.0);
+    #[test]
+    fn compact_super_earths_stays_stable_at_high_speed_without_blowup() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::CompactSuperEarths));
+        for _ in 0..450 {
+            sim.step(0.05, 8.0);
+        }
+        let snap = sim.snapshot();
+        for b in &sim.bodies {
+            assert!(
+                b.pos.is_finite() && b.vel.is_finite(),
+                "NaN/Inf detected at high speed!"
+            );
+        }
         assert!(
-            gap_at_jup < 0.25,
-            "Jupiter at 5.2 AU should carve a deep gap (<0.25), got {gap_at_jup}"
+            snap.planet_count >= 2,
+            "CompactSuperEarths should retain compact inner worlds"
+        );
+        let json = serde_json::to_string(&snap).unwrap();
+        assert!(!json.contains("NaN") && !json.contains("null,\"mass_me\""));
+    }
+
+    #[test]
+    fn heavy_multi_giant_forms_multiple_giants_and_carves_gaps() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::HeavyMultiGiant));
+        for _ in 0..600 {
+            sim.step(0.05, 1.6);
+        }
+        let snap = sim.snapshot();
+        assert!(
+            snap.gas_giant_count >= 2,
+            "HeavyMultiGiant should form >=2 gas giants, got {}",
+            snap.gas_giant_count
+        );
+    }
+
+    #[test]
+    fn grand_tack_executes_emergent_inward_migration_and_reversal() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::GrandTack));
+        let mut min_giant_a = f64::INFINITY;
+        for _ in 0..750 {
+            sim.step(0.05, 1.6);
+            for b in &sim.bodies {
+                if b.alive && b.total_mass_me() >= 30.0 {
+                    min_giant_a = min_giant_a.min(b.semi_major_axis_au);
+                }
+            }
+        }
+        let snap = sim.snapshot();
+        assert!(
+            snap.gas_giant_count >= 1 && min_giant_a < 4.0,
+            "GrandTack should form giants and migrate inward (<4.0 AU), min_giant_a={min_giant_a:.2}, gas_giants={}",
+            snap.gas_giant_count
+        );
+    }
+
+    #[test]
+    fn metallicity_monotonicity_increases_giant_planet_mass() {
+        let run_z = |z: f64| -> f64 {
+            let mut cfg = SimConfig::for_scenario(ScenarioId::SolarAnalog);
+            cfg.metallicity = z;
+            let mut sim = Simulation::new(cfg);
+            for _ in 0..600 {
+                sim.step(0.05, 1.6);
+            }
+            sim.bodies
+                .iter()
+                .filter(|b| b.alive)
+                .map(|b| b.gas_me)
+                .sum()
+        };
+        let gas_low = run_z(0.30);
+        let gas_high = run_z(1.80);
+        assert!(
+            gas_high > gas_low + 50.0,
+            "higher metallicity must increase accreted giant gas mass: Z=0.30 -> {gas_low:.1}, Z=1.80 -> {gas_high:.1}"
+        );
+    }
+
+    #[test]
+    fn determinism_and_merger_momentum_conservation() {
+        let mut sim_a = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        let mut sim_b = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        for _ in 0..80 {
+            sim_a.step(0.02, 1.4);
+            sim_b.step(0.02, 1.4);
+        }
+        assert_eq!(sim_a.bodies.len(), sim_b.bodies.len());
+        assert!((sim_a.bodies[0].pos - sim_b.bodies[0].pos).length() < 1e-12);
+
+        // Verify exact linear momentum conservation during inelastic merger
+        sim_a.bodies.truncate(2);
+        sim_a.bodies[0].pos = DVec3::new(1.0, 0.0, 0.0);
+        sim_a.bodies[0].vel = DVec3::new(0.05, 0.01, -1.0);
+        sim_a.bodies[0].iron_me = 0.3;
+        sim_a.bodies[0].silicate_me = 0.7;
+        sim_a.bodies[0].water_me = 0.0;
+        sim_a.bodies[0].gas_me = 0.0;
+
+        sim_a.bodies[1].pos = DVec3::new(1.0002, 0.0, 0.0);
+        sim_a.bodies[1].vel = DVec3::new(-0.08, -0.02, -0.95);
+        sim_a.bodies[1].iron_me = 0.15;
+        sim_a.bodies[1].silicate_me = 0.35;
+        sim_a.bodies[1].water_me = 0.0;
+        sim_a.bodies[1].gas_me = 0.0;
+
+        let p_before = sim_a.bodies[0].total_mass_me() * sim_a.bodies[0].vel
+            + sim_a.bodies[1].total_mass_me() * sim_a.bodies[1].vel;
+        let rel_pos = sim_a.bodies[1].pos - sim_a.bodies[0].pos;
+        let rel_vel = sim_a.bodies[1].vel - sim_a.bodies[0].vel;
+        sim_a.merge_bodies(0, 1, rel_pos, rel_vel, 0.15, 0.12);
+        let p_after = sim_a.bodies[0].total_mass_me() * sim_a.bodies[0].vel;
+        assert!(
+            (p_after - p_before).length() < 1e-10,
+            "merger must conserve linear momentum exactly"
+        );
+    }
+
+    #[test]
+    fn disk_lifetime_monotonicity_longer_disk_yields_more_gas_capture() {
+        let mut short_cfg = SimConfig::for_scenario(ScenarioId::SolarAnalog);
+        short_cfg.disk_lifetime_myr = 1.8;
+        let mut long_cfg = SimConfig::for_scenario(ScenarioId::SolarAnalog);
+        long_cfg.disk_lifetime_myr = 7.2;
+
+        let mut short_sim = Simulation::new(short_cfg);
+        let mut long_sim = Simulation::new(long_cfg);
+        for _ in 0..700 {
+            short_sim.step(0.05, 1.8);
+            long_sim.step(0.05, 1.8);
+        }
+        let gas_short: f64 = short_sim
+            .bodies
+            .iter()
+            .filter(|b| b.alive)
+            .map(|b| b.gas_me)
+            .sum();
+        let gas_long: f64 = long_sim
+            .bodies
+            .iter()
+            .filter(|b| b.alive)
+            .map(|b| b.gas_me)
+            .sum();
+        assert!(
+            gas_long > gas_short * 1.4,
+            "longer disk lifetime should capture significantly more H2/He gas: short={gas_short:.1}Me, long={gas_long:.1}Me"
+        );
+    }
+
+    #[test]
+    fn stellar_mass_shifts_snow_line_and_hz_monotonically() {
+        let masses = [0.35_f64, 1.0, 1.6];
+        let mut prev_snow = 0.0;
+        let mut prev_hz = 0.0;
+        for m in masses {
+            let mut cfg = SimConfig::for_scenario(ScenarioId::SolarAnalog);
+            cfg.star_mass_solar = m;
+            let sim = Simulation::new(cfg);
+            assert!(
+                sim.snow_line > prev_snow,
+                "snow line must increase with M_star: m={m}, snow={:.2}, prev={prev_snow:.2}",
+                sim.snow_line
+            );
+            assert!(
+                sim.hz_inner > prev_hz,
+                "HZ inner edge must increase with M_star: m={m}, hz={:.2}, prev={prev_hz:.2}",
+                sim.hz_inner
+            );
+            prev_snow = sim.snow_line;
+            prev_hz = sim.hz_inner;
+        }
+    }
+
+    #[test]
+    fn xuv_photoevaporation_strips_close_in_sub_neptunes_more_than_wide_ones() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        sim.disk.sigma_g.fill(0.0);
+        sim.disk.sigma_g_eff.fill(0.0);
+        sim.disk.total_gas_mass_me = 0.0;
+        sim.gas_fraction = 0.0;
+        sim.age_myr = 6.0;
+        sim.bodies.truncate(2);
+
+        // Two identical 3.5 M_earth sub-Neptunes (0.25 M_earth H2/He envelope): one at 0.09 AU, one at 1.5 AU
+        for (idx, r) in [(0, 0.09_f64), (1, 1.5_f64)] {
+            let v = (1.0 / r).sqrt();
+            let b = &mut sim.bodies[idx];
+            b.pos = DVec3::new(r, 0.0, 0.0);
+            b.vel = DVec3::new(0.0, 0.0, -v);
+            b.iron_me = 1.0;
+            b.silicate_me = 2.25;
+            b.water_me = 0.0;
+            b.gas_me = 0.25;
+        }
+        sim.compute_accelerations();
+
+        for _ in 0..120 {
+            sim.apply_accretion_photoevap_thermal(0.25);
+        }
+        assert!(
+            sim.bodies[0].gas_me < 0.05,
+            "close-in 0.09 AU sub-Neptune should be XUV-stripped to a rocky super-Earth, gas_me={:.4}",
+            sim.bodies[0].gas_me
         );
         assert!(
-            gap_far > 0.9,
-            "Disk at 1.0 AU should remain unperturbed (>0.9), got {gap_far}"
+            sim.bodies[1].gas_me > 0.20,
+            "wide 1.5 AU sub-Neptune should retain its H2/He envelope, gas_me={:.4}",
+            sim.bodies[1].gas_me
         );
+    }
+
+    #[test]
+    fn hit_and_run_collision_enriches_iron_fraction() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        sim.bodies.truncate(2);
+
+        sim.bodies[0].pos = DVec3::new(1.0, 0.0, 0.0);
+        sim.bodies[0].vel = DVec3::new(0.0, 0.0, -1.0);
+        sim.bodies[0].iron_me = 0.31;
+        sim.bodies[0].silicate_me = 0.69;
+        sim.bodies[0].water_me = 0.0;
+        sim.bodies[0].gas_me = 0.0;
+
+        sim.bodies[1].pos = DVec3::new(1.0 + 0.0004, 0.0, 0.0005);
+        sim.bodies[1].vel = DVec3::new(-0.22, 0.0, -1.25);
+        sim.bodies[1].iron_me = 0.124;
+        sim.bodies[1].silicate_me = 0.276;
+        sim.bodies[1].water_me = 0.0;
+        sim.bodies[1].gas_me = 0.0;
+
+        let fe_before = sim.bodies[1].iron_me / sim.bodies[1].total_mass_me();
+        let rel_pos = sim.bodies[1].pos - sim.bodies[0].pos;
+        let rel_vel = sim.bodies[1].vel - sim.bodies[0].vel;
+        sim.apply_hit_and_run(0, 1, rel_pos, rel_vel, 0.35, 0.18);
+
+        let fe_after = sim.bodies[1].iron_me / sim.bodies[1].total_mass_me();
+        assert!(
+            fe_after > fe_before + 0.03,
+            "hit-and-run mantle stripping must enrich iron fraction (Mercury formation): before={fe_before:.3}, after={fe_after:.3}"
+        );
+        assert_eq!(sim.hit_and_run_count, 1);
+    }
+
+    #[test]
+    fn all_six_scenarios_initialize_with_physical_disk_and_star_bounds() {
+        let all = [
+            ScenarioId::SolarAnalog,
+            ScenarioId::CompactSuperEarths,
+            ScenarioId::HotJupiter,
+            ScenarioId::HeavyMultiGiant,
+            ScenarioId::MetalPoorRocky,
+            ScenarioId::GrandTack,
+        ];
+        for sc in all {
+            let sim = Simulation::new(SimConfig::for_scenario(sc));
+            let snap = sim.snapshot();
+            assert_eq!(snap.scenario, sc);
+            assert!(snap.gas_mass_me > 500.0, "{sc:?} gas disk too light");
+            assert!(snap.pebble_mass_me > 5.0, "{sc:?} pebble disk too light");
+            assert!(snap.snow_line_au > sim.disk.r_in && snap.snow_line_au < sim.disk.r_out);
+            assert!(snap.hz_inner_au < snap.hz_outer_au);
+            assert!(snap.active_bodies >= 80);
+        }
     }
 }

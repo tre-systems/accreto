@@ -1,9 +1,12 @@
-//! Physical constants, stellar scaling laws, blackbody emission, and Keplerian orbital math.
+//! Physical constants, stellar scaling laws, Kopparapu (2014) habitable zone,
+//! continuous Zeng / Lopez-Fortney mass-radius relation, blackbody emission,
+//! and right-handed Keplerian orbital elements.
 //!
 //! Dynamical units:
 //! - Length: 1 AU
 //! - Mass:   1 Solar mass (M_sun)
-//! - Time:   1 yr / (2 * pi), so G = 1 and a circular orbit at 1 AU around 1 M_sun has v = 1 and P = 2*pi.
+//! - Time:   1 yr / (2 * pi), so G = 1 and a circular orbit at 1 AU around 1 M_sun has v = 1, P = 2*pi.
+//! - Right-handed frame: +X right, +Y up (prograde angular momentum +Y), +Z toward viewer.
 
 use glam::DVec3;
 use std::f64::consts::PI;
@@ -26,13 +29,16 @@ pub const SOLAR_RADIUS_IN_AU: f64 = 0.004_650_47;
 /// Dynamical time units per Julian year (2*pi).
 pub const CODE_TIME_PER_YEAR: f64 = 2.0 * PI;
 
-/// Water ice condensation temperature in a protoplanetary disk midplane (Kelvin).
+/// Conversion: 1 M_earth / AU^2 in g/cm^2 (5.9722e27 g / (1.4959787e13 cm)^2).
+pub const ME_PER_AU2_TO_G_CM2: f64 = 26.685_9;
+
+/// Four major protoplanetary condensation fronts (Kelvin, Lodders 2003 / Oberg et al. 2011).
+pub const SILICATE_SUBLIMATION_K: f64 = 1450.0;
 pub const SNOW_LINE_TEMP_K: f64 = 170.0;
+pub const CO2_ICE_LINE_K: f64 = 70.0;
+pub const CO_ICE_LINE_K: f64 = 25.0;
 
-/// Silicate refractory sublimation temperature (Kelvin).
-pub const SUBLIMATION_TEMP_K: f64 = 1500.0;
-
-/// Main-sequence stellar luminosity in L_sun from mass in M_sun.
+/// Main-sequence stellar luminosity in L_sun from mass in M_sun (piecewise empirical fit).
 pub fn main_sequence_luminosity(star_mass_solar: f64) -> f64 {
     let m = star_mass_solar.clamp(0.08, 5.0);
     if m < 0.43 {
@@ -44,121 +50,119 @@ pub fn main_sequence_luminosity(star_mass_solar: f64) -> f64 {
     }
 }
 
-/// Effective luminosity including early pre-main-sequence Hayashi contraction & accretion luminosity.
+/// Effective luminosity including pre-main-sequence Hayashi contraction & accretion luminosity.
 pub fn effective_luminosity(star_mass_solar: f64, age_myr: f64, gas_fraction: f64) -> f64 {
     let l_ms = main_sequence_luminosity(star_mass_solar);
-    let hayashi_boost = 1.0 + 1.55 * (-age_myr / 1.8).exp() + 0.55 * gas_fraction;
+    // Lower-mass stars stay on the Hayashi track slightly longer.
+    let tau_hayashi = (1.6 / star_mass_solar.clamp(0.2, 2.0).powf(0.6)).clamp(0.9, 4.0);
+    let hayashi_boost = 1.0 + 1.25 * (-age_myr / tau_hayashi).exp() + 0.35 * gas_fraction;
     l_ms * hayashi_boost
 }
 
-/// Main-sequence effective photosphere temperature (K) from stellar mass (M_sun).
+/// Stellar effective photosphere temperature (K) from mass (M_sun) and age (Myr).
 pub fn star_effective_temp_k(star_mass_solar: f64, age_myr: f64) -> f64 {
     let m = star_mass_solar.clamp(0.1, 3.0);
-    let t_ms = 5778.0 * m.powf(0.505);
-    // Young protostars on the Hayashi track are cooler and redder (~0.74x) before settling onto ZAMS.
-    let hayashi_cool = 1.0 - 0.24 * (-age_myr / 1.5).exp();
-    (t_ms * hayashi_cool).clamp(2600.0, 11000.0)
-}
-
-/// Disk midplane temperature T(r, t) in Kelvin combining stellar irradiation and viscous accretion heating.
-pub fn disk_temperature_k(
-    r_au: f64,
-    star_mass_solar: f64,
-    age_myr: f64,
-    gas_fraction: f64,
-    disk_mass_scale: f64,
-) -> f64 {
-    let r = r_au.max(0.06);
-    let l_eff = effective_luminosity(star_mass_solar, age_myr, gas_fraction);
-    let t_irr = 278.0 * l_eff.powf(0.25) * r.powf(-0.5);
-    let t_visc = if gas_fraction > 1e-4 {
-        175.0 * (gas_fraction * disk_mass_scale.max(0.1)).powf(0.38) * r.powf(-0.75)
+    let t_ms = if m < 0.5 {
+        5778.0 * (0.5_f64.powf(0.505)) * (m / 0.5).powf(0.32)
     } else {
-        0.0
+        5778.0 * m.powf(0.505)
     };
-    let t4 = t_irr.powi(4) + t_visc.powi(4) + 18.0_f64.powi(4);
-    t4.powf(0.25)
+    let hayashi_cool = 1.0 - 0.18 * (-age_myr / 1.5).exp();
+    (t_ms * hayashi_cool).clamp(2700.0, 11000.0)
 }
 
-/// Solve for the water frost / snow line radius (AU) where T(r) == 170 K via bisection.
-pub fn snow_line_au(
-    star_mass_solar: f64,
-    age_myr: f64,
-    gas_fraction: f64,
-    disk_mass_scale: f64,
-) -> f64 {
-    let mut lo = 0.08_f64;
-    let mut hi = 25.0_f64;
-    for _ in 0..32 {
-        let mid = 0.5 * (lo + hi);
-        let t = disk_temperature_k(mid, star_mass_solar, age_myr, gas_fraction, disk_mass_scale);
-        if t > SNOW_LINE_TEMP_K {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    0.5 * (lo + hi)
+/// Universal inner magnetospheric truncation radius in AU (scales as M_star^(1/3)).
+pub fn magnetospheric_cavity_au(star_mass_solar: f64) -> f64 {
+    (0.055 * star_mass_solar.clamp(0.15, 2.5).cbrt()).clamp(0.036, 0.085)
 }
 
-/// Conservative/optimistic liquid-water Habitable Zone (inner, outer) in AU (Kopparapu et al. scaling).
+/// Kopparapu et al. (2014) T_eff-dependent liquid-water Habitable Zone (inner Runaway Greenhouse,
+/// outer Maximum Greenhouse) in AU for a 1 M_earth planet on the main sequence.
 pub fn habitable_zone_au(star_mass_solar: f64) -> (f64, f64) {
-    let l_sqrt = main_sequence_luminosity(star_mass_solar).sqrt();
-    (0.95 * l_sqrt, 1.67 * l_sqrt)
+    let l_ms = main_sequence_luminosity(star_mass_solar);
+    let t_eff = star_effective_temp_k(star_mass_solar, 100.0).clamp(2600.0, 7200.0);
+    let dt = t_eff - 5780.0;
+
+    // Kopparapu et al. (2014) Table 1 coefficients: Runaway Greenhouse (inner) & Maximum Greenhouse (outer)
+    let s_in = 1.107 + 1.332e-4 * dt + 1.580e-8 * dt * dt
+        - 8.308e-12 * dt.powi(3)
+        - 1.931e-15 * dt.powi(4);
+    let s_out = 0.356 + 6.171e-5 * dt + 1.698e-9 * dt * dt
+        - 3.198e-12 * dt.powi(3)
+        - 5.575e-16 * dt.powi(4);
+
+    let r_in = (l_ms / s_in.max(0.4)).sqrt();
+    let r_out = (l_ms / s_out.max(0.15)).sqrt();
+    (r_in, r_out)
 }
 
-/// Disk pressure scale height aspect ratio H/r = c_s / v_K.
-pub fn disk_aspect_ratio(
-    r_au: f64,
-    star_mass_solar: f64,
+/// Continuous mass-radius relation (Zeng et al. 2019 solid EOS + Lopez & Fortney 2014 H2/He envelope
+/// + Fortney/Thorngren giant plateau & Hot Jupiter thermal inflation). Smooth across all masses!
+pub fn planet_radius_earth(
+    iron_me: f64,
+    silicate_me: f64,
+    water_me: f64,
+    gas_me: f64,
+    eq_temp_k: f64,
     age_myr: f64,
-    gas_fraction: f64,
-    disk_mass_scale: f64,
 ) -> f64 {
-    let r = r_au.max(0.08);
-    let t = disk_temperature_k(r, star_mass_solar, age_myr, gas_fraction, disk_mass_scale);
-    // At 1 AU around 1 M_sun with T = 280 K, c_s / v_K ~= 0.033 (mu = 2.34).
-    let h_over_r = 0.033 * (t / 280.0).sqrt() * (r / star_mass_solar.max(0.1)).sqrt();
-    h_over_r.clamp(0.018, 0.14)
-}
-
-/// Physical planet radius in Earth radii from differentiated mass components (in Earth masses).
-pub fn planet_radius_earth(iron_me: f64, silicate_me: f64, water_me: f64, gas_me: f64) -> f64 {
     let solid = (iron_me + silicate_me + water_me).max(1e-7);
-    let total = solid + gas_me.max(0.0);
+    let gas = gas_me.max(0.0);
+    let total = solid + gas;
 
-    // Weighted harmonic mean density in g/cm^3 (Earth mean = 5.51 g/cm^3).
-    let inv_rho = (iron_me / 8.0 + silicate_me / 3.45 + water_me / 1.25) / solid;
+    // 1. Compressed solid core radius (Zeng et al. 2016/2019 scaling)
+    let inv_rho = (iron_me / 8.05 + silicate_me / 3.45 + water_me / 1.25) / solid;
     let base_rho = (1.0 / inv_rho.max(0.05)).clamp(1.2, 8.2);
-    // Gravitational self-compression (Seager et al. / Zeng et al. solid planet scaling).
     let compressed_rho = base_rho * (1.0 + 0.34 * solid.powf(0.35));
     let r_core = (solid / (compressed_rho / 5.51)).cbrt();
 
-    if gas_me <= 1e-4 {
+    if gas <= 1e-6 * total {
         return r_core;
     }
 
-    let gas_frac = (gas_me / total).clamp(0.0, 1.0);
-    if total >= 45.0 && gas_frac > 0.35 {
-        // Gas giant regime: electron degeneracy plateaus radius around 10.5 - 12.0 R_earth.
-        let jup_scale = (total / EARTH_MASSES_PER_JUPITER).clamp(0.15, 6.0);
-        let r_giant = 11.2 * jup_scale.powf(0.06);
-        r_core.max(r_giant)
+    let f_env = (gas / total).clamp(0.0, 0.99);
+    // Relative bolometric flux (Earth ~ 255 K equilibrium -> T^4 scaling)
+    let f_rel = (eq_temp_k.max(40.0) / 255.0).powi(4).clamp(1e-3, 1e4);
+    let age_gyr = (age_myr / 1000.0).clamp(0.005, 5.0);
+
+    // 2. Lopez & Fortney (2014) sub-Neptune / ice-giant envelope thickness
+    let dr_env = 2.06
+        * total.powf(-0.21)
+        * (f_env / 0.05).powf(0.59)
+        * f_rel.powf(0.044)
+        * (age_gyr / 5.0).powf(-0.14);
+    let r_sub = (r_core + dr_env).min(13.5);
+
+    // 3. Electron-degeneracy giant-planet plateau (~11.2 R_earth at 1 M_J) + Hot Jupiter inflation
+    let jup_scale = (total / EARTH_MASSES_PER_JUPITER).clamp(0.08, 12.0);
+    let hot_inflation = if eq_temp_k > 1000.0 {
+        1.0 + 0.34 * ((eq_temp_k - 1000.0) / 1000.0).clamp(0.0, 1.5).powf(0.75)
     } else {
-        // Sub-Neptune / Ice Giant H2-He envelope inflation (~3.8-4.5 R_earth at 15-20 M_earth).
-        let env_boost =
-            1.0 + 1.15 * gas_frac.powf(0.55) * (total / 15.0).clamp(0.25, 2.5).powf(0.18);
-        (r_core * env_boost).min(11.8)
-    }
+        1.0
+    };
+    let young_puff = 1.0 + 0.14 * (-age_myr / 25.0).exp();
+    let r_giant = (10.9 * jup_scale.powf(0.05) * hot_inflation * young_puff).clamp(8.0, 17.5);
+
+    // Smooth C-infinity blend centered around M = 35 M_earth & gas_frac > 0.30 (eliminates 45 M_e cliff!)
+    let w_mass = 0.5 + 0.5 * ((total.ln() - 35.0_f64.ln()) / 0.55).tanh();
+    let w_gas = 0.5 + 0.5 * ((f_env - 0.30) / 0.12).tanh();
+    let blend = (w_mass * w_gas).clamp(0.0, 1.0);
+
+    r_sub * (1.0 - blend) + r_giant * blend
 }
 
-/// Visual display radius in AU (logarithmically compressed so bodies from 0.01 M_earth to 350 M_earth
-/// are all legible and proportionate in 3D space without overlapping nearby orbits).
+/// Proportionate 3D display radius in AU:
+/// - Planetesimals/embryos (< 0.20 M_earth): tiny (0.008–0.028 AU) so they never look like giant dots.
+/// - True planets: Earth ~0.052 AU, Ice Giant ~0.098 AU, Jupiter ~0.162 AU (nesting cleanly inside ALMA gaps).
 pub fn visual_radius_au(total_me: f64, r_earth: f64) -> f64 {
     let m = total_me.max(1e-4);
-    let r_log = (1.0 + r_earth.max(0.08)).ln();
-    let base = 0.032 + 0.068 * r_log + 0.022 * (1.0 + m).ln().powf(0.72);
-    base.clamp(0.030, 0.36)
+    if m < 0.20 {
+        (0.008 + 0.020 * (m / 0.20).powf(0.45)).clamp(0.008, 0.028)
+    } else {
+        let r_log = (1.0 + r_earth.max(0.3)).ln();
+        let base = 0.018 + 0.044 * r_log + 0.009 * (1.0 + m).ln().powf(0.70);
+        base.clamp(0.028, 0.185)
+    }
 }
 
 /// Hill sphere radius in AU for a body of mass `mass_me` orbiting at `r_au` around `star_mass_solar`.
@@ -168,18 +172,25 @@ pub fn hill_radius_au(r_au: f64, mass_me: f64, star_mass_solar: f64) -> f64 {
 }
 
 /// Keplerian orbital elements computed from instantaneous 3D state vector (pos in AU, vel in AU/code_time).
+/// Uses reduced gravitational parameter `mu = M_star + m_body` in a right-handed +Y prograde frame.
 #[derive(Debug, Clone, Copy)]
 pub struct OrbitalElements {
     pub semi_major_axis_au: f64,
     pub eccentricity: f64,
     pub inclination_deg: f64,
     pub periapsis_rad: f64,
+    pub true_anomaly_rad: f64,
     pub specific_energy: f64,
     pub bound: bool,
 }
 
-pub fn compute_orbital_elements(pos: DVec3, vel: DVec3, star_mass_solar: f64) -> OrbitalElements {
-    let mu = star_mass_solar.max(0.05);
+pub fn compute_orbital_elements(
+    pos: DVec3,
+    vel: DVec3,
+    star_mass_solar: f64,
+    body_mass_solar: f64,
+) -> OrbitalElements {
+    let mu = (star_mass_solar + body_mass_solar).max(0.05);
     let r = pos.length().max(1e-6);
     let v2 = vel.length_squared();
     let energy = 0.5 * v2 - mu / r;
@@ -190,7 +201,7 @@ pub fn compute_orbital_elements(pos: DVec3, vel: DVec3, star_mass_solar: f64) ->
     let e_vec = vel.cross(h) / mu - pos / r;
     let ecc = e_vec.length();
 
-    // Orbital plane is XZ (Y is vertical axis).
+    // Prograde orbits in XZ (+X -> -Z) have h pointing along +Y -> inc_deg ≈ 0°!
     let cos_inc = if h_mag > 1e-12 {
         (h.y / h_mag).clamp(-1.0, 1.0)
     } else {
@@ -199,9 +210,23 @@ pub fn compute_orbital_elements(pos: DVec3, vel: DVec3, star_mass_solar: f64) ->
     let inc_deg = cos_inc.acos().to_degrees();
     let periapsis_rad = e_vec.z.atan2(e_vec.x);
 
+    // True anomaly nu measured from e_vec in the orbital plane
+    let true_anomaly_rad = if ecc > 1e-6 {
+        let e_hat = e_vec / ecc;
+        let cos_nu = (pos.dot(e_hat) / r).clamp(-1.0, 1.0);
+        let nu = cos_nu.acos();
+        if pos.dot(vel) >= 0.0 {
+            nu
+        } else {
+            2.0 * PI - nu
+        }
+    } else {
+        (-pos.z).atan2(pos.x).rem_euclid(2.0 * PI)
+    };
+
     let bound = energy < -1e-9 && ecc < 0.995;
     let semi_major_axis_au = if bound {
-        (-mu / (2.0 * energy)).clamp(0.05, 500.0)
+        (-mu / (2.0 * energy)).clamp(0.02, 500.0)
     } else {
         r
     };
@@ -211,6 +236,7 @@ pub fn compute_orbital_elements(pos: DVec3, vel: DVec3, star_mass_solar: f64) ->
         eccentricity: ecc.min(9.99),
         inclination_deg: inc_deg,
         periapsis_rad,
+        true_anomaly_rad,
         specific_energy: energy,
         bound,
     }
@@ -236,7 +262,6 @@ pub fn blackbody_rgb(temp_k: f64) -> [f32; 3] {
     } else {
         (0.543_206_8 * (t - 10.0).ln() - 1.196_254).clamp(0.0, 1.0)
     };
-    // Approximate sRGB -> linear so HDR shaders receive physically linear color.
     [r.powf(2.2), g.powf(2.2), b.powf(2.2)]
 }
 
@@ -245,55 +270,67 @@ mod tests {
     use super::*;
 
     #[test]
-    fn solar_snow_line_and_habitable_zone_are_realistic() {
-        // Early hot disk has snow line farther out (~3.5-4.5 AU); cooled disk approaches ~2.7 AU.
-        let r_early = snow_line_au(1.0, 0.1, 1.0, 1.0);
-        let r_late = snow_line_au(1.0, 10.0, 0.0, 1.0);
+    fn kopparapu_hz_scales_with_stellar_mass() {
+        let (in_sol, out_sol) = habitable_zone_au(1.0);
         assert!(
-            r_early > r_late,
-            "snow line should move inward as disk cools: {r_early} vs {r_late}"
-        );
-        assert!(
-            (2.4..=3.1).contains(&r_late),
-            "cooled solar snow line should be ~2.7 AU, got {r_late}"
+            in_sol < 1.0 && out_sol > 1.0,
+            "Earth must be inside Solar HZ: ({in_sol}, {out_sol})"
         );
 
-        let (hz_in, hz_out) = habitable_zone_au(1.0);
-        assert!(
-            hz_in < 1.0 && hz_out > 1.0,
-            "Earth (1 AU) must lie inside 1 M_sun habitable zone"
-        );
+        let (in_mdwarf, out_mdwarf) = habitable_zone_au(0.35);
+        let (in_fstar, out_fstar) = habitable_zone_au(1.4);
+        assert!(in_mdwarf < in_sol && in_sol < in_fstar);
+        assert!(out_mdwarf < out_sol && out_sol < out_fstar);
     }
 
     #[test]
-    fn circular_orbit_elements_are_exact() {
-        let pos = DVec3::new(5.2, 0.0, 0.0);
-        let v_circ = (1.0_f64 / 5.2).sqrt();
-        // Counterclockwise in XZ (+X -> -Z gives +Y angular momentum)
-        let vel = DVec3::new(0.0, 0.0, -v_circ);
-        let el = compute_orbital_elements(pos, vel, 1.0);
+    fn right_handed_prograde_orbit_has_zero_inclination() {
+        // Angle theta = 0.7 rad: pos = (r cos, 0, r sin), prograde vel = (+v sin, 0, -v cos) -> h = +Y!
+        let r = 5.2_f64;
+        let theta = 0.7_f64;
+        let v_circ = (1.0 / r).sqrt();
+        let pos = DVec3::new(r * theta.cos(), 0.0, r * theta.sin());
+        let vel = DVec3::new(v_circ * theta.sin(), 0.0, -v_circ * theta.cos());
+        let el = compute_orbital_elements(pos, vel, 1.0, 0.0);
         assert!(el.bound);
-        assert!((el.semi_major_axis_au - 5.2).abs() < 1e-9);
+        assert!((el.semi_major_axis_au - r).abs() < 1e-9);
         assert!(el.eccentricity < 1e-9);
-        assert!(el.inclination_deg < 1e-6);
+        assert!(
+            el.inclination_deg < 1e-6,
+            "prograde orbit must report ~0° inclination, got {}",
+            el.inclination_deg
+        );
     }
 
     #[test]
-    fn mass_radius_distinguishes_earth_neptune_jupiter() {
-        let r_earth = planet_radius_earth(0.32, 0.68, 0.0005, 0.0);
-        let r_ice = planet_radius_earth(1.5, 4.5, 8.5, 2.5);
-        let r_jup = planet_radius_earth(3.0, 6.0, 6.0, 303.0);
+    fn continuous_mass_radius_has_no_45_me_cliff_and_matches_solar_planets() {
+        let r_earth = planet_radius_earth(0.32, 0.68, 0.0005, 0.0, 255.0, 4500.0);
+        let r_subnep = planet_radius_earth(1.5, 3.0, 0.3, 0.25, 450.0, 1000.0);
+        let r_nep = planet_radius_earth(1.5, 4.5, 8.5, 2.5, 55.0, 4500.0);
+        let r_jup = planet_radius_earth(3.0, 6.0, 6.0, 303.0, 110.0, 4500.0);
         assert!(
-            (0.85..=1.18).contains(&r_earth),
-            "Earth radius ~1 R_e, got {r_earth}"
+            (0.88..=1.15).contains(&r_earth),
+            "Earth ~1 R_e, got {r_earth}"
         );
         assert!(
-            (3.0..=6.5).contains(&r_ice),
-            "Ice giant radius ~3.5-5 R_e, got {r_ice}"
+            (2.0..=3.8).contains(&r_subnep),
+            "Sub-Neptune ~2.5 R_e, got {r_subnep}"
         );
         assert!(
-            (10.0..=13.0).contains(&r_jup),
-            "Jupiter radius ~11 R_e, got {r_jup}"
+            (3.2..=5.4).contains(&r_nep),
+            "Neptune ~3.9 R_e, got {r_nep}"
+        );
+        assert!(
+            (9.8..=13.0).contains(&r_jup),
+            "Jupiter ~11 R_e, got {r_jup}"
+        );
+
+        // Verify continuity across 45 M_earth (no 2x step jump!)
+        let r_44 = planet_radius_earth(4.0, 8.0, 10.0, 22.0, 120.0, 50.0);
+        let r_46 = planet_radius_earth(4.0, 8.0, 10.0, 24.0, 120.0, 50.0);
+        assert!(
+            (r_46 - r_44).abs() / r_44 < 0.08,
+            "mass-radius must be continuous across 45 M_e: r(44)={r_44}, r(46)={r_46}"
         );
     }
 }
