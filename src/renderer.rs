@@ -200,6 +200,7 @@ pub struct Renderer {
     overlay_verts: Vec<OverlayVertex>,
     frame_index: u32,
     elapsed_sec: f32,
+    moon_phase_sec: f32,
     ejecta_cursor: u32,
 }
 
@@ -739,6 +740,7 @@ impl Renderer {
             overlay_verts: Vec::with_capacity(MAX_OVERLAY_VERTS),
             frame_index: 0,
             elapsed_sec: 0.0,
+            moon_phase_sec: 0.0,
             ejecta_cursor: 0,
         }
     }
@@ -807,13 +809,24 @@ impl Renderer {
         real_dt_sec: f32,
         dt_orb_code: f32,
         dt_myr: f32,
+        speed_mult: f32,
         paused: bool,
     ) {
         self.frame_index = self.frame_index.wrapping_add(1);
+        // 3D orbiting moons only appear when paused or in slow motion (<= 0.18x, full at <= 0.12x)
+        // so moons glide calmly instead of strobing across their orbits at normal/fast speeds!
+        let moon_vis = if paused {
+            1.0_f32
+        } else {
+            ((0.18 - speed_mult) / 0.06).clamp(0.0, 1.0)
+        };
         if !paused {
             // Sync volumetric nebula shear & circumplanetary sub-disks directly to the orbital clock
             // so gas filaments and planets co-rotate identically at 0.05x, 0.30x, and 10x!
             self.elapsed_sec += dt_orb_code / (2.6 * TAU);
+            if moon_vis > 0.005 {
+                self.moon_phase_sec += real_dt_sec * (speed_mult / 0.10).clamp(0.25, 1.8);
+            }
         }
 
         // 1. Gather top massive bodies for GPU gravity & hoisted spiral wakes (zero heap allocs!)
@@ -1128,8 +1141,8 @@ impl Renderer {
                 },
             ));
 
-            // 3D Keplerian Orbiting Moons (kind = 11.0) with analytic planetary eclipse shadows!
-            if !b.moons.is_empty() && moon_slots_used < 64 {
+            // 3D Keplerian Orbiting Moons (kind = 11.0) — rendered ONLY in slow motion (<= 0.18x) or paused!
+            if moon_vis > 0.01 && !b.moons.is_empty() && moon_slots_used < 64 {
                 let r_orb_body = pos.length().max(0.05);
                 let rh = hill_radius_au(
                     r_orb_body as f64,
@@ -1152,11 +1165,9 @@ impl Renderer {
                     let base_mult = if has_any_ring { 2.75 } else { 2.05 };
                     let raw_r = disp_rad * (base_mult + 0.78 * m_idx as f32 + 0.22 * moon.seed);
                     let m_orb_r = raw_r.min(max_moon_r).max(disp_rad * 1.60);
-                    let period_yr = (0.048 + 0.036 * (m_idx as f64).powf(1.55))
-                        * (0.85 + 0.30 * moon.seed as f64);
-                    let theta =
-                        ((sim.orbital_years / period_yr) * std::f64::consts::TAU) as f32
-                            + moon.seed * TAU;
+                    // Calm, watchable Keplerian cadence (~18-55s per orbit at 0.10x, never strobing!)
+                    let omega = (0.34 / (1.0 + 0.68 * m_idx as f32)) * (0.88 + 0.24 * moon.seed);
+                    let theta = self.moon_phase_sec * omega + moon.seed * TAU;
                     let m_pos = pos + (u_eq * theta.cos() - v_eq * theta.sin()) * m_orb_r;
                     let m_rad = (disp_rad
                         * (0.13 + 0.12 * (moon.radius_re as f32 / 0.42).clamp(0.35, 1.15)))
@@ -1174,7 +1185,7 @@ impl Renderer {
                             // Pass host planet center & display radius for exact analytic eclipse shadows!
                             comp: [pos.x, pos.y, pos.z, disp_rad],
                             thermal_spin: [comp_code, 0.0, theta, b.axial_tilt],
-                            props: [11.0, moon.seed, 0.0, selected],
+                            props: [11.0, moon.seed, moon_vis, selected],
                         },
                     ));
                     moon_slots_used += 1;
@@ -1238,7 +1249,7 @@ impl Renderer {
         );
 
         // 4. Optional 3D overlays (only built if toggled ON or a planet is selected!)
-        self.build_overlays(sim, camera, visual);
+        self.build_overlays(sim, camera, visual, moon_vis);
         let overlay_count = self.overlay_verts.len().min(MAX_OVERLAY_VERTS);
         if overlay_count > 0 {
             queue.write_buffer(
@@ -1350,7 +1361,13 @@ impl Renderer {
         queue.submit(Some(encoder.finish()));
     }
 
-    fn build_overlays(&mut self, sim: &Simulation, camera: &Camera, visual: &VisualSettings) {
+    fn build_overlays(
+        &mut self,
+        sim: &Simulation,
+        camera: &Camera,
+        visual: &VisualSettings,
+        moon_vis: f32,
+    ) {
         self.overlay_verts.clear();
 
         let push_seg = |verts: &mut Vec<OverlayVertex>, a: Vec3, b: Vec3, col: Vec4| {
@@ -1518,8 +1535,8 @@ impl Renderer {
                 );
             }
 
-            // Faint gossamer 3D orbital hairlines for the selected planet's emergent moons!
-            if !b.moons.is_empty() {
+            // Faint gossamer 3D orbital hairlines for the selected planet's emergent moons (only in slow-mo / paused!)
+            if moon_vis > 0.01 && !b.moons.is_empty() {
                 let r_orb_body = center.length().max(0.05);
                 let rh = hill_radius_au(
                     r_orb_body as f64,
@@ -1531,7 +1548,7 @@ impl Renderer {
                 let tilt_plane = b.axial_tilt + 0.24;
                 let u_eq = Vec3::X;
                 let v_eq = Vec3::new(0.0, -tilt_plane.sin(), tilt_plane.cos());
-                let moon_col = Vec4::new(0.62, 0.84, 1.15, 0.22);
+                let moon_col = Vec4::new(0.62, 0.84, 1.15, 0.22 * moon_vis);
                 let m_segs = 48;
                 for (m_idx, moon) in b.moons.iter().take(4).enumerate() {
                     let base_mult = if has_r { 2.75 } else { 2.05 };

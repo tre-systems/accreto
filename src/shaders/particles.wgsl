@@ -81,10 +81,12 @@ fn vs_main(
 
     let is_ejecta = comp > 1.5;
     let world_size = p.vel_size.w * select(0.55, 1.38, is_ejecta);
-    let min_world = clip_center.w * 0.0021;
-    let max_world = clip_center.w * 0.017;
+    let min_world = clip_center.w * 0.0020;
+    // Cap max screen-space sprite size so close-up planetary portraits never have giant blobby dust sprites!
+    let max_world = clip_center.w * select(0.0068, 0.014, is_ejecta);
     let size = clamp(max(world_size, min_world), min_world, max_world);
     let area_comp = clamp(world_size / size, 0.34, 1.0);
+    let near_lens_fade = select(smoothstep(0.08, 0.38, clip_center.w), 1.0, is_ejecta);
 
     // Subtle velocity-aligned micro-streaking for blazing hot impact ejecta sparks!
     var basis_r = scene.camera_right.xyz;
@@ -152,7 +154,7 @@ fn vs_main(
 
     let density_balance = mix(0.28, 0.17, gas);
     let ejecta_gain = mix(0.32, 0.92, clamp(heat * 0.72, 0.0, 1.0));
-    let intensity = bright * illum * fwd_glint * area_comp * lane_atten * select(density_balance, ejecta_gain, is_ejecta);
+    let intensity = bright * illum * fwd_glint * area_comp * lane_atten * near_lens_fade * select(density_balance, ejecta_gain, is_ejecta);
 
     var out: VsOut;
     out.clip_pos = clip;

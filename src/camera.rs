@@ -45,6 +45,7 @@ pub struct Camera {
     pub auto_orbit: bool,
     autopilot_phase: f32,
     focus_lock: f32,
+    min_distance: f32,
 }
 
 impl Camera {
@@ -64,6 +65,7 @@ impl Camera {
             auto_orbit: true,
             autopilot_phase: 0.0,
             focus_lock: 0.0,
+            min_distance: 1.65,
         };
         cam.apply_preset(CameraPreset::ObliqueDisk);
         cam.yaw = cam.target_yaw;
@@ -129,18 +131,37 @@ impl Camera {
         self.base_pitch = self.target_pitch;
     }
 
+    pub fn set_min_distance(&mut self, min_dist: f32) {
+        self.min_distance = min_dist.clamp(0.18, 12.0);
+        self.target_distance = self.target_distance.clamp(self.min_distance, 115.0);
+    }
+
+    pub fn min_distance(&self) -> f32 {
+        self.min_distance
+    }
+
     pub fn zoom(&mut self, wheel_delta: f32) {
         self.auto_orbit = false;
         let factor = (1.0 + wheel_delta * 0.0012).clamp(0.72, 1.38);
-        self.target_distance = (self.target_distance * factor).clamp(0.055, 115.0);
+        self.target_distance = (self.target_distance * factor).clamp(self.min_distance, 115.0);
     }
 
-    pub fn focus_body(&mut self, body_pos: Vec3, body_vis_radius: f32) {
+    pub fn focus_body(&mut self, body_pos: Vec3, body_vis_radius: f32, has_rings: bool) {
         self.auto_orbit = false;
         self.target_focus = body_pos;
         self.focus_lock = 0.0;
-        let ideal_dist = (body_vis_radius * 6.0).clamp(0.08, 4.8);
-        if self.target_distance > ideal_dist * 1.9 || self.target_distance < ideal_dist * 0.35 {
+        let min_d = if has_rings {
+            (body_vis_radius * 5.8).clamp(0.28, 2.2)
+        } else {
+            (body_vis_radius * 4.2).clamp(0.18, 1.5)
+        };
+        self.min_distance = min_d;
+        let ideal_dist = if has_rings {
+            (body_vis_radius * 8.2).clamp(min_d, 5.4)
+        } else {
+            (body_vis_radius * 5.8).clamp(min_d, 4.8)
+        };
+        if self.target_distance > ideal_dist * 1.85 || self.target_distance < min_d * 1.05 {
             self.target_distance = ideal_dist;
         }
     }
@@ -173,6 +194,8 @@ impl Camera {
             self.target_pitch = (self.base_pitch + self.autopilot_phase.sin() * breathe)
                 .clamp(0.03, FRAC_PI_2 - 0.03);
         }
+
+        self.target_distance = self.target_distance.clamp(self.min_distance, 115.0);
 
         let k = 1.0 - (-dt_sec * 8.5).exp();
         self.yaw += (self.target_yaw - self.yaw) * k;
@@ -326,5 +349,37 @@ mod tests {
         cam.set_auto_orbit(true);
         cam.orbit(10.0, -5.0);
         assert!(!cam.is_auto_orbit());
+    }
+
+    #[test]
+    fn camera_zoom_floor_clears_star_and_ringed_planets() {
+        let mut cam = Camera::new(16.0 / 9.0);
+        cam.set_min_distance(1.65);
+        for _ in 0..40 {
+            cam.zoom(-600.0);
+        }
+        cam.update(2.0, None);
+        assert!(
+            cam.distance >= 1.64,
+            "free camera must not zoom inside star clearance floor: {}",
+            cam.distance
+        );
+
+        // Ringed gas giant (disp_rad = 0.16 AU, rings out to ~0.40 AU)
+        cam.focus_body(Vec3::new(5.2, 0.0, 0.0), 0.16, true);
+        let ring_min = cam.min_distance();
+        assert!(
+            ring_min >= 0.85,
+            "ringed giant zoom floor must stay outside outer ring edge: {ring_min}"
+        );
+        for _ in 0..40 {
+            cam.zoom(-600.0);
+        }
+        cam.update(2.0, Some(Vec3::new(5.2, 0.0, 0.0)));
+        assert!(
+            cam.distance >= ring_min - 0.01,
+            "focused camera penetrated ringed giant zoom floor: {} < {ring_min}",
+            cam.distance
+        );
     }
 }

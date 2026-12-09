@@ -309,6 +309,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // === CASE -1: 3D ORBITING MOON WITH ANALYTIC PLANETARY ECLIPSE SHADOW (kind == 11) ===
     if (kind > 10.5) {
+        let moon_fade = clamp(ring_s, 0.0, 1.0);
+        if (moon_fade < 0.005) {
+            discard;
+        }
         let cam_dist_m = max(length(oc), 0.02);
         let ang_rad_m = rad / cam_dist_m;
         let host_center = body.comp.xyz;
@@ -333,7 +337,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 select(vec3<f32>(0.82, 0.94, 1.05), vec3<f32>(1.0, 0.78, 0.42), comp_code > 2.5),
                 comp_code > 1.5,
             );
-            let glint_m = m_tint * g_core * (0.12 + 0.68 * eclipse_far);
+            let glint_m = m_tint * g_core * (0.12 + 0.68 * eclipse_far) * moon_fade;
             if (dot(glint_m, glint_m) < 1e-5) {
                 discard;
             }
@@ -417,7 +421,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let umbra_tint = mix(vec3<f32>(0.055, 0.022, 0.015), vec3<f32>(0.045), eclipse);
         var m_col = albedo * (umbra_tint + star_tint * diff * 1.32) + star_tint * spec + emissive;
         m_col += atmo_col * fresnel * atmo_s * (0.16 + 0.84 * smoothstep(-0.2, 0.6, ndotl) * eclipse);
-        return vec4<f32>(m_col * sphere_aa, sphere_aa);
+        let m_alpha = sphere_aa * moon_fade;
+        return vec4<f32>(m_col * m_alpha, m_alpha);
     }
 
     // === CASE 0: 3D VOLUMETRIC DOMAIN-WARPED BLACKBODY GIANT-IMPACT PLUME (kind == 10) ===

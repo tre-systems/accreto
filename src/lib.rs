@@ -96,11 +96,32 @@ impl AccretoApp {
             (0.0, 0.0)
         };
 
-        let followed_pos = self
+        let eye_dist = self.camera.eye_position().length() as f64;
+        let star_r_f64 = self.sim.star_visual_radius(eye_dist);
+        let followed = self
             .sim
             .selected_body_id
-            .and_then(|id| self.sim.body_by_id(id))
-            .map(|b| Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32));
+            .and_then(|id| self.sim.body_by_id(id));
+        let (followed_pos, min_cam_dist) = if let Some(b) = followed {
+            let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
+                || b.synestia_ring_strength(self.sim.age_myr) > 0.05;
+            let disp_r = b.display_radius_au(star_r_f64, has_r) as f32;
+            let min_d = if has_r {
+                (disp_r * 5.8).clamp(0.28, 2.2)
+            } else {
+                (disp_r * 4.2).clamp(0.18, 1.5)
+            };
+            (
+                Some(Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32)),
+                min_d,
+            )
+        } else {
+            let star_min = (1.65 * (self.sim.config.star_mass_solar as f32).sqrt())
+                .clamp(0.65, 2.2)
+                .max(star_r_f64 as f32 * 8.0);
+            (None, star_min)
+        };
+        self.camera.set_min_distance(min_cam_dist);
         self.camera.update(dt as f32, followed_pos);
 
         let mut needs_reconfigure = false;
@@ -133,6 +154,7 @@ impl AccretoApp {
             dt as f32,
             dt_orb_code as f32,
             dt_myr as f32,
+            self.speed_mult as f32,
             self.paused,
         );
 
@@ -362,10 +384,11 @@ impl AccretoApp {
         if let Some(b) = self.sim.body_by_id(id) {
             let pos = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
             let star_r = self.sim.star_visual_radius((pos.length() * 2.5) as f64);
-            let has_r = b.has_rings(self.sim.gas_fraction) > 0.05;
+            let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
+                || b.synestia_ring_strength(self.sim.age_myr) > 0.05;
             let rad = b.display_radius_au(star_r, has_r) as f32;
             self.sim.selected_body_id = Some(id);
-            self.camera.focus_body(pos, rad);
+            self.camera.focus_body(pos, rad, has_r);
         }
     }
 

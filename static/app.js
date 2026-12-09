@@ -2490,6 +2490,7 @@ async function boot() {
     playPauseBtn.addEventListener('click', () => {
       const paused = app.toggle_paused();
       syncPlayPauseUi();
+      markTelemetryDirty();
       toast(paused ? 'Paused' : 'Playing');
     });
 
@@ -2497,6 +2498,7 @@ async function boot() {
       const spd = sliderToSpeed(speedSlider.value);
       app.set_speed(spd);
       speedReadout.textContent = formatSpeed(spd);
+      markTelemetryDirty();
     });
 
     // Camera group
@@ -3054,6 +3056,11 @@ async function boot() {
           const moons = sel.moons || [];
           if (moons.length > 0) {
             inspMoonsWrap.hidden = false;
+            const moonsLbl = inspMoonsWrap.querySelector('.insp-moons-label');
+            if (moonsLbl) {
+              const slowFor3d = app.is_paused() || app.speed() <= 0.18;
+              moonsLbl.textContent = slowFor3d ? 'Moons' : 'Moons · slow ≤ 0.15× for 3D';
+            }
             inspMoonsList.textContent = moons
               .map((m) => `${sel.label} ${m.name_suffix} (${formatMoonComp(m.composition)})`)
               .join(' · ');
