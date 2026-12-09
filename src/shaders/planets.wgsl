@@ -62,7 +62,7 @@ fn vs_main(
     let kind = body.props.x;
     let ring_s = body.props.z;
 
-    var scale = 1.55;
+    var scale = 2.15;
     var cam_shift = 0.25;
     if (kind > 9.5) {
         // Giant-impact 3D volumetric sheared vapor & molten debris plume billboard
@@ -565,19 +565,23 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 atmo_col = vec3<f32>(0.94, 0.76, 0.52);
             }
 
-            // Sudarsky Class IV-V Scorching Hot Jupiter: dark alkali/TiO cloud deck + glowing thermal nightside rifts!
+            // Sudarsky Class IV-V Scorching Hot Jupiter: dark obsidian-indigo alkali clouds +
+            // deep fiery crimson-amber thermal rifts (never overexposed flat cream under AgX!)
+            let kh_glow = clamp((excess_k - 320.0) / 1600.0, 0.0, 1.0);
             if (temp_k > 820.0) {
-                let hot_t = clamp((temp_k - 820.0) / 950.0, 0.0, 1.0);
-                let dark_alkali = mix(vec3<f32>(0.14, 0.11, 0.22), vec3<f32>(0.34, 0.22, 0.32), band_fine);
-                albedo = mix(albedo, dark_alkali, hot_t * 0.74);
-                let cloud_rifts = smoothstep(0.35, 0.78, 1.0 - band_primary * 0.65 + (eddy - 0.5) * 0.55);
-                let thermal_col = mix(vec3<f32>(1.55, 0.28, 0.05), vec3<f32>(2.45, 0.92, 0.24), hot_t * cloud_rifts);
-                emissive += thermal_col * hot_t * (0.28 + 0.92 * cloud_rifts);
-                atmo_col = mix(atmo_col, vec3<f32>(0.88, 0.48, 0.98), hot_t * 0.65);
+                let hot_t = clamp((temp_k - 820.0) / 1000.0, 0.0, 1.0);
+                let dark_alkali = mix(vec3<f32>(0.09, 0.07, 0.16), vec3<f32>(0.24, 0.14, 0.24), band_fine);
+                albedo = mix(albedo, dark_alkali, hot_t * 0.82);
+                let rift_raw = clamp(1.0 - band_primary * 0.72 + (eddy - 0.5) * 0.65, 0.0, 1.0);
+                let cloud_rifts = pow(smoothstep(0.32, 0.92, rift_raw), 2.2);
+                let thermal_col = mix(vec3<f32>(1.15, 0.16, 0.03), vec3<f32>(2.10, 0.72, 0.14), cloud_rifts);
+                emissive += thermal_col * (0.12 + 1.15 * cloud_rifts) * max(hot_t, kh_glow * 0.65);
+                atmo_col = mix(atmo_col, vec3<f32>(0.88, 0.40, 0.92), hot_t * 0.65);
+            } else if (kh_glow > 0.01) {
+                let rift_kh = pow(clamp(1.0 - band_primary, 0.0, 1.0), 1.8);
+                emissive += vec3<f32>(1.15, 0.42, 0.12) * kh_glow * (0.12 + 0.55 * rift_kh);
             }
-            let kh_glow = clamp((excess_k - 320.0) / 1500.0, 0.0, 1.0);
-            emissive += vec3<f32>(1.35, 0.54, 0.16) * kh_glow * (0.28 + 0.48 * (1.0 - band_primary));
-            atmo_strength = 0.48;
+            atmo_strength = 0.36;
             has_sunset = 0.62;
         } else if (kind > 6.5) {
             // === ICE GIANT (kind 7): Deep turbulent Neptune (methane cirrus + dark spot) vs pale Uranus ===
@@ -789,7 +793,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         sphere_col += vec3<f32>(1.05, 0.36, 0.10) * twilight * 0.55;
 
         if (selected > 0.5) {
-            sphere_col += vec3<f32>(0.38, 0.86, 1.0) * pow(1.0 - ndotv, 2.2) * 0.72;
+            // Razor-thin edge silhouette highlight so close-up selected planets keep 100% rich surface contrast!
+            sphere_col += vec3<f32>(0.38, 0.86, 1.0) * pow(1.0 - ndotv, 6.0) * 0.34;
         }
 
         let s_alpha = sphere_aa * solid_blend;
@@ -797,16 +802,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     // Pure-additive dayside-weighted atmospheric / molten vapor halo outside planet silhouette
-    let glow_k = clamp((body.thermal_spin.y - 320.0) / 1450.0, 0.0, 1.0);
+    // Smoothly faded to zero strictly inside the billboard quad so NO quad edges are ever visible!
+    let glow_k = clamp((body.thermal_spin.y - 380.0) / 1600.0, 0.0, 1.0);
     let limb_dir = safe_norm3(p_closest, vec3<f32>(1.0, 0.0, 0.0));
     let sun_dir = safe_norm3(-center, vec3<f32>(1.0, 0.0, 0.0));
-    let day_halo = mix(0.12 + 0.88 * smoothstep(-0.22, 0.58, dot(limb_dir, sun_dir)), 1.0, glow_k);
-    let halo_s = select(0.14, 0.34, kind > 6.5) + glow_k * 0.62;
-    let halo = exp(-max(r_norm - 0.96, 0.0) * 7.6) * halo_s * day_halo * (1.0 - sphere_aa * 0.90);
-    if (halo > 0.005) {
+    let day_halo = mix(0.10 + 0.90 * smoothstep(-0.22, 0.58, dot(limb_dir, sun_dir)), 1.0, glow_k);
+    let halo_s = select(0.12, 0.26, kind > 6.5) + glow_k * 0.44;
+    let halo_edge_fade = smoothstep(1.88, 1.12, r_norm);
+    let halo = exp(-max(r_norm - 0.96, 0.0) * 8.2) * halo_s * day_halo * halo_edge_fade * (1.0 - sphere_aa * 0.92);
+    if (halo > 0.004) {
         let halo_col = select(
             select(vec3<f32>(0.42, 0.72, 1.0), vec3<f32>(0.96, 0.72, 0.42), kind > 7.5),
-            vec3<f32>(1.7, 0.56, 0.16),
+            vec3<f32>(1.45, 0.42, 0.10),
             glow_k > 0.25,
         );
         out = vec4<f32>(out.rgb + halo_col * halo, out.a);
