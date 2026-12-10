@@ -188,6 +188,8 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   let lastTooltipKey = '';
   let smoothLogMin = null;
   let smoothLogMax = null;
+  let lockedMin = null;
+  let lockedMax = null;
   let lastBoundsKey = '';
   let lastBoundsAge = -1;
 
@@ -197,84 +199,112 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     1, 1.5, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100,
   ];
 
-  // Dynamically fit the log-AU axis to the actual system contents so there is no dead empty
-  // gap next to the star when inner planets sit at 0.3+ AU, while still shrinking smoothly for
-  // Hot Jupiters or TRAPPIST-1 chains and expanding smoothly for wide scattered outer giants.
-  const computeLineupAxisBounds = (tel, includeSolarRef) => {
+  // Clean scenario/star-mass anchor bounds with discrete expand-only rungs:
+  // eliminates the empty dead zone next to the star while keeping the logarithmic ruler
+  // rock-steady (zero jitter or illusory planet motion from continuous auto-zooming!).
+  const lineupAxisProfile = (tel) => {
     const mStar = tel.star_mass_solar || 1.0;
-    const isUltraCool = mStar < 0.2;
-    const isMdwarf = !isUltraCool && mStar < 0.6;
+    const scenario = tel.scenario || '';
+    if (mStar < 0.2) {
+      return {
+        initMin: 0.018,
+        initMax: 4.0,
+        innerRungs: [0.018, 0.01],
+        outerRungs: [4.0, 10.0, 20.0],
+      };
+    }
+    if (mStar < 0.6) {
+      return {
+        initMin: 0.04,
+        initMax: 12.0,
+        innerRungs: [0.04, 0.02, 0.012],
+        outerRungs: [12.0, 24.0, 48.0],
+      };
+    }
+    if (scenario === 'hot-jupiter') {
+      return {
+        initMin: 0.035,
+        initMax: 36.0,
+        innerRungs: [0.035, 0.015],
+        outerRungs: [36.0, 65.0, 110.0],
+      };
+    }
+    if (scenario === 'metal-poor-rocky') {
+      return {
+        initMin: 0.16,
+        initMax: 12.0,
+        innerRungs: [0.16, 0.08, 0.035, 0.015],
+        outerRungs: [12.0, 36.0, 65.0, 110.0],
+      };
+    }
+    return {
+      initMin: 0.16,
+      initMax: 36.0,
+      innerRungs: [0.16, 0.08, 0.035, 0.015],
+      outerRungs: [36.0, 65.0, 110.0],
+    };
+  };
 
-    const floorMin = isUltraCool ? 0.01 : isMdwarf ? 0.015 : 0.022;
-    const ceilMax = isUltraCool ? 12.0 : isMdwarf ? 45.0 : 120.0;
-    const defaultMin = isUltraCool ? 0.015 : isMdwarf ? 0.05 : 0.16;
-    const defaultMax = isUltraCool ? 2.5 : isMdwarf ? 12.0 : 34.0;
+  // Evaluate locked bounds for a telemetry snapshot (strictly expand-only from baseMin/baseMax
+  // when a bound major planet genuinely migrates or scatters near an axis boundary).
+  const evaluateRungBounds = (tel, baseMin, baseMax, includeSolarRef) => {
+    const prof = lineupAxisProfile(tel);
+    let aMin = baseMin ?? prof.initMin;
+    let aMax = baseMax ?? prof.initMax;
+
+    if (includeSolarRef) {
+      for (const r of prof.innerRungs) {
+        if (r <= 0.25 && r < aMin) {
+          aMin = r;
+          break;
+        }
+      }
+      if (aMax < 36.0) {
+        aMax = prof.outerRungs.find((r) => r >= 36.0) || 36.0;
+      }
+    }
 
     const allChart = tel.chart_bodies || [];
     const isUnboundRogue = (b) =>
       tel.rogue_active && tel.rogue_id === b.id && (b.eccentricity || 0) >= 0.95;
-    const majors = allChart.filter((b) => b.mass_me >= 0.12 && !isUnboundRogue(b));
-    const protos = allChart.filter(
-      (b) => b.mass_me >= 0.02 && b.mass_me < 0.12 && !isUnboundRogue(b),
-    );
-    const belts = tel.belts || [];
 
-    let minA = Infinity;
-    let maxA = 0;
-    const tracked = majors.length > 0 ? majors : protos;
-    for (const b of tracked) {
+    let minMajor = Infinity;
+    let maxMajor = 0;
+    for (const b of allChart) {
+      if (b.mass_me < 0.12 || isUnboundRogue(b)) continue;
       const a = b.semi_major_axis_au;
       if (a > 0 && Number.isFinite(a)) {
-        if (a < minA) minA = a;
-        if (a > maxA) maxA = a;
-      }
-    }
-    if (majors.length > 0) {
-      for (const p of protos) {
-        const a = p.semi_major_axis_au;
-        if (a > 0 && Number.isFinite(a) && a < minA) minA = a;
-      }
-    }
-    for (const belt of belts) {
-      if (belt.inner_au > 0 && belt.inner_au < minA) minA = belt.inner_au;
-      if (belt.outer_au > maxA) maxA = belt.outer_au;
-    }
-
-    if (tel.hz_inner_au > 0 && tel.hz_outer_au > tel.hz_inner_au) {
-      if (!Number.isFinite(minA) || tel.hz_inner_au < minA) {
-        minA = Math.min(minA, tel.hz_inner_au);
-      }
-      if (maxA === 0 || tel.hz_outer_au > maxA) {
-        maxA = Math.max(maxA, tel.hz_outer_au);
+        if (a < minMajor) minMajor = a;
+        if (a > maxMajor) maxMajor = a;
       }
     }
 
-    if (includeSolarRef) {
-      minA = Math.min(minA, 0.387);
-      maxA = Math.max(maxA, 30.07);
+    // One-way inward expansion only if a major planet actually crosses close to the left rim
+    if (minMajor < aMin * 1.15) {
+      const target = minMajor * 0.68;
+      let nextMin = prof.innerRungs[prof.innerRungs.length - 1];
+      for (const r of prof.innerRungs) {
+        if (r <= target) {
+          nextMin = r;
+          break;
+        }
+      }
+      if (nextMin < aMin) aMin = nextMin;
     }
 
-    let aMin;
-    let aMax;
-    if (!Number.isFinite(minA) || maxA <= 0) {
-      aMin = defaultMin;
-      aMax = defaultMax;
-    } else {
-      aMin = Math.max(floorMin, minA * 0.66);
-      aMax = Math.min(ceilMax, maxA * 1.38);
-      // During early gas epochs with < 2 planets, frame the broader formation disk smoothly
-      if (majors.length < 2 && (tel.gas_fraction || 0) > 0.25) {
-        aMin = Math.min(aMin, defaultMin);
-        aMax = Math.max(aMax, defaultMax);
+    // One-way outward expansion only if a bound major planet actually crosses near the right rim
+    if (maxMajor > aMax * 0.9) {
+      const target = maxMajor * 1.28;
+      let nextMax = prof.outerRungs[prof.outerRungs.length - 1];
+      for (const r of prof.outerRungs) {
+        if (r >= target) {
+          nextMax = r;
+          break;
+        }
       }
-      const minSpanDec = 1.05;
-      const span = Math.log10(aMax) - Math.log10(aMin);
-      if (span < minSpanDec) {
-        const padDec = (minSpanDec - span) * 0.5;
-        aMin = Math.max(floorMin, aMin / Math.pow(10, padDec));
-        aMax = Math.min(ceilMax, aMin * Math.pow(10, minSpanDec));
-      }
+      if (nextMax > aMax) aMax = nextMax;
     }
+
     return { aMin, aMax };
   };
 
@@ -951,25 +981,41 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     const cy = Math.round(H * 0.43);
     const axisY = H - (compact ? 13 : 15);
 
-    const { aMin: targetMin, aMax: targetMax } = computeLineupAxisBounds(tel, showSolarRef);
-    const tLogMin = Math.log10(targetMin);
-    const tLogMax = Math.log10(targetMax);
     const boundsKey = `${tel.scenario || ''}:${tel.seed_str || ''}`;
     const resetBounds =
-      smoothLogMin === null ||
+      lockedMin === null ||
       boundsKey !== lastBoundsKey ||
       (tel.age_myr || 0) < lastBoundsAge - 0.05;
     lastBoundsKey = boundsKey;
     lastBoundsAge = tel.age_myr || 0;
     if (resetBounds) {
+      lockedMin = null;
+      lockedMax = null;
+      smoothLogMin = null;
+      smoothLogMax = null;
+    }
+
+    const { aMin: nextMin, aMax: nextMax } = evaluateRungBounds(tel, lockedMin, lockedMax, showSolarRef);
+    lockedMin = nextMin;
+    lockedMax = nextMax;
+    const tLogMin = Math.log10(lockedMin);
+    const tLogMax = Math.log10(lockedMax);
+    if (smoothLogMin === null || smoothLogMax === null) {
       smoothLogMin = tLogMin;
       smoothLogMax = tLogMax;
     } else {
-      const ease = 0.14;
-      smoothLogMin += (tLogMin - smoothLogMin) * ease;
-      smoothLogMax += (tLogMax - smoothLogMax) * ease;
-      if (Math.abs(tLogMin - smoothLogMin) < 0.002) smoothLogMin = tLogMin;
-      if (Math.abs(tLogMax - smoothLogMax) < 0.002) smoothLogMax = tLogMax;
+      // Smoothly transition only during a rare discrete rung expansion, then lock exact!
+      const ease = 0.16;
+      if (Math.abs(tLogMin - smoothLogMin) > 0.001) {
+        smoothLogMin += (tLogMin - smoothLogMin) * ease;
+      } else {
+        smoothLogMin = tLogMin;
+      }
+      if (Math.abs(tLogMax - smoothLogMax) > 0.001) {
+        smoothLogMax += (tLogMax - smoothLogMax) * ease;
+      } else {
+        smoothLogMax = tLogMax;
+      }
     }
     const logMin = smoothLogMin;
     const logMax = smoothLogMax;
@@ -1689,6 +1735,8 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   const setSolarRef = (enabled) => {
     showSolarRef = Boolean(enabled);
     // Snap bounds immediately when toggling reference comparison (works cleanly even when paused)
+    lockedMin = null;
+    lockedMax = null;
     smoothLogMin = null;
     smoothLogMax = null;
     if (lastTel) draw(lastTel);
@@ -1739,7 +1787,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     const plotW = W - padL - padR;
     const cy = 258;
     const axisY = 448;
-    const { aMin, aMax } = computeLineupAxisBounds(tel, showSolarRef);
+    const { aMin, aMax } = evaluateRungBounds(tel, null, null, showSolarRef);
     const logMin = Math.log10(aMin);
     const logMax = Math.log10(aMax);
     const toX = (a) =>
