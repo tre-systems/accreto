@@ -53,6 +53,7 @@ pub struct SceneUniforms {
     pub view_proj: [[f32; 4]; 4],
     pub inv_view_proj: [[f32; 4]; 4],
     pub camera_pos: [f32; 4],
+    /// xyz = camera_right, w = silicate dust sublimation radius (AU)
     pub camera_right: [f32; 4],
     pub camera_up: [f32; 4],
     pub camera_forward: [f32; 4],
@@ -92,7 +93,7 @@ pub struct SimComputeUniforms {
     pub disk_and_lum: [f32; 4],
     /// x = particle_count, y = grav_body_count, z = substeps (1..16), w = frame_index
     pub counts: [u32; 4],
-    /// x = burst_count (0..4), y = real_dt_sec.to_bits(), z = 0, w = 0
+    /// x = burst_count (0..4), y = real_dt_sec.to_bits(), z = r_sublimation_au.to_bits(), w = 0
     pub burst_meta: [u32; 4],
     /// Up to 4 simultaneous disjoint workgroup-aligned anisotropic ejecta bursts
     pub bursts: [GpuImpactBurst; MAX_IMPACT_BURSTS],
@@ -951,6 +952,10 @@ impl Renderer {
 
         let star_lum =
             effective_luminosity(sim.config.star_mass_solar, sim.age_myr, sim.gas_fraction) as f32;
+        let r_sub_vis = (sim.disk.r_silicate as f32 * 0.72).clamp(
+            (sim.disk.r_in as f32) * 1.65,
+            (sim.snow_line as f32 * 0.35).max(0.045),
+        );
 
         // Skip redundant compute-buffer & disk-bin GPU uploads when paused and unchanged!
         let need_compute_upload = !paused || burst_count != 0 || self.compute_dirty;
@@ -1054,7 +1059,7 @@ impl Renderer {
                     } else {
                         real_dt_sec.to_bits()
                     },
-                    0,
+                    r_sub_vis.to_bits(),
                     0,
                 ],
                 bursts,
@@ -1075,7 +1080,7 @@ impl Renderer {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: inv_vp.to_cols_array_2d(),
             camera_pos: [eye.x, eye.y, eye.z, 1.0],
-            camera_right: [right.x, right.y, right.z, 0.0],
+            camera_right: [right.x, right.y, right.z, r_sub_vis],
             camera_up: [up.x, up.y, up.z, 0.0],
             camera_forward: [forward.x, forward.y, forward.z, 0.0],
             time_and_disk: [
@@ -1740,7 +1745,11 @@ fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
         effective_luminosity(sim.config.star_mass_solar, sim.age_myr, sim.gas_fraction) as f32;
     let mut out = Vec::with_capacity(count as usize);
 
-    let r_min = (sim.disk.r_in as f32 * 2.4).max(0.18);
+    let r_sub_vis = (sim.disk.r_silicate as f32 * 0.72).clamp(
+        (sim.disk.r_in as f32) * 1.65,
+        (sim.snow_line as f32 * 0.35).max(0.045),
+    );
+    let r_min = r_sub_vis.max(sim.disk.r_in as f32 * 2.0);
     let r_max = (sim.disk.r_out as f32 * 0.62).clamp(9.0, 28.5);
     let ln_min = r_min.ln();
     let ln_max = r_max.ln();

@@ -23,7 +23,7 @@ struct SimUniforms {
     dt_and_star: vec4<f32>,   // x = dt_orb_total, y = dt_myr_total, z = m_star, w = gas_frac
     disk_and_lum: vec4<f32>,  // x = r_snow, y = r_in, z = r_out, w = star_lum
     counts: vec4<u32>,        // x = particle_count, y = grav_count, z = substeps, w = frame_index
-    burst_meta: vec4<u32>,    // x = burst_count (0..4), y = real_dt_sec bits, z = 0, w = 0
+    burst_meta: vec4<u32>,    // x = burst_count (0..4), y = real_dt_sec bits, z = r_sublimation_au bits, w = 0
     bursts: array<GpuImpactBurst, 4>,
 };
 
@@ -68,6 +68,12 @@ fn sample_disk_bin_pre(r: f32, r_in: f32, r_out: f32, ln_r_in: f32, inv_ln_span_
     return mix(disk_bins[i0], disk_bins[i0 + 1u], f);
 }
 
+fn star_acc(pos: vec3<f32>, m_star: f32) -> vec3<f32> {
+    let r2 = dot(pos, pos) + 1.0e-5;
+    let inv_r = inverseSqrt(r2);
+    return (-m_star * inv_r * inv_r * inv_r) * pos;
+}
+
 @compute @workgroup_size(64, 1, 1)
 fn main(
     @builtin(global_invocation_id) gid: vec3<u32>,
@@ -99,6 +105,7 @@ fn main(
     let substeps = max(sim.counts.z, 1u);
     let burst_count = min(sim.burst_meta.x, 4u);
     let real_dt = bitcast<f32>(sim.burst_meta.y);
+    let r_sub_raw = bitcast<f32>(sim.burst_meta.z);
 
     var p = particles[idx];
 
@@ -231,6 +238,7 @@ fn main(
     let r_escape = r_out * 1.35;
     let r_in_safe = max(r_in, 0.015);
     let r_out_safe = max(r_out, r_in_safe + 1.0);
+    let r_sub = max(r_sub_raw, r_in_safe * 1.6);
     let ln_r_in = log(r_in_safe);
     let inv_ln_span_127 = 127.0 / max(log(r_out_safe) - ln_r_in, 0.001);
 
@@ -238,10 +246,8 @@ fn main(
     var shock_heat = 0.0;
 
     for (var s = 0u; s < substeps; s = s + 1u) {
-        // Gravitational acceleration: central star + workgroup-cached massive bodies (fast inverseSqrt!)
-        let r2_star = dot(pos, pos) + 1.0e-5;
-        let inv_r_star = inverseSqrt(r2_star);
-        var acc = (-m_star * inv_r_star * inv_r_star * inv_r_star) * pos;
+        // 1a. Workgroup-cached massive-body perturbation acceleration (planets + flyby star)
+        var acc_pert = vec3<f32>(0.0);
 
         for (var i = 0u; i < grav_count; i = i + 1u) {
             let b = shared_bodies[i];
@@ -258,7 +264,7 @@ fn main(
             let denom = d2 + soft;
             let inv_d = inverseSqrt(denom);
             let inv_d3 = inv_d * inv_d * inv_d;
-            acc += (b.pos_mass.w * inv_d3) * diff;
+            acc_pert += (b.pos_mass.w * inv_d3) * diff;
 
             if (d2 < r_hill * r_hill * 3.8 && b.radii.z > 8.0) {
                 shock_heat = max(shock_heat, 0.55 * (1.0 - sqrt(d2) / max(r_hill * 1.95, 0.05)));
@@ -268,25 +274,29 @@ fn main(
             break;
         }
 
-        // 1a. Symplectic operator split: aerodynamic gas drag + radial/vertical turbulent diffusion BEFORE kick!
+        // 1b. Aerodynamic gas drag + radial/vertical turbulent diffusion at synchronized time t
         let r_xz = max(length(pos.xz), r_star_min);
+        let inv_r_xz = 1.0 / r_xz;
+        let v_k_now = sqrt(m_star * inv_r_xz);
+        let omega_now = v_k_now * inv_r_xz;
         if (gas > 0.005) {
             let bin = sample_disk_bin_pre(r_xz, r_in_safe, r_out_safe, ln_r_in, inv_ln_span_127);
             let sigma_norm = bin.x;
             if (sigma_norm > 1.0e-4) {
-                let inv_r = 1.0 / r_xz;
-                let r_hat = pos.xz * inv_r;
+                let r_hat = pos.xz * inv_r_xz;
                 // Right-handed +Y prograde tangential unit vector: t_hat = (+r_hat.y, -r_hat.x)
                 let t_hat = vec2<f32>(r_hat.y, -r_hat.x);
-                let v_k = sqrt(m_star * inv_r);
-                let omega_k = v_k * inv_r;
 
-                let eta_local = bin.z;
-                let v_gas_t = v_k * (1.0 - eta_local);
+                // Suppress the inner magnetospheric cavity's negative-eta wall for dust tracers so
+                // grains never stall in an artificial ring near the star; outer planet-carved gaps
+                // keep full negative-eta ALMA dust trapping!
+                let eta_raw = bin.z;
+                let eta_local = select(eta_raw, max(eta_raw, 0.0012), r_xz < max(r_in_safe * 2.8, r_sub * 1.15));
+                let v_gas_t = v_k_now * (1.0 - eta_local);
                 let v_gas = vec3<f32>(t_hat.x * v_gas_t, 0.0, t_hat.y * v_gas_t);
 
                 // Inverse-Stokes stopping rate with f32 Taylor guard (zero underflow at 0.05x-0.30x @ 120 FPS!)
-                let gamma_drag = (omega_k / stokes) * clamp(sigma_norm * 0.35, 0.0, 1.5) * 0.018;
+                let gamma_drag = (omega_now / stokes) * clamp(sigma_norm * 0.35, 0.0, 1.5) * 0.018;
                 let x_drag = gamma_drag * dt_orb;
                 let drag_raw = select(1.0 - exp(-x_drag), x_drag * (1.0 - 0.5 * x_drag), x_drag < 1.0e-3);
                 let drag_alpha = min(drag_raw, 0.055);
@@ -294,7 +304,7 @@ fn main(
 
                 // Vertical + radial Ornstein-Uhlenbeck turbulent diffusion (prevents artificial razor-thin wire rings!)
                 let h_over_r = clamp(0.036 * pow(r_xz, 0.22) / sqrt(max(m_star, 0.2)), 0.02, 0.14);
-                let c_s = h_over_r * v_k;
+                let c_s = h_over_r * v_k_now;
                 let alpha_t = 1.6e-3;
                 let kick_sigma = sqrt(6.0 * drag_alpha * (alpha_t / (alpha_t + stokes))) * c_s;
                 let turb_y = hash11(seed * 53.7 + f32(sim.counts.w) * 0.071 + f32(s) * 1.93) * 2.0 - 1.0;
@@ -305,9 +315,27 @@ fn main(
             }
         }
 
-        // 1b. Symplectic semi-implicit gravity kick & drift (100% intact centripetal acceleration!)
-        vel += acc * dt_orb;
-        pos += vel * dt_orb;
+        // 1c. Strang-split planet kick + RK4 central-star orbital advance!
+        // Eliminates the semi-implicit Euler O((Omega*dt)^2) outward chord-pump that previously
+        // created an artificial numerical attractor ring around the host star at 1x-10x speed!
+        vel += acc_pert * (0.5 * dt_orb);
+        let k_sub = clamp(u32(ceil(omega_now * dt_orb / 0.38)), 1u, 6u);
+        let h = dt_orb / f32(k_sub);
+        for (var k = 0u; k < k_sub; k = k + 1u) {
+            let a1 = star_acc(pos, m_star);
+            let p2 = pos + vel * (0.5 * h);
+            let v2 = vel + a1 * (0.5 * h);
+            let a2 = star_acc(p2, m_star);
+            let p3 = pos + v2 * (0.5 * h);
+            let v3 = vel + a2 * (0.5 * h);
+            let a3 = star_acc(p3, m_star);
+            let p4 = pos + v3 * h;
+            let v4 = vel + a3 * h;
+            let a4 = star_acc(p4, m_star);
+            pos += (vel + 2.0 * v2 + 2.0 * v3 + v4) * (h * 0.16666667);
+            vel += (a1 + 2.0 * a2 + 2.0 * a3 + a4) * (h * 0.16666667);
+        }
+        vel += acc_pert * (0.5 * dt_orb);
     }
 
     // 2. Thermal & composition update
@@ -329,10 +357,14 @@ fn main(
         heat = clamp(radial_heat + shock_heat, 0.0, 1.35);
     }
 
-    // 3. Respawn captured / fallen / escaped dust particles (fast-math-safe NaN guard + ALMA gap avoidance!)
+    // 3. Respawn captured / sublimated / fallen / escaped dust particles (fast-math-safe NaN guard + ALMA gap avoidance!)
     let r_new = length(pos);
+    // Feathered silicate sublimation sink: dust crossing inside the 1450 K zone vaporizes organically
+    // across [0.68, 1.24] * r_sub instead of piling up in a sharp bright inner ring!
+    let r_sub_thresh = r_sub * (0.68 + 0.56 * seed);
+    let sublimated = gas > 0.02 && comp < 1.5 && r_new < r_sub_thresh;
     let finite_in_bounds = r_new >= r_star_min && r_new <= r_escape && abs(pos.y) <= r_escape;
-    let lost = captured || !finite_in_bounds;
+    let lost = captured || sublimated || !finite_in_bounds;
     if (lost) {
         let h1 = hash11(seed * 91.7 + f32(sim.counts.w) * 0.0173 + f32(idx) * 0.00013);
         let h2 = hash11(seed * 47.3 + f32(sim.counts.w) * 0.0291 + f32(idx) * 0.00029);
@@ -345,7 +377,7 @@ fn main(
         var spawn_r: f32;
         var ecc_belt = 0.02;
         if (gas > 0.05) {
-            let r_lo = max(r_in * 2.2, 0.08);
+            let r_lo = max(r_sub * 1.08, r_in_safe * 2.2);
             let r_hi = min(r_out * 0.68, 28.0);
             let r_log = exp(mix(log(r_lo), log(r_hi), h2));
             let r_pow = mix(r_lo, r_hi, pow(h2, 1.35));

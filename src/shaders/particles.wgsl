@@ -115,7 +115,7 @@ fn vs_main(
     let star_tint = mix(vec3<f32>(1.0), scene.star_color_rad.rgb, 0.52);
     let rock_col = mix(vec3<f32>(0.76, 0.64, 0.52), vec3<f32>(1.10, 0.62, 0.26), gas) * star_tint;
     let frost_mid = vec3<f32>(0.88, 0.80, 0.68) * star_tint;
-    let hot_rock_col = vec3<f32>(1.65, 1.22, 0.62);
+    let hot_rock_col = vec3<f32>(1.38, 0.90, 0.44);
     let ice_col = mix(vec3<f32>(0.62, 0.78, 0.98), vec3<f32>(0.48, 0.76, 1.24), gas) * star_tint;
 
     var col: vec3<f32>;
@@ -144,7 +144,9 @@ fn vs_main(
     let r_star = max(length(world_pos), 0.18);
     let cos_phase = dot(world_pos / r_star, -view_ray);
     let fwd_glint = 0.58 + 0.68 * pow(max(cos_phase, 0.0), 2.4) + 0.24 * pow(max(-cos_phase, 0.0), 3.0);
-    let illum = clamp(1.95 / pow(r_star, 0.44), 0.28, 2.0);
+    let illum = clamp(1.68 / pow(r_star + 0.14, 0.42), 0.28, 1.42);
+    let r_sub = max(scene.camera_right.w, max(scene.flags.y * 1.5, 0.04));
+    let sub_fade = select(1.0, smoothstep(r_sub * 0.58, r_sub * 1.45, r_star), gas > 0.02 && !is_ejecta);
 
     var lane_atten = 1.0;
     if (gas > 0.02 && !is_ejecta) {
@@ -157,7 +159,7 @@ fn vs_main(
 
     let density_balance = mix(0.28, 0.17, gas);
     let ejecta_gain = mix(0.24, 0.54, clamp(heat * 0.65, 0.0, 1.0));
-    let intensity = bright * illum * fwd_glint * area_comp * lane_atten * near_lens_fade * select(density_balance, ejecta_gain, is_ejecta);
+    let intensity = bright * illum * fwd_glint * area_comp * lane_atten * near_lens_fade * sub_fade * select(density_balance, ejecta_gain, is_ejecta);
 
     var out: VsOut;
     out.clip_pos = clip;

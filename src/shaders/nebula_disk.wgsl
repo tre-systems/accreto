@@ -170,8 +170,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // Blend host-star spectral tint into scattered disk light (warm mahogany for M-dwarfs, ivory-steel for G-stars, silver-blue for A-stars!)
         let scatter_star = mix(vec3<f32>(1.0), star_rgb, 0.72);
 
-        // Scale inner cavity & photoevaporative clearing cleanly with r_in and r_snow (fixes TRAPPIST-1 HZ hole!)
-        let r_clear = mix(max(r_in_disk * 1.4, 0.045), max(r_snow * 2.4, 0.8), pow(clamp((0.26 - gas) / 0.26, 0.0, 1.0), 1.65));
+        // Anchor inner dust cavity to the live 1450 K silicate sublimation front, expanding outward
+        // during Epoch IV inside-out photoevaporation (zero harsh artificial ring near the star!)
+        let r_sub = max(scene.camera_right.w, max(r_in_disk * 1.5, 0.045));
+        let r_clear = mix(r_sub * 0.78, max(r_snow * 2.4, 0.8), pow(clamp((0.26 - gas) / 0.26, 0.0, 1.0), 1.65));
 
         for (var i = 0; i < steps; i = i + 1) {
             let t = bounds.x + (f32(i) + 0.5) * dt + jitter;
@@ -202,8 +204,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 continue;
             }
 
-            // Exact zero-density inner edge at r == r_clear (no cookie-cutter cliff!) + wider ALMA outer contrast
-            let inner_edge = smoothstep(r_clear, r_clear * 2.3 + 0.08 * max(r_snow, 0.2), r);
+            // Broad, natural inner feather into the dust-free cavity (no sharp donut cutoff!) + wide outer contrast
+            let inner_edge = smoothstep(r_clear * 0.55, r_clear * 2.15 + 0.04 * max(r_snow, 0.2), r);
             let outer_edge = exp(-pow(r / (r_disk_max * 0.62), 1.50))
                 * smoothstep(r_disk_max, r_disk_max * 0.72, r);
             let radial_base = inner_edge * outer_edge * pow(sigma_eff + 0.004, 0.62) * pow(r + 0.45, -0.56);
@@ -255,16 +257,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let dust_lane = mix(mix(0.035, 1.08, surface_lit), mix(0.50, 1.04, surface_lit), view_face) + rim_grazing * (1.0 - view_face * 0.55);
 
             // Physically grounded thermal + scattered-light disk palette:
-            // - Inner sublimation wall (< 0.35 r_snow): genuine 1450 K incandescent blackbody thermal glow
-            // - Warm silicate mid-disk: tawny amber / burnt-ochre dust + starlight scatter
-            // - Cold outer icy disk (> r_snow): micron ice-grain starlight scattering (tinted by host star M/G/A spectrum + subtle Rayleigh blue skin!)
-            let inner_wall = exp(-pow((r - r_clear * 1.35) / max(r_clear * 0.72, 0.06), 2.0));
-            let inner_hot = smoothstep(max(r_snow * 0.44, 0.14), max(r_snow * 0.10, 0.04), r);
+            // - Warm inner silicate disk (< 0.45 r_snow): gentle amber thermal warmth (no razor bright rim spike!)
+            // - Cold outer icy disk (> r_snow): micron ice-grain starlight scattering tinted by host star spectrum
+            let inner_hot = smoothstep(max(r_snow * 0.48, 0.16), max(r_clear * 0.95, 0.05), r);
             let snow_t = smoothstep(r_snow * 0.68, r_snow * 1.45, r);
             let frost_band = exp(-pow((r - r_snow * 1.02) / max(r_snow * 0.34, 0.12), 2.0));
             let outer_t = smoothstep(r_snow * 1.28, r_disk_max * 0.78, r);
 
-            let hot_rim   = vec3<f32>(1.92, 1.16, 0.44);
+            let hot_rim   = vec3<f32>(1.28, 0.70, 0.28);
             let silicate  = vec3<f32>(0.96, 0.46, 0.18) * mix(vec3<f32>(1.0), scatter_star, 0.45);
             let champagne = vec3<f32>(0.88, 0.78, 0.62) * scatter_star;
             // Outer scattered dust: natural warm-taupe/champagne icy midplane + subtle Rayleigh blue-silver on illuminated upper skin!
@@ -276,7 +276,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             var disk_col = mix(silicate, frost_mid, snow_t);
             disk_col = mix(disk_col, champagne, frost_band * 0.42);
             disk_col = mix(disk_col, outer_ice, outer_t);
-            disk_col = mix(disk_col, hot_rim, clamp(inner_hot * 0.78 + inner_wall * 0.58 * gas, 0.0, 0.92));
+            disk_col = mix(disk_col, hot_rim, inner_hot * 0.48);
 
             // ALMA millimeter-dust pressure-trap rims & Lindblad spiral-wake highlights (warm gold inside snow line, crisp frost-ivory outside!)
             let rim_tint = mix(vec3<f32>(1.52, 0.92, 0.40), vec3<f32>(0.72, 0.86, 1.12) * scatter_star, snow_t);
