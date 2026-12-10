@@ -6,6 +6,58 @@
 
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StarArchitecture {
+    /// Single central host star.
+    #[default]
+    Single,
+    /// Tight inner binary pair orbiting their shared COM inside a circumbinary (P-type) disk (Kepler-16 / Kepler-47).
+    CloseBinary,
+    /// Primary star hosting a circumstellar (S-type) disk with a wide bound companion truncating the outer disk (Alpha Cen AB).
+    WideBinary,
+    /// Hierarchical triple: tight inner binary pair + circumbinary disk + wide outer third star truncating the outer disk (Kepler-64 / PH1).
+    Trinary,
+}
+
+impl StarArchitecture {
+    pub fn from_str_id(s: &str) -> Option<Self> {
+        match s {
+            "single" => Some(Self::Single),
+            "close-binary" | "circumbinary" | "p-type" => Some(Self::CloseBinary),
+            "wide-binary" | "s-type" => Some(Self::WideBinary),
+            "trinary" | "triple" | "hierarchical-trinary" => Some(Self::Trinary),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Single => "single",
+            Self::CloseBinary => "close-binary",
+            Self::WideBinary => "wide-binary",
+            Self::Trinary => "trinary",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Single => "Single Star",
+            Self::CloseBinary => "Close Binary (P-type)",
+            Self::WideBinary => "Wide Binary (S-type)",
+            Self::Trinary => "Hierarchical Trinary",
+        }
+    }
+
+    pub fn is_circumbinary(&self) -> bool {
+        matches!(self, Self::CloseBinary | Self::Trinary)
+    }
+
+    pub fn has_outer_companion(&self) -> bool {
+        matches!(self, Self::WideBinary | Self::Trinary)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScenarioId {
@@ -23,6 +75,12 @@ pub enum ScenarioId {
     GrandTack,
     /// 0.12 M_sun ultra-cool M8V dwarf (TRAPPIST-1 analog): tight resonant chain of temperate Earth-sized worlds.
     TrappistResonant,
+    /// Tight G+M binary pair (0.96 + 0.46 M_sun at 0.36 AU) with an Artymowicz-Lubow circumbinary (P-type) disk.
+    Circumbinary,
+    /// Alpha Centauri AB-like wide binary (1.05 + 0.78 M_sun at 24 AU) tidally truncating an S-type circumstellar disk.
+    WideBinary,
+    /// Kepler-64-like hierarchical triple: tight inner pair (0.95 + 0.42 M_sun) + circumbinary disk + wide 0.62 M_sun Star C at 26 AU.
+    HierarchicalTrinary,
 }
 
 impl ScenarioId {
@@ -35,6 +93,9 @@ impl ScenarioId {
             "metal-poor-rocky" => Some(Self::MetalPoorRocky),
             "grand-tack" => Some(Self::GrandTack),
             "trappist-resonant" => Some(Self::TrappistResonant),
+            "circumbinary" => Some(Self::Circumbinary),
+            "wide-binary" => Some(Self::WideBinary),
+            "hierarchical-trinary" => Some(Self::HierarchicalTrinary),
             _ => None,
         }
     }
@@ -48,6 +109,9 @@ impl ScenarioId {
             Self::MetalPoorRocky => "metal-poor-rocky",
             Self::GrandTack => "grand-tack",
             Self::TrappistResonant => "trappist-resonant",
+            Self::Circumbinary => "circumbinary",
+            Self::WideBinary => "wide-binary",
+            Self::HierarchicalTrinary => "hierarchical-trinary",
         }
     }
 
@@ -60,6 +124,9 @@ impl ScenarioId {
             Self::MetalPoorRocky => "Metal-Poor Terrestrial Disk",
             Self::GrandTack => "Grand Tack Resonance",
             Self::TrappistResonant => "TRAPPIST-1 Resonant Chain",
+            Self::Circumbinary => "Circumbinary Pair (Kepler-47)",
+            Self::WideBinary => "Wide Binary (Alpha Cen AB)",
+            Self::HierarchicalTrinary => "Hierarchical Trinary (Kepler-64)",
         }
     }
 }
@@ -67,9 +134,27 @@ impl ScenarioId {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SimConfig {
     pub scenario: ScenarioId,
-    /// Central protostar mass in Solar masses (0.10 - 2.00 M_sun).
+    /// Stellar hierarchy topology (Single, CloseBinary P-type, WideBinary S-type, or Hierarchical Trinary).
+    #[serde(default)]
+    pub star_architecture: StarArchitecture,
+    /// Primary protostar (Star A) mass in Solar masses (0.10 - 2.00 M_sun).
     pub star_mass_solar: f64,
-    /// Protoplanetary disk mass relative to MMSN (scaled by M_star^1.2; 0.3 - 3.0x).
+    /// Secondary protostar (Star B) mass in Solar masses (0.0 for Single; 0.10 - 1.50 M_sun for Binary/Trinary).
+    #[serde(default)]
+    pub companion_mass_solar: f64,
+    /// Binary semi-major axis in AU (0.15 - 0.65 AU for CloseBinary/Trinary inner pair; 10 - 36 AU for WideBinary).
+    #[serde(default)]
+    pub binary_sep_au: f64,
+    /// Binary orbital eccentricity (0.0 - 0.40).
+    #[serde(default)]
+    pub binary_ecc: f64,
+    /// Outer third star (Star C) mass in Solar masses for Trinary (0.10 - 1.20 M_sun).
+    #[serde(default)]
+    pub outer_star_mass_solar: f64,
+    /// Outer third star (Star C) semi-major axis in AU for Trinary (16 - 40 AU).
+    #[serde(default)]
+    pub outer_star_sep_au: f64,
+    /// Protoplanetary disk mass relative to MMSN (scaled by M_host^1.2; 0.3 - 3.0x).
     pub disk_mass_mmsn: f64,
     /// Linear heavy-element abundance Z / Z_sun (0.25 - 3.0x).
     pub metallicity: f64,
@@ -88,7 +173,13 @@ impl SimConfig {
         match scenario {
             ScenarioId::SolarAnalog => Self {
                 scenario,
+                star_architecture: StarArchitecture::Single,
                 star_mass_solar: 1.0,
+                companion_mass_solar: 0.0,
+                binary_sep_au: 0.0,
+                binary_ecc: 0.0,
+                outer_star_mass_solar: 0.0,
+                outer_star_sep_au: 0.0,
                 disk_mass_mmsn: 1.25,
                 metallicity: 1.15,
                 disk_lifetime_myr: 4.8,
@@ -98,7 +189,13 @@ impl SimConfig {
             },
             ScenarioId::CompactSuperEarths => Self {
                 scenario,
+                star_architecture: StarArchitecture::Single,
                 star_mass_solar: 0.35,
+                companion_mass_solar: 0.0,
+                binary_sep_au: 0.0,
+                binary_ecc: 0.0,
+                outer_star_mass_solar: 0.0,
+                outer_star_sep_au: 0.0,
                 disk_mass_mmsn: 1.10,
                 metallicity: 1.40,
                 disk_lifetime_myr: 5.5,
@@ -108,7 +205,13 @@ impl SimConfig {
             },
             ScenarioId::HotJupiter => Self {
                 scenario,
+                star_architecture: StarArchitecture::Single,
                 star_mass_solar: 1.10,
+                companion_mass_solar: 0.0,
+                binary_sep_au: 0.0,
+                binary_ecc: 0.0,
+                outer_star_mass_solar: 0.0,
+                outer_star_sep_au: 0.0,
                 disk_mass_mmsn: 1.85,
                 metallicity: 1.75,
                 disk_lifetime_myr: 6.8,
@@ -118,7 +221,13 @@ impl SimConfig {
             },
             ScenarioId::HeavyMultiGiant => Self {
                 scenario,
+                star_architecture: StarArchitecture::Single,
                 star_mass_solar: 1.35,
+                companion_mass_solar: 0.0,
+                binary_sep_au: 0.0,
+                binary_ecc: 0.0,
+                outer_star_mass_solar: 0.0,
+                outer_star_sep_au: 0.0,
                 disk_mass_mmsn: 2.25,
                 metallicity: 1.95,
                 disk_lifetime_myr: 5.8,
@@ -128,7 +237,13 @@ impl SimConfig {
             },
             ScenarioId::MetalPoorRocky => Self {
                 scenario,
+                star_architecture: StarArchitecture::Single,
                 star_mass_solar: 0.92,
+                companion_mass_solar: 0.0,
+                binary_sep_au: 0.0,
+                binary_ecc: 0.0,
+                outer_star_mass_solar: 0.0,
+                outer_star_sep_au: 0.0,
                 disk_mass_mmsn: 0.60,
                 metallicity: 0.32,
                 disk_lifetime_myr: 2.6,
@@ -138,7 +253,13 @@ impl SimConfig {
             },
             ScenarioId::GrandTack => Self {
                 scenario,
+                star_architecture: StarArchitecture::Single,
                 star_mass_solar: 1.0,
+                companion_mass_solar: 0.0,
+                binary_sep_au: 0.0,
+                binary_ecc: 0.0,
+                outer_star_mass_solar: 0.0,
+                outer_star_sep_au: 0.0,
                 disk_mass_mmsn: 1.60,
                 metallicity: 1.45,
                 disk_lifetime_myr: 4.8,
@@ -148,7 +269,13 @@ impl SimConfig {
             },
             ScenarioId::TrappistResonant => Self {
                 scenario,
+                star_architecture: StarArchitecture::Single,
                 star_mass_solar: 0.12,
+                companion_mass_solar: 0.0,
+                binary_sep_au: 0.0,
+                binary_ecc: 0.0,
+                outer_star_mass_solar: 0.0,
+                outer_star_sep_au: 0.0,
                 disk_mass_mmsn: 1.05,
                 metallicity: 1.05,
                 disk_lifetime_myr: 4.6,
@@ -156,6 +283,139 @@ impl SimConfig {
                 alpha_visc: 2.6e-4,
                 seed: 2026_0707,
             },
+            ScenarioId::Circumbinary => Self {
+                scenario,
+                star_architecture: StarArchitecture::CloseBinary,
+                star_mass_solar: 0.96,
+                companion_mass_solar: 0.46,
+                binary_sep_au: 0.46,
+                binary_ecc: 0.10,
+                outer_star_mass_solar: 0.0,
+                outer_star_sep_au: 0.0,
+                disk_mass_mmsn: 1.18,
+                metallicity: 1.20,
+                disk_lifetime_myr: 5.0,
+                migration_strength: 0.72,
+                alpha_visc: 4.0e-4,
+                seed: 2026_0808,
+            },
+            ScenarioId::WideBinary => Self {
+                scenario,
+                star_architecture: StarArchitecture::WideBinary,
+                star_mass_solar: 1.05,
+                companion_mass_solar: 0.78,
+                binary_sep_au: 24.0,
+                binary_ecc: 0.20,
+                outer_star_mass_solar: 0.0,
+                outer_star_sep_au: 0.0,
+                disk_mass_mmsn: 1.35,
+                metallicity: 1.25,
+                disk_lifetime_myr: 4.6,
+                migration_strength: 0.55,
+                alpha_visc: 4.0e-4,
+                seed: 2026_0909,
+            },
+            ScenarioId::HierarchicalTrinary => Self {
+                scenario,
+                star_architecture: StarArchitecture::Trinary,
+                star_mass_solar: 0.95,
+                companion_mass_solar: 0.42,
+                binary_sep_au: 0.42,
+                binary_ecc: 0.10,
+                outer_star_mass_solar: 0.62,
+                outer_star_sep_au: 26.0,
+                disk_mass_mmsn: 1.58,
+                metallicity: 1.32,
+                disk_lifetime_myr: 4.8,
+                migration_strength: 0.65,
+                alpha_visc: 4.0e-4,
+                seed: 2026_1010,
+            },
+        }
+    }
+
+    /// Combined gravitational mass of the disk-hosting central star(s) (M_A for Single/WideBinary, M_A + M_B for P-type).
+    pub fn host_mass_solar(&self) -> f64 {
+        match self.star_architecture {
+            StarArchitecture::Single | StarArchitecture::WideBinary => {
+                self.star_mass_solar.clamp(0.10, 2.0)
+            }
+            StarArchitecture::CloseBinary | StarArchitecture::Trinary => {
+                self.star_mass_solar.clamp(0.10, 2.0) + self.companion_mass_solar.clamp(0.10, 1.5)
+            }
+        }
+    }
+
+    /// Total bound stellar mass across all stars in the hierarchy.
+    pub fn total_star_mass_solar(&self) -> f64 {
+        let m_a = self.star_mass_solar.clamp(0.10, 2.0);
+        match self.star_architecture {
+            StarArchitecture::Single => m_a,
+            StarArchitecture::CloseBinary | StarArchitecture::WideBinary => {
+                m_a + self.companion_mass_solar.clamp(0.10, 1.5)
+            }
+            StarArchitecture::Trinary => {
+                m_a + self.companion_mass_solar.clamp(0.10, 1.5)
+                    + self.outer_star_mass_solar.clamp(0.10, 1.2)
+            }
+        }
+    }
+
+    /// Ensure multi-star parameters stay in a physically stable hierarchical regime when switching architectures.
+    pub fn sanitize_multi_star(&mut self) {
+        self.star_mass_solar = self.star_mass_solar.clamp(0.10, 2.0);
+        match self.star_architecture {
+            StarArchitecture::Single => {
+                self.companion_mass_solar = 0.0;
+                self.binary_sep_au = 0.0;
+                self.binary_ecc = 0.0;
+                self.outer_star_mass_solar = 0.0;
+                self.outer_star_sep_au = 0.0;
+            }
+            StarArchitecture::CloseBinary => {
+                if self.companion_mass_solar < 0.10 {
+                    self.companion_mass_solar = (self.star_mass_solar * 0.48).clamp(0.16, 1.20);
+                }
+                self.companion_mass_solar = self.companion_mass_solar.clamp(0.10, 1.50);
+                if !(0.15..=0.65).contains(&self.binary_sep_au) {
+                    self.binary_sep_au = 0.46;
+                }
+                self.binary_ecc = self.binary_ecc.clamp(0.0, 0.38);
+                self.outer_star_mass_solar = 0.0;
+                self.outer_star_sep_au = 0.0;
+            }
+            StarArchitecture::WideBinary => {
+                if self.companion_mass_solar < 0.10 {
+                    self.companion_mass_solar = (self.star_mass_solar * 0.72).clamp(0.20, 1.30);
+                }
+                self.companion_mass_solar = self.companion_mass_solar.clamp(0.10, 1.50);
+                if !(10.0..=36.0).contains(&self.binary_sep_au) {
+                    self.binary_sep_au = 24.0;
+                }
+                self.binary_ecc = self.binary_ecc.clamp(0.0, 0.40);
+                self.outer_star_mass_solar = 0.0;
+                self.outer_star_sep_au = 0.0;
+            }
+            StarArchitecture::Trinary => {
+                if self.companion_mass_solar < 0.10 {
+                    self.companion_mass_solar = (self.star_mass_solar * 0.44).clamp(0.16, 1.20);
+                }
+                self.companion_mass_solar = self.companion_mass_solar.clamp(0.10, 1.50);
+                if !(0.15..=0.65).contains(&self.binary_sep_au) {
+                    self.binary_sep_au = 0.42;
+                }
+                self.binary_ecc = self.binary_ecc.clamp(0.0, 0.35);
+                if self.outer_star_mass_solar < 0.10 {
+                    self.outer_star_mass_solar = 0.62;
+                }
+                self.outer_star_mass_solar = self.outer_star_mass_solar.clamp(0.10, 1.20);
+                // Enforce hierarchical separation ratio a_out / a_in >= 25 (Mardling & Aarseth 2001)
+                let min_outer = (self.binary_sep_au * 28.0).max(16.0);
+                if self.outer_star_sep_au < min_outer || self.outer_star_sep_au > 40.0 {
+                    self.outer_star_sep_au = 26.0_f64.max(min_outer);
+                }
+                self.outer_star_sep_au = self.outer_star_sep_au.clamp(min_outer, 40.0);
+            }
         }
     }
 }

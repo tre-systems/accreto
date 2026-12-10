@@ -17,7 +17,7 @@
 
 use crate::camera::Camera;
 use crate::disk::GRID_BINS;
-use crate::physics::{BodyKind, MAX_GPU_BODIES, MoonComposition, Simulation};
+use crate::physics::{BodyKind, MAX_GPU_BODIES, MoonComposition, Simulation, StarRole};
 use crate::postprocess::{HDR_FORMAT, PostProcess};
 use crate::units::{
     PlanetScaleMode, adaptive_zoom_scale, blackbody_rgb, effective_luminosity, hill_radius_au,
@@ -35,7 +35,7 @@ const MAX_GRAV_BODIES: usize = 32;
 const MAX_GIANT_WAKES: usize = 12;
 const MAX_IMPACT_BURSTS: usize = 4;
 const MAX_OVERLAY_VERTS: usize = 24_576;
-const MAX_PLANET_SLOTS: usize = MAX_GPU_BODIES + 2 + 16 + 64 + 12; // bodies + central/flyby stars + impact plumes + 3D moons + XUV tails
+const MAX_PLANET_SLOTS: usize = MAX_GPU_BODIES + 4 + 16 + 64 + 12; // bodies + up to 3 bound stars & flyby + impact plumes + 3D moons + XUV tails
 
 pub const DEFAULT_PARTICLE_COUNT: u32 = 60_032; // Exact multiple of WORKGROUP_SIZE (64)
 pub const MIN_PARTICLE_COUNT: u32 = 16_384;
@@ -65,6 +65,10 @@ pub struct SceneUniforms {
     pub star_and_hz: [f32; 4],
     /// x = show_nebula, y = r_in_au, z = r_out_au, w = giant_wake_count
     pub flags: [f32; 4],
+    /// Up to 3 active stars (bound stars + flyby if < 3 bound): xyz = pos (AU), w = visual_radius (0 if inactive)
+    pub star_pos_rad: [[f32; 4]; 3],
+    /// Matching linear blackbody RGB + effective luminosity (L_sun): xyz = RGB, w = luminosity (0 if inactive)
+    pub star_col_lum: [[f32; 4]; 3],
 }
 
 #[repr(C)]
@@ -87,14 +91,18 @@ pub struct GpuImpactBurst {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct SimComputeUniforms {
-    /// x = dt_orb_total, y = dt_myr_total, z = star_mass_solar, w = gas_fraction
+    /// x = dt_orb_total, y = dt_myr_total, z = host_mass_solar, w = gas_fraction
     pub dt_and_star: [f32; 4],
-    /// x = snow_line_au, y = r_in_au, z = r_out_au, w = star_luminosity
+    /// x = snow_line_au, y = r_in_au, z = r_out_au, w = host_luminosity
     pub disk_and_lum: [f32; 4],
     /// x = particle_count, y = grav_body_count, z = substeps (1..16), w = frame_index
     pub counts: [u32; 4],
-    /// x = burst_count (0..4), y = real_dt_sec.to_bits(), z = r_sublimation_au.to_bits(), w = 0
+    /// x = burst_count (0..4), y = real_dt_sec.to_bits(), z = r_sublimation_au.to_bits(), w = is_circumbinary (0/1)
     pub burst_meta: [u32; 4],
+    /// Up to 3 bound stars in disk-host frame: xyz = pos (AU), w = mass_solar (0 if inactive)
+    pub stars: [[f32; 4]; 3],
+    /// xyz = disk-host origin inertial acceleration (exact tidal frame), w = outer_trunc_au (0 if untruncated)
+    pub origin_acc_trunc: [f32; 4],
     /// Up to 4 simultaneous disjoint workgroup-aligned anisotropic ejecta bursts
     pub bursts: [GpuImpactBurst; MAX_IMPACT_BURSTS],
 }
@@ -897,6 +905,21 @@ impl Renderer {
             };
             wake_count += 1;
         }
+        // Add subtle outer-rim tidal spiral wake aligned with any bound outer companion star (WideBinary / Trinary)!
+        if wake_count < MAX_GIANT_WAKES
+            && sim.disk.outer_trunc_au > 0.0
+            && let Some(outer_s) = sim
+                .stars
+                .iter()
+                .find(|s| s.role == StarRole::OuterCompanion)
+        {
+            let r_edge = (sim.disk.outer_trunc_au * 0.88) as f32;
+            let s_ang = (outer_s.pos.z as f32).atan2(outer_s.pos.x as f32);
+            wakes[wake_count] = GpuGiantWake {
+                wake_params: [s_ang, r_edge, 0.58, 1.0 / (r_edge * 0.28).max(0.5)],
+            };
+            wake_count += 1;
+        }
 
         // Up to 4 simultaneous disjoint workgroup-aligned anisotropic ejecta bursts (zero warp divergence!)
         let mut bursts = [GpuImpactBurst::zeroed(); MAX_IMPACT_BURSTS];
@@ -950,12 +973,17 @@ impl Renderer {
             }
         }
 
-        let star_lum =
-            effective_luminosity(sim.config.star_mass_solar, sim.age_myr, sim.gas_fraction) as f32;
-        let r_sub_vis = (sim.disk.r_silicate as f32 * 0.72).clamp(
-            (sim.disk.r_in as f32) * 1.65,
-            (sim.snow_line as f32 * 0.35).max(0.045),
-        );
+        let host_mass = sim.host_mass_solar();
+        let star_lum = sim.host_effective_luminosity() as f32;
+        let is_cb = sim.config.star_architecture.is_circumbinary();
+        let r_sub_vis = if is_cb && sim.disk.inner_cavity_au > 0.0 {
+            (sim.disk.inner_cavity_au as f32 * 0.94).max(sim.disk.r_in as f32 * 1.15)
+        } else {
+            (sim.disk.r_silicate as f32 * 0.72).clamp(
+                (sim.disk.r_in as f32) * 1.65,
+                (sim.snow_line as f32 * 0.35).max(0.045),
+            )
+        };
 
         // Skip redundant compute-buffer & disk-bin GPU uploads when paused and unchanged!
         let need_compute_upload = !paused || burst_count != 0 || self.compute_dirty;
@@ -972,7 +1000,7 @@ impl Renderer {
                     continue;
                 }
                 let r = b.pos.length().max(0.05);
-                let rh = hill_radius_au(r, b.total_mass_me(), sim.config.star_mass_solar) as f32;
+                let rh = hill_radius_au(r, b.total_mass_me(), host_mass) as f32;
                 let ref_r = b.visual_radius() as f32;
                 // Trojan-preserving capture & softening radii (strictly <= 0.20 * R_H, invariant to camera zoom!)
                 let r_cap = (rh * 0.18).min(ref_r * 0.45).max(0.005);
@@ -1023,9 +1051,9 @@ impl Renderer {
             queue.write_buffer(&self.giant_wake_buf, 0, bytemuck::cast_slice(&wakes));
 
             // Stellar/cavity-aware fused GPU compute substeps: runs just 1-2 substeps at 0.30x (2x faster!)
-            // while still protecting ultra-close inner dust at 10x speed!
+            // while still protecting ultra-close inner dust & binary cavities at 10x speed!
             let dt_gpu_safe = (0.28 * (sim.disk.r_in as f32).powf(1.5)
-                / (sim.config.star_mass_solar as f32).max(0.1).sqrt())
+                / (host_mass as f32).max(0.1).sqrt())
             .clamp(0.024, 0.085);
             let gpu_substeps = if paused {
                 1
@@ -1033,11 +1061,21 @@ impl Renderer {
                 ((dt_orb_code / dt_gpu_safe).ceil() as u32).clamp(1, 16)
             };
 
+            let mut gpu_stars = [[0.0_f32; 4]; 3];
+            for (si, st) in sim.stars.iter().take(3).enumerate() {
+                gpu_stars[si] = [
+                    st.pos.x as f32,
+                    st.pos.y as f32,
+                    st.pos.z as f32,
+                    st.mass_solar as f32,
+                ];
+            }
+
             let compute_u = SimComputeUniforms {
                 dt_and_star: [
                     if paused { 0.0 } else { dt_orb_code },
                     if paused { 0.0 } else { dt_myr },
-                    sim.config.star_mass_solar as f32,
+                    host_mass as f32,
                     sim.gas_fraction as f32,
                 ],
                 disk_and_lum: [
@@ -1060,7 +1098,14 @@ impl Renderer {
                         real_dt_sec.to_bits()
                     },
                     r_sub_vis.to_bits(),
-                    0,
+                    if is_cb { 1 } else { 0 },
+                ],
+                stars: gpu_stars,
+                origin_acc_trunc: [
+                    sim.origin_acc.x as f32,
+                    sim.origin_acc.y as f32,
+                    sim.origin_acc.z as f32,
+                    sim.disk.outer_trunc_au as f32,
                 ],
                 bursts,
             };
@@ -1068,13 +1113,43 @@ impl Renderer {
             self.compute_dirty = false;
         }
 
-        // 2. Scene uniforms
+        // 2. Scene uniforms (including up to 3 light-casting stars for true multi-star planet & ring shading!)
         let (right, up, forward) = camera.basis_vectors();
         let vp = camera.view_proj_matrix();
         let inv_vp = vp.inverse();
 
-        let star_temp = star_effective_temp_k(sim.config.star_mass_solar, sim.age_myr);
+        let star_temp = sim.host_weighted_temp_k();
         let star_rgb = blackbody_rgb(star_temp);
+
+        let mut light_pos_rad = [[0.0_f32; 4]; 3];
+        let mut light_col_lum = [[0.0_f32; 4]; 3];
+        let mut n_lights = 0usize;
+        for (si, st) in sim.stars.iter().take(3).enumerate() {
+            let st_rad = sim.star_display_radius_for_mode(si, eye_dist, visual.scale_mode) as f32;
+            let st_temp = star_effective_temp_k(st.mass_solar, sim.age_myr);
+            let st_rgb = blackbody_rgb(st_temp);
+            let st_gas = if st.role == StarRole::OuterCompanion {
+                0.0
+            } else {
+                sim.gas_fraction
+            };
+            let st_lum = effective_luminosity(st.mass_solar, sim.age_myr, st_gas) as f32;
+            light_pos_rad[n_lights] = [st.pos.x as f32, st.pos.y as f32, st.pos.z as f32, st_rad];
+            light_col_lum[n_lights] = [st_rgb[0], st_rgb[1], st_rgb[2], st_lum.max(0.002)];
+            n_lights += 1;
+        }
+        // If a passing field star flyby is active and a light slot is free, let it illuminate planets too!
+        if sim.flyby_star.active && n_lights < 3 {
+            let fly_rgb = blackbody_rgb(sim.flyby_star.temp_k);
+            let fly_lum = effective_luminosity(sim.flyby_star.mass_solar, 25.0, 0.0) as f32;
+            light_pos_rad[n_lights] = [
+                sim.flyby_star.pos.x as f32,
+                sim.flyby_star.pos.y as f32,
+                sim.flyby_star.pos.z as f32,
+                0.10,
+            ];
+            light_col_lum[n_lights] = [fly_rgb[0], fly_rgb[1], fly_rgb[2], fly_lum.max(0.005)];
+        }
 
         let scene_u = SceneUniforms {
             view_proj: vp.to_cols_array_2d(),
@@ -1102,23 +1177,49 @@ impl Renderer {
                 sim.disk.r_out as f32,
                 wake_count as f32,
             ],
+            star_pos_rad: light_pos_rad,
+            star_col_lum: light_col_lum,
         };
         queue.write_buffer(&self.scene_buf, 0, bytemuck::bytes_of(&scene_u));
 
-        // 3. Build back-to-front sorted protostar + planets + volumetric impact shockwaves
+        // 3. Build back-to-front sorted protostar(s) + planets + volumetric impact shockwaves
         self.planet_scratch.clear();
         self.planet_upload.clear();
 
-        // Central Protostar (kind = 9.0)
-        self.planet_scratch.push((
-            eye.length_squared(),
-            GpuPlanet {
-                pos_rad: [0.0, 0.0, 0.0, star_vis_rad],
-                comp: [star_rgb[0], star_rgb[1], star_rgb[2], 1.0],
-                thermal_spin: [star_temp as f32, 0.0, self.elapsed_sec * 0.2, 0.0],
-                props: [9.0, 0.5, 0.0, 0.0],
-            },
-        ));
+        // All active bound stars (1 for Single, 2 for Close/Wide Binary, 3 for Hierarchical Trinary; kind = 9.0)
+        for (si, st) in sim.stars.iter().enumerate() {
+            let sp = Vec3::new(st.pos.x as f32, st.pos.y as f32, st.pos.z as f32);
+            let st_rad = sim.star_display_radius_for_mode(si, eye_dist, visual.scale_mode) as f32;
+            let st_temp = star_effective_temp_k(st.mass_solar, sim.age_myr);
+            let st_rgb = blackbody_rgb(st_temp);
+            let is_outer = if st.role == StarRole::OuterCompanion {
+                1.0
+            } else {
+                0.0
+            };
+            let corona_tight = if sim.config.star_architecture.is_circumbinary()
+                && st.role != StarRole::OuterCompanion
+            {
+                0.36
+            } else {
+                1.0
+            };
+            let st_seed = 0.50 + si as f32 * 0.27;
+            self.planet_scratch.push((
+                (sp - eye).length_squared(),
+                GpuPlanet {
+                    pos_rad: [sp.x, sp.y, sp.z, st_rad],
+                    comp: [st_rgb[0], st_rgb[1], st_rgb[2], corona_tight],
+                    thermal_spin: [
+                        st_temp as f32,
+                        0.0,
+                        self.elapsed_sec * (0.20 + 0.04 * si as f32),
+                        0.0,
+                    ],
+                    props: [9.0, st_seed, 0.0, is_outer],
+                },
+            ));
+        }
 
         // Passing Field Star Flyby (kind = 9.0, selected = 1.0 -> custom K-dwarf blackbody RGB!)
         if sim.flyby_star.active {
@@ -1163,7 +1264,7 @@ impl Renderer {
             let kind = b.classify();
             let ring_s = b.has_rings(sim.gas_fraction);
             let syn_s = if ring_s <= 0.05 {
-                b.synestia_ring_strength(sim.age_myr, sim.config.star_mass_solar)
+                b.synestia_ring_strength(sim.age_myr, host_mass)
             } else {
                 0.0
             };
@@ -1218,8 +1319,7 @@ impl Renderer {
                 && (is_selected || moon_proj >= 0.00055)
             {
                 let r_orb_body = pos.length().max(0.05);
-                let rh =
-                    hill_radius_au(r_orb_body as f64, total, sim.config.star_mass_solar) as f32;
+                let rh = hill_radius_au(r_orb_body as f64, total, host_mass) as f32;
                 let max_moon_r =
                     ((r_orb_body - star_vis_rad) * 0.45).min((rh * 0.62).max(disp_rad * 5.6));
                 let tilt_plane = b.axial_tilt;
@@ -1520,6 +1620,70 @@ impl Renderer {
 
         // 3. Tapered 225° trailing Keplerian orbital wakes (elegant direction cue, zero CAD clutter!)
         if visual.show_orbits {
+            // Draw delicate warm-gold ellipses for multi-star binary / trinary stellar orbits!
+            if sim.stars.len() > 1 {
+                let s_segs = 96;
+                for st in &sim.stars {
+                    let a_s = st.semi_major_axis_au as f32;
+                    if a_s <= 0.01 {
+                        continue;
+                    }
+                    let e_s = (st.eccentricity as f32).clamp(0.0, 0.85);
+                    let p_s = a_s * (1.0 - e_s * e_s);
+                    let s_pos = Vec3::new(st.pos.x as f32, st.pos.y as f32, st.pos.z as f32);
+                    let s_vel = Vec3::new(st.vel.x as f32, st.vel.y as f32, st.vel.z as f32);
+                    let h = s_pos.cross(s_vel);
+                    let plane_n = h.normalize_or_zero();
+                    if plane_n.length_squared() < 0.5 {
+                        continue;
+                    }
+                    let mu_ref = match st.role {
+                        StarRole::OuterCompanion => sim.total_bound_star_mass(),
+                        _ => sim.host_mass_solar(),
+                    };
+                    // Compute exact periapsis direction u_proj from eccentricity vector for outer star,
+                    // or use live radial/tangential basis for inner binary pair around COM
+                    let u_proj = if st.role == StarRole::OuterCompanion {
+                        let e_vec = st.vel.cross(st.pos.cross(st.vel)) / mu_ref.max(0.1)
+                            - st.pos.normalize_or_zero();
+                        let ef = Vec3::new(e_vec.x as f32, e_vec.y as f32, e_vec.z as f32);
+                        if ef.length_squared() > 1e-6 {
+                            ef.normalize()
+                        } else {
+                            s_pos.normalize_or_zero()
+                        }
+                    } else {
+                        let s0 = sim.stars[0];
+                        let s1 = sim.stars[1];
+                        let r_rel = s1.pos - s0.pos;
+                        let v_rel = s1.vel - s0.vel;
+                        let e_vec = v_rel.cross(r_rel.cross(v_rel)) / mu_ref.max(0.1)
+                            - r_rel.normalize_or_zero();
+                        let sign = if st.id == 0 { -1.0_f32 } else { 1.0_f32 };
+                        let ef = Vec3::new(e_vec.x as f32, e_vec.y as f32, e_vec.z as f32) * sign;
+                        if ef.length_squared() > 1e-6 {
+                            ef.normalize()
+                        } else {
+                            s_pos.normalize_or_zero()
+                        }
+                    };
+                    let v_proj = plane_n.cross(u_proj).normalize_or_zero();
+                    let col = if st.role == StarRole::OuterCompanion {
+                        Vec4::new(1.05, 0.80, 0.46, 0.34)
+                    } else {
+                        Vec4::new(1.15, 0.88, 0.52, 0.42)
+                    };
+                    let mut prev_pt = u_proj * (p_s / (1.0 + e_s).max(0.05));
+                    for i in 1..=s_segs {
+                        let nu = (i as f32 / s_segs as f32) * TAU;
+                        let r = p_s / (1.0 + e_s * nu.cos()).max(0.05);
+                        let pt = (u_proj * nu.cos() + v_proj * nu.sin()) * r;
+                        push_seg(&mut self.overlay_verts, prev_pt, pt, col);
+                        prev_pt = pt;
+                    }
+                }
+            }
+
             self.orbit_indices_scratch.clear();
             for (i, b) in sim.bodies.iter().enumerate() {
                 if b.alive
@@ -1600,7 +1764,7 @@ impl Renderer {
             let free_zoom_scale = adaptive_zoom_scale(eye_dist);
             let star_vis_rad_f64 = sim.star_visual_radius_for_mode(eye_dist, visual.scale_mode);
             let has_r = b.has_rings(sim.gas_fraction) > 0.05
-                || b.synestia_ring_strength(sim.age_myr, sim.config.star_mass_solar) > 0.05;
+                || b.synestia_ring_strength(sim.age_myr, sim.host_mass_solar()) > 0.05;
             let disp_rad = b.display_radius_for_view(
                 star_vis_rad_f64,
                 has_r,
@@ -1643,7 +1807,7 @@ impl Renderer {
                 let rh = hill_radius_au(
                     r_orb_body as f64,
                     b.total_mass_me().max(1e-9),
-                    sim.config.star_mass_solar,
+                    sim.host_mass_solar(),
                 ) as f32;
                 let max_moon_r = ((r_orb_body - star_vis_rad_f64 as f32) * 0.45)
                     .min((rh * 0.62).max(disp_rad * 5.6));
@@ -1739,18 +1903,34 @@ fn make_particle_bg(
 /// Seed the initial protoplanetary dust, pebble, and icy-grain GPU swarm scaled to the active DiskGrid!
 fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
     let mut rng = StdRng::seed_from_u64(sim.config.seed ^ 0xA55E_7711_u64);
-    let m_star = sim.config.star_mass_solar as f32;
+    let m_star = sim.host_mass_solar() as f32;
     let r_snow = sim.snow_line as f32;
-    let l_star =
-        effective_luminosity(sim.config.star_mass_solar, sim.age_myr, sim.gas_fraction) as f32;
+    let l_star = sim.host_effective_luminosity() as f32;
     let mut out = Vec::with_capacity(count as usize);
 
-    let r_sub_vis = (sim.disk.r_silicate as f32 * 0.72).clamp(
-        (sim.disk.r_in as f32) * 1.65,
-        (sim.snow_line as f32 * 0.35).max(0.045),
-    );
-    let r_min = r_sub_vis.max(sim.disk.r_in as f32 * 2.0);
-    let r_max = (sim.disk.r_out as f32 * 0.62).clamp(9.0, 28.5);
+    let is_cb = sim.config.star_architecture.is_circumbinary();
+    let r_sub_vis = if is_cb && sim.disk.inner_cavity_au > 0.0 {
+        (sim.disk.inner_cavity_au as f32 * 0.94).max(sim.disk.r_in as f32 * 1.15)
+    } else {
+        (sim.disk.r_silicate as f32 * 0.72).clamp(
+            (sim.disk.r_in as f32) * 1.65,
+            (sim.snow_line as f32 * 0.35).max(0.045),
+        )
+    };
+    let mut r_min = if is_cb && sim.disk.inner_cavity_au > 0.0 {
+        (sim.disk.inner_cavity_au as f32 * 1.06).max(r_sub_vis)
+    } else {
+        r_sub_vis.max(sim.disk.r_in as f32 * 2.0)
+    };
+    let mut r_max = (sim.disk.r_out as f32 * 0.62).clamp(9.0, 28.5);
+    if sim.disk.outer_trunc_au > 0.0 {
+        r_max = r_max
+            .min(sim.disk.outer_trunc_au as f32 * 1.06)
+            .max(r_min * 2.4);
+    }
+    if r_min >= r_max * 0.9 {
+        r_min = r_max * 0.35;
+    }
     let ln_min = r_min.ln();
     let ln_max = r_max.ln();
 

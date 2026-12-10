@@ -25,7 +25,7 @@ use crate::error::AppError;
 use crate::graphics::Graphics;
 use crate::physics::Simulation;
 use crate::renderer::{DEFAULT_PARTICLE_COUNT, Renderer, VisualSettings};
-use crate::scenarios::{ScenarioId, SimConfig};
+use crate::scenarios::{ScenarioId, SimConfig, StarArchitecture};
 use crate::units::{PlanetScaleMode, adaptive_zoom_scale};
 use glam::{Vec2, Vec3};
 use wasm_bindgen::prelude::*;
@@ -118,8 +118,7 @@ impl AccretoApp {
             .and_then(|id| self.sim.body_by_id(id));
         let (followed_pos, min_cam_dist) = if let Some(b) = followed {
             let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
-                || b.synestia_ring_strength(self.sim.age_myr, self.sim.config.star_mass_solar)
-                    > 0.05;
+                || b.synestia_ring_strength(self.sim.age_myr, self.sim.host_mass_solar()) > 0.05;
             // Lock camera min_distance to the target close-up radius (focus_blend = 1.0) so there is
             // zero zoom-floor oscillation while the sphere smoothly glides into inspection scale.
             let disp_r = b.display_radius_for_view(
@@ -140,14 +139,21 @@ impl AccretoApp {
                 min_d,
             )
         } else {
-            let m_sqrt = (self.sim.config.star_mass_solar as f32).sqrt();
+            let m_sqrt = (self.sim.host_mass_solar() as f32).sqrt();
+            let cb_min = if self.sim.config.star_architecture.is_circumbinary() {
+                (self.sim.config.binary_sep_au as f32 * 2.2).max(0.85)
+            } else {
+                0.0
+            };
             let star_min = match self.visual.scale_mode {
                 PlanetScaleMode::TrueScale => (0.55 * m_sqrt)
                     .clamp(0.25, 0.90)
-                    .max(star_r_f64 as f32 * 8.0),
+                    .max(star_r_f64 as f32 * 8.0)
+                    .max(cb_min * 0.65),
                 PlanetScaleMode::Adaptive => (1.15 * m_sqrt)
                     .clamp(0.45, 1.8)
-                    .max(star_r_f64 as f32 * 7.0),
+                    .max(star_r_f64 as f32 * 7.0)
+                    .max(cb_min),
             };
             (None, star_min)
         };
@@ -223,8 +229,7 @@ impl AccretoApp {
                 .sim
                 .star_visual_radius_for_mode(eye_dist, self.visual.scale_mode);
             let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
-                || b.synestia_ring_strength(self.sim.age_myr, self.sim.config.star_mass_solar)
-                    > 0.05;
+                || b.synestia_ring_strength(self.sim.age_myr, self.sim.host_mass_solar()) > 0.05;
             let disp_r = b.display_radius_for_view(
                 star_r,
                 has_r,
@@ -318,7 +323,21 @@ impl AccretoApp {
             CameraPreset::ObliqueDisk
         };
         self.camera
-            .apply_preset_for_star(preset, self.sim.config.star_mass_solar);
+            .apply_preset_for_star(preset, self.sim.host_mass_solar());
+        // Frame multi-star architectures cleanly on load while keeping gentle autopilot active:
+        // - Close circumbinary: zoom in closer so the orbiting twin stars & Artymowicz-Lubow cavity shine immediately.
+        // - Wide binary / Trinary: frame the outer companion star cleanly inside the initial vista.
+        if self.sim.config.star_architecture == StarArchitecture::CloseBinary {
+            self.camera.set_distance_keep_autopilot(16.5);
+        } else if self.sim.config.star_architecture.has_outer_companion() {
+            let sep = match self.sim.config.star_architecture {
+                StarArchitecture::WideBinary => self.sim.config.binary_sep_au,
+                StarArchitecture::Trinary => self.sim.config.outer_star_sep_au,
+                _ => 0.0,
+            } as f32;
+            let frame_d = (sep * 1.56).clamp(32.0, 52.0);
+            self.camera.pull_out_to_keep_autopilot(frame_d);
+        }
     }
 
     pub fn reset_view(&mut self) {
@@ -378,7 +397,41 @@ impl AccretoApp {
             self.renderer.particle_count(),
         );
         self.camera.clear_focus();
+        self.apply_default_scenario_view();
         self.config_json()
+    }
+
+    pub fn set_star_architecture(&mut self, arch_id: &str) -> String {
+        if let Some(arch) = StarArchitecture::from_str_id(arch_id) {
+            self.sim.config.star_architecture = arch;
+            self.sim.config.sanitize_multi_star();
+        }
+        self.config_json()
+    }
+
+    pub fn set_companion_mass(&mut self, mass_solar: f64) {
+        self.sim.config.companion_mass_solar = mass_solar.clamp(0.10, 1.50);
+    }
+
+    pub fn set_binary_sep(&mut self, sep_au: f64) {
+        let clamped = match self.sim.config.star_architecture {
+            StarArchitecture::WideBinary => sep_au.clamp(10.0, 36.0),
+            _ => sep_au.clamp(0.15, 0.65),
+        };
+        self.sim.config.binary_sep_au = clamped;
+    }
+
+    pub fn set_binary_ecc(&mut self, ecc: f64) {
+        self.sim.config.binary_ecc = ecc.clamp(0.0, 0.40);
+    }
+
+    pub fn set_outer_star_mass(&mut self, mass_solar: f64) {
+        self.sim.config.outer_star_mass_solar = mass_solar.clamp(0.10, 1.20);
+    }
+
+    pub fn set_outer_star_sep(&mut self, sep_au: f64) {
+        let min_sep = (self.sim.config.binary_sep_au * 28.0).max(16.0);
+        self.sim.config.outer_star_sep_au = sep_au.clamp(min_sep, 40.0);
     }
 
     pub fn set_star_mass(&mut self, mass_solar: f64) {
@@ -459,7 +512,20 @@ impl AccretoApp {
             self.sim.selected_body_id = None;
             self.camera.clear_focus();
             self.camera
-                .apply_preset_for_star(preset, self.sim.config.star_mass_solar);
+                .apply_preset_for_star(preset, self.sim.host_mass_solar());
+            if preset == CameraPreset::ObliqueDisk {
+                if self.sim.config.star_architecture == StarArchitecture::CloseBinary {
+                    self.camera.set_distance_keep_autopilot(16.5);
+                } else if self.sim.config.star_architecture.has_outer_companion() {
+                    let sep = match self.sim.config.star_architecture {
+                        StarArchitecture::WideBinary => self.sim.config.binary_sep_au,
+                        StarArchitecture::Trinary => self.sim.config.outer_star_sep_au,
+                        _ => 0.0,
+                    } as f32;
+                    self.camera
+                        .pull_out_to_keep_autopilot((sep * 1.56).clamp(32.0, 52.0));
+                }
+            }
         }
     }
 
@@ -502,8 +568,7 @@ impl AccretoApp {
         if let Some(b) = self.sim.body_by_id(id) {
             let pos = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
             let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
-                || b.synestia_ring_strength(self.sim.age_myr, self.sim.config.star_mass_solar)
-                    > 0.05;
+                || b.synestia_ring_strength(self.sim.age_myr, self.sim.host_mass_solar()) > 0.05;
             self.sim.selected_body_id = Some(id);
             let star_r = self
                 .sim
@@ -541,9 +606,10 @@ mod tests {
 
     #[test]
     fn gpu_buffer_structs_have_valid_alignment() {
+        assert_eq!(std::mem::size_of::<SceneUniforms>(), 352);
         assert_eq!(std::mem::size_of::<SceneUniforms>() % 16, 0);
         assert_eq!(std::mem::size_of::<GpuImpactBurst>(), 96);
-        assert_eq!(std::mem::size_of::<SimComputeUniforms>(), 448);
+        assert_eq!(std::mem::size_of::<SimComputeUniforms>(), 512);
         assert_eq!(std::mem::size_of::<SimComputeUniforms>() % 16, 0);
         assert_eq!(std::mem::size_of::<GpuGravBody>(), 32);
         assert_eq!(std::mem::size_of::<GpuGiantWake>(), 16);

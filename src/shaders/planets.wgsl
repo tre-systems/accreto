@@ -20,6 +20,10 @@ struct SceneUniforms {
     star_and_hz: vec4<f32>,
     // x = show_nebula, y = r_in_au, z = r_out_au, w = giant_wake_count
     flags: vec4<f32>,
+    // Up to 3 active stars (xyz = pos AU, w = visual radius; 0 if inactive)
+    star_pos_rad: array<vec4<f32>, 3>,
+    // Matching linear RGB + effective luminosity (xyz = RGB, w = lum; 0 if inactive)
+    star_col_lum: array<vec4<f32>, 3>,
 };
 
 struct GpuPlanet {
@@ -611,7 +615,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let hit_p = ro + rd * th_m;
         let n_geom_m = normalize(hit_p - center);
         var n = n_geom_m;
-        let light_dir = normalize(-hit_p);
         let view_dir = -rd;
         let ndotv = clamp(dot(n, view_dir), 0.0, 1.0);
         let fresnel = pow(1.0 - ndotv, 3.0);
@@ -679,27 +682,56 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             moon_rough = 0.95;
         }
 
-        // Exact per-pixel analytic eclipse shadow cast by host planet!
-        let dp_host = hit_p - host_center;
-        let along_p = dot(dp_host, light_dir);
-        var eclipse = 1.0;
-        if (along_p < 0.0) {
-            let perp_p = length(dp_host - light_dir * along_p) / host_rad;
-            eclipse = smoothstep(0.90, 1.10, perp_p);
+        // Multi-star eclipse & lighting for 3D orbiting moons (up to 3 stars!)
+        var m_tot_flux = 0.0;
+        for (var si = 0u; si < 3u; si = si + 1u) {
+            let sl = scene.star_col_lum[si].w;
+            if (sl > 1.0e-5) {
+                let d_s = scene.star_pos_rad[si].xyz - hit_p;
+                m_tot_flux += sl / max(dot(d_s, d_s), 0.0025);
+            }
         }
+        let m_inv_flux = 1.0 / max(m_tot_flux, 1.0e-6);
 
-        let ndotl = dot(n, light_dir);
-        let geom_horizon_m = smoothstep(-0.04, 0.08, dot(n_geom_m, light_dir));
-        let vdotl = dot(view_dir, light_dir);
-        let diff = regolith_diffuse(ndotl, ndotv, vdotl, moon_rough) * geom_horizon_m * eclipse;
-        let half_v = normalize(light_dir + view_dir);
-        let spec = pow(max(dot(n, half_v), 0.0), 46.0) * spec_s * max(ndotl, 0.0) * geom_horizon_m * eclipse;
-        let star_tint = mix(vec3<f32>(1.0), scene.star_color_rad.rgb, 0.42);
+        var m_diff_col = vec3<f32>(0.0);
+        var m_spec_col = vec3<f32>(0.0);
+        var m_atmo_acc = vec3<f32>(0.0);
+        var m_ecl_avg = 0.0;
+        for (var si = 0u; si < 3u; si = si + 1u) {
+            let sl = scene.star_col_lum[si].w;
+            if (sl <= 1.0e-5) {
+                continue;
+            }
+            let d_s = scene.star_pos_rad[si].xyz - hit_p;
+            let d_s2 = max(dot(d_s, d_s), 0.0025);
+            let l_dir = d_s * inverseSqrt(d_s2);
+            let w_s = (sl / d_s2) * m_inv_flux;
+            let s_tint = mix(vec3<f32>(1.0), scene.star_col_lum[si].rgb, 0.42);
+
+            let dp_host = hit_p - host_center;
+            let along_p = dot(dp_host, l_dir);
+            var eclipse = 1.0;
+            if (along_p < 0.0) {
+                let perp_p = length(dp_host - l_dir * along_p) / host_rad;
+                eclipse = smoothstep(0.90, 1.10, perp_p);
+            }
+            m_ecl_avg += eclipse * w_s;
+
+            let ndotl = dot(n, l_dir);
+            let geom_horizon_m = smoothstep(-0.04, 0.08, dot(n_geom_m, l_dir));
+            let vdotl = dot(view_dir, l_dir);
+            let diff = regolith_diffuse(ndotl, ndotv, vdotl, moon_rough) * geom_horizon_m * eclipse;
+            let half_v = normalize(l_dir + view_dir);
+            let spec = pow(max(dot(n, half_v), 0.0), 46.0) * spec_s * max(ndotl, 0.0) * geom_horizon_m * eclipse;
+            m_diff_col += s_tint * (diff * 1.10 * w_s);
+            m_spec_col += s_tint * (spec * w_s);
+            let m_backlit = pow(max(dot(l_dir, -view_dir), 0.0), 3.0) * 0.55;
+            m_atmo_acc += s_tint * ((0.14 + (0.86 * smoothstep(-0.2, 0.6, ndotl) + m_backlit) * eclipse) * w_s);
+        }
         // Subtle planetshine ambient + warm copper atmospheric-refraction lunar eclipse umbra!
-        let umbra_tint = mix(vec3<f32>(0.032, 0.010, 0.005), vec3<f32>(0.008), eclipse);
-        var m_col = albedo * (umbra_tint + star_tint * diff * 1.10) + star_tint * spec + emissive;
-        let m_backlit = pow(max(dot(light_dir, -view_dir), 0.0), 3.0) * 0.55;
-        m_col += atmo_col * fresnel * atmo_s * (0.14 + (0.86 * smoothstep(-0.2, 0.6, ndotl) + m_backlit) * eclipse);
+        let umbra_tint = mix(vec3<f32>(0.032, 0.010, 0.005), vec3<f32>(0.008), clamp(m_ecl_avg, 0.0, 1.0));
+        var m_col = albedo * (umbra_tint + m_diff_col) + m_spec_col + emissive;
+        m_col += atmo_col * fresnel * atmo_s * m_atmo_acc;
         let m_alpha = sphere_aa * moon_fade * m_solid;
         return vec4<f32>(m_col * m_alpha + m_glint, m_alpha);
     }
@@ -834,16 +866,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(accum, dust_alpha);
     }
 
-    // === CASE 1: CENTRAL PROTOSTAR / YOUNG SUN & PASSING FLYBY STAR (kind == 9) ===
+    // === CASE 1: CENTRAL PROTOSTAR(S), COMPANION STARS & PASSING FLYBY STAR (kind == 9) ===
     if (kind > 8.5) {
-        let is_flyby = selected > 0.5;
-        let star_rgb = select(scene.star_color_rad.rgb, body.comp.rgb, is_flyby);
-        let flare = select(1.0 + scene.star_and_hz.y * 0.45, 1.08, is_flyby);
+        let is_outer_or_flyby = selected > 0.5;
+        let star_rgb = body.comp.rgb;
+        let flare = select(1.0 + scene.star_and_hz.y * 0.45, 1.04, is_outer_or_flyby);
         let cam_dist_s = max(length(oc), 0.05);
 
         // Pure-additive radial corona + animated streamers + zoom-fading 4-point JWST/Hubble diffraction glints!
         // In True Scale mode, corona_rad preserves a sharp optical stellar PSF around the true physical photosphere.
-        let corona_rad = max(rad, cam_dist_s * 0.0052);
+        // Close-binary twins pass corona_tight < 1 in body.comp.w so both suns stay razor-crisp and resolved.
+        let corona_tight = clamp(body.comp.w, 0.25, 1.0);
+        let corona_rad = max(rad, cam_dist_s * 0.0052 * corona_tight);
         let r_corona = d_perp / corona_rad;
         let core_ratio = clamp(rad / corona_rad, 0.0, 1.0);
         let sx = dot(p_closest, scene.camera_right.xyz) / corona_rad;
@@ -854,14 +888,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let quad_fade = smoothstep(5.8, 2.2, r_corona) * quad_edge_fade;
         let r_edge_start = 0.86 * core_ratio;
         let core_boost = mix(1.95, 1.0, core_ratio);
+        let c_falloff = mix(1.55, 1.0, corona_tight);
+        let c_gain = mix(0.58, 1.0, corona_tight);
         // Delicate coronal magnetic streamers + subtle chromospheric red-gold prominence glow near limb
-        let corona_inner = exp(-max(r_corona - r_edge_start, 0.0) * 2.75) * 1.25 * core_boost * streamer * quad_edge_fade;
-        let corona_outer = exp(-max(r_corona - r_edge_start, 0.0) * 1.48) * (0.11 + 0.09 * gas) * quad_fade;
+        let corona_inner = exp(-max(r_corona - r_edge_start, 0.0) * 2.75 * c_falloff) * 1.25 * c_gain * core_boost * streamer * quad_edge_fade;
+        let corona_outer = exp(-max(r_corona - r_edge_start, 0.0) * 1.48 * c_falloff) * (0.11 + 0.09 * gas) * c_gain * quad_fade;
         let chromo_rim = exp(-pow((r_corona - 1.03) / 0.14, 2.0)) * core_ratio * 0.34 * quad_edge_fade;
         let spike_h = exp(-abs(sy) * 16.5) * exp(-abs(sx) * 0.55);
         let spike_v = exp(-abs(sx) * 16.5) * exp(-abs(sy) * 0.55);
         let spike_zoom_fade = smoothstep(0.18, 0.04, corona_rad / cam_dist_s);
-        let spike_mask = (spike_h + spike_v) * 0.30 * smoothstep(0.55 * core_ratio + 0.10, 1.4, r_corona) * quad_fade * spike_zoom_fade;
+        let spike_mask = (spike_h + spike_v) * 0.30 * c_gain * smoothstep(0.55 * core_ratio + 0.10, 1.4, r_corona) * quad_fade * spike_zoom_fade;
         // Subtle optical diffraction chromatic dispersion along telescope spider spikes
         let disp_w = clamp((r_corona - 1.1) * 0.32, 0.0, 1.0);
         let spike_tint = mix(star_rgb, star_rgb * vec3<f32>(1.12, 0.98, 0.90) + vec3<f32>(0.0, 0.04, 0.10) * sin(r_corona * 5.0), disp_w * 0.45);
@@ -897,9 +933,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             }
         }
 
-        // Edge-on HH 30 foreground midplane dark dust lane bisecting the protostar & inner corona!
+        // Edge-on HH 30 foreground midplane dark dust lane bisecting the central protostar(s) & inner corona!
         var dust_lane_t = 1.0;
-        if (!is_flyby && scene.flags.x > 0.5 && gas > 0.20) {
+        if (!is_outer_or_flyby && scene.flags.x > 0.5 && gas > 0.20) {
             let edge_on = smoothstep(0.18, 0.03, abs(rd.y)) * smoothstep(0.20, 0.65, gas);
             if (edge_on > 0.005) {
                 let y_band = abs(p_closest.y) / max(corona_rad * (0.28 + 0.24 * gas), 1e-4);
@@ -1021,6 +1057,25 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
+    // Precompute multi-star irradiance normalization & dominant star direction at planet center!
+    var p_tot_flux = 0.0;
+    var dom_flux = -1.0;
+    var dom_light_dir = safe_norm3(-center, vec3<f32>(1.0, 0.0, 0.0));
+    for (var si = 0u; si < 3u; si = si + 1u) {
+        let sl = scene.star_col_lum[si].w;
+        if (sl > 1.0e-5) {
+            let d_s = scene.star_pos_rad[si].xyz - center;
+            let d_s2 = max(dot(d_s, d_s), 0.004);
+            let fl = sl / d_s2;
+            p_tot_flux += fl;
+            if (fl > dom_flux) {
+                dom_flux = fl;
+                dom_light_dir = d_s * inverseSqrt(d_s2);
+            }
+        }
+    }
+    let p_inv_flux = 1.0 / max(p_tot_flux, 1.0e-6);
+
     // Analytic planetary ring / PDS 70c circumplanetary accretion sub-disk / molten post-impact synestia ring!
     var hit_ring = false;
     var t_ring = 1e9;
@@ -1042,20 +1097,37 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     hit_ring = true;
                     t_ring = tr;
 
-                    // Soft penumbral cylindrical shadow of planet cast across rings!
-                    let to_star = normalize(-center);
-                    let along = dot(rp, to_star);
-                    var shadow = 1.0;
-                    if (along < 0.0) {
-                        let perp = length(rp - to_star * along) / max(rad, 1e-5);
-                        shadow = smoothstep(0.88, 1.12, perp);
-                    }
-
-                    // Ring-local azimuth (eliminates polar distortion on tilted giants!) + grazing optical depth
+                    // Multi-star penumbral shadow + forward/back scatter sum across up to 3 stars!
                     let rp_loc = rotate_x(rp, -tilt);
                     let r_ang = atan2(rp_loc.z, rp_loc.x);
                     let slant_tau = 1.0 / clamp(abs(denom), 0.18, 1.0);
                     let tau_boost = clamp(0.75 + 0.25 * slant_tau, 1.0, 2.1);
+
+                    var shadow_avg = 0.0;
+                    var ring_lit_rgb = vec3<f32>(0.0);
+                    let prof_ring = cassini_ring_profile(r_ring, seed);
+                    for (var si = 0u; si < 3u; si = si + 1u) {
+                        let sl = scene.star_col_lum[si].w;
+                        if (sl <= 1.0e-5) {
+                            continue;
+                        }
+                        let d_s = scene.star_pos_rad[si].xyz - center;
+                        let d_s2 = max(dot(d_s, d_s), 0.004);
+                        let to_star = d_s * inverseSqrt(d_s2);
+                        let w_s = (sl / d_s2) * p_inv_flux;
+                        let along = dot(rp, to_star);
+                        var sh = 1.0;
+                        if (along < 0.0) {
+                            let perp = length(rp - to_star * along) / max(rad, 1e-5);
+                            sh = smoothstep(0.88, 1.12, perp);
+                        }
+                        shadow_avg += sh * w_s;
+                        let cos_ring = dot(-to_star, -rd);
+                        let back_surge = 0.62 + 0.56 * hg_phase(-cos_ring, 0.54);
+                        let fwd_glow = 0.72 * hg_phase(cos_ring, 0.52) * mix(1.35, 0.55, prof_ring.y);
+                        let s_tint = mix(vec3<f32>(1.0), scene.star_col_lum[si].rgb, 0.36);
+                        ring_lit_rgb += s_tint * (back_surge + fwd_glow) * (0.04 + 1.02 * sh) * w_s;
+                    }
 
                     if (is_synestia_ring) {
                         // Incandescent post-giant-impact Roche-limit molten silicate & vapor debris ring!
@@ -1071,34 +1143,27 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                             * smoothstep(2.68, 2.22, r_ring);
                         let roche_t = clamp(1.0 - (r_ring - 1.25) / 1.25, 0.0, 1.0);
                         let molten_col = impact_blackbody(0.22 + 0.64 * roche_t * (0.45 + 0.55 * syn_ridge));
-                        let dust_cool = vec3<f32>(0.55, 0.34, 0.22) * (0.25 + 0.75 * shadow);
+                        let dust_cool = vec3<f32>(0.55, 0.34, 0.22) * (0.25 + 0.75 * shadow_avg);
                         let syn_col = mix(dust_cool, molten_col, clamp(0.32 + 0.68 * roche_t, 0.0, 1.0));
                         let syn_raw = syn_fade * (0.40 + 0.75 * syn_ridge) * shear * abs_ring_s * 0.76 * tau_boost;
                         let syn_a = clamp(1.0 - exp(-syn_raw * 1.35), 0.0, 0.84);
                         ring_premul = vec4<f32>(syn_col * syn_a, syn_a * 0.45) * solid_blend;
                     } else {
                         // 1. Cassini-grade icy Saturnian rings (Epoch IV-V): shared aperiodic C/B/Cassini/A/Encke/Keeler/F profile
-                        let prof = cassini_ring_profile(r_ring, seed);
-                        let cos_ring = dot(normalize(center), -rd);
-                        // Physically realistic opposition backscatter surge + translucent backlit Mie forward-scatter!
-                        let back_surge = 0.62 + 0.56 * hg_phase(-cos_ring, 0.54);
-                        let fwd_glow = 0.72 * hg_phase(cos_ring, 0.52) * mix(1.35, 0.55, prof.y);
-                        let ring_scatter = back_surge + fwd_glow;
                         // Subtle Cassini color stratification: dusky C-ring -> warm golden-ivory B-ring -> cool slate A-ring
                         let c_tint = vec3<f32>(0.54, 0.50, 0.46);
                         let a_tint = vec3<f32>(0.76, 0.74, 0.68);
                         let b_tint = vec3<f32>(0.96, 0.87, 0.70);
                         let c_to_a = mix(c_tint, a_tint, smoothstep(1.42, 1.56, r_ring));
-                        let base_tint = mix(c_to_a, b_tint, prof.y);
+                        let base_tint = mix(c_to_a, b_tint, prof_ring.y);
                         let icy_tint = select(
                             base_tint,
                             vec3<f32>(0.58, 0.84, 1.00),
                             kind > 6.5 && kind < 7.5,
                         );
-                        let star_r_tint = mix(vec3<f32>(1.0), scene.star_color_rad.rgb, 0.35);
-                        let icy_tau = prof.x * abs_ring_s * 1.12 * tau_boost;
+                        let icy_tau = prof_ring.x * abs_ring_s * 1.12 * tau_boost;
                         let icy_alpha = clamp(1.0 - exp(-icy_tau), 0.0, 0.93);
-                        let icy_col = icy_tint * star_r_tint * ring_scatter * (0.04 + 1.02 * shadow);
+                        let icy_col = icy_tint * ring_lit_rgb;
 
                         // 2. Warm luminous spiral PDS 70c circumplanetary accretion sub-disk (Epoch II-III!)
                         let spiral = 0.58 + 0.42 * sin(r_ang * 2.0 + time * 1.4 - r_ring * 5.2 + seed * 9.0);
@@ -1106,7 +1171,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                             * smoothstep(3.05, 2.55, r_ring);
                         let inner_glow = smoothstep(2.1, 1.28, r_ring);
                         let cpd_col = mix(vec3<f32>(0.92, 0.46, 0.18), vec3<f32>(1.85, 1.08, 0.48), inner_glow)
-                            * spiral * (0.35 + 0.65 * shadow);
+                            * spiral * (0.35 + 0.65 * shadow_avg);
                         let cpd_alpha = clamp(cpd_fade * spiral * abs_ring_s * 0.58 * clamp(tau_boost, 1.0, 1.6), 0.0, 0.76);
 
                         let final_r_col = mix(icy_col, cpd_col, cpd_t);
@@ -1133,7 +1198,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let hp_tilt = rotate_x(hit_p - center, -tilt);
         let n_geom = normalize(rotate_x(vec3<f32>(hp_tilt.x, hp_tilt.y * inv_b_axis * inv_b_axis, hp_tilt.z), tilt));
         var n = n_geom;
-        let light_dir = normalize(-hit_p);
+        let light_dir = dom_light_dir;
         let view_dir = -rd;
         let ndotv = clamp(dot(n, view_dir), 0.0, 1.0);
         let fresnel = pow(1.0 - ndotv, 3.0);
@@ -1565,91 +1630,119 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             }
         }
 
-        // Exact analytic Cassini ring shadow cast onto planet clouds (shares cassini_ring_profile!)
-        var ring_shadow_on_planet = 1.0;
-        if (ring_s > 0.05) {
-            let ring_n_sh = normalize(rotate_x(vec3<f32>(0.0, 1.0, 0.0), tilt));
-            let d_l = dot(light_dir, ring_n_sh);
-            if (abs(d_l) > 1.0e-4) {
-                let tl = -dot(hit_p - center, ring_n_sh) / d_l;
-                if (tl > 0.0) {
-                    let r_hit = length((hit_p - center) + light_dir * tl) / max(rad, 1.0e-5);
-                    let cpd_sh = smoothstep(0.10, 0.36, gas);
-                    let r_out_sh = mix(2.45, 3.05, cpd_sh);
-                    if (r_hit > 1.24 && r_hit < r_out_sh) {
-                        let sh_prof = cassini_ring_profile(r_hit, seed);
-                        let cpd_tau = smoothstep(1.24, 1.45, r_hit) * smoothstep(r_out_sh, r_out_sh - 0.35, r_hit) * 0.65;
-                        let ring_tau = mix(sh_prof.x, cpd_tau, cpd_sh);
-                        ring_shadow_on_planet = 1.0 - clamp(ring_tau * ring_s * mix(0.84, 0.50, cpd_sh), 0.0, 0.86);
-                    }
-                }
-            }
-        }
-
-        let ndotl = dot(n, light_dir);
-        let ndotl_geom = dot(n_geom, light_dir);
-        // True geometric horizon self-shadowing prevents bumped crater rims from catching sunlight on the nightside!
-        let geom_horizon = smoothstep(-0.04, 0.08, ndotl_geom);
-        let vdotl = dot(view_dir, light_dir);
-        // Physically tailored C1-smooth planetary photometry (zero infinite-slope terminator cliff!):
-        // - Deep atmospheres (Gas/Ice Giants, Venus): smooth terminator + Cassini/Juno limb darkening
-        // - Airless / rocky worlds: Oren-Nayar / Lommel-Seeliger regolith (crisp terminator, bright limb)
-        // - Ocean worlds: atmospheric twilight wrap + smooth terrestrial shading
-        var diffuse = 0.0;
-        if (minnaert_k > 0.05) {
-            let wrap_l = clamp((ndotl_geom + 0.07) / 1.07, 0.0, 1.0);
-            let smooth_t = wrap_l * wrap_l * (3.0 - 2.0 * wrap_l);
-            let soft_l = mix(pow(wrap_l, 1.15), smooth_t, 0.35);
-            let limb_atten = mix(1.0, pow(max(ndotv, 0.08), 0.24), minnaert_k);
-            diffuse = soft_l * limb_atten * 1.14 * ring_shadow_on_planet;
-        } else if (surf_roughness > 0.45) {
-            let air_wrap = select(0.0, 0.035, atmo_strength > 0.20);
-            let nl_r = (ndotl + air_wrap) / (1.0 + air_wrap);
-            diffuse = regolith_diffuse(nl_r, ndotv, vdotl, surf_roughness) * geom_horizon * ring_shadow_on_planet;
-        } else {
-            let wrap_o = clamp((ndotl + 0.08) / 1.08, 0.0, 1.0);
-            diffuse = pow(wrap_o, 1.02) * smoothstep(-0.10, 0.06, ndotl_geom) * ring_shadow_on_planet;
-        }
-
-        // Deep Cassini nightsides in cleared systems + subtle nebular bounce light while embedded in gas!
+        // Multi-star illumination loop (up to 3 stars): separate Cassini ring shadows, spectral diffuse,
+        // twin GGX ocean sun-glints, Rayleigh aerial perspective, Fresnel day-rim, and dual colored sunsets!
         let r_body = length(center);
         let bounce_tint = mix(vec3<f32>(0.95, 0.58, 0.28), vec3<f32>(0.34, 0.58, 0.95), smoothstep(scene.time_and_disk.w * 0.7, scene.time_and_disk.w * 1.4, r_body));
         let ambient_vec = vec3<f32>(0.0042) + bounce_tint * (0.030 * gas);
+        let ring_n_sh = normalize(rotate_x(vec3<f32>(0.0, 1.0, 0.0), tilt));
+        let cpd_sh = smoothstep(0.10, 0.36, gas);
+        let r_out_sh = mix(2.45, 3.05, cpd_sh);
 
-        let half_v = normalize(light_dir + view_dir);
-        let ndoth = max(dot(n, half_v), 0.0);
-        let vdoth = max(dot(view_dir, half_v), 0.0);
-        let std_spec = pow(ndoth, 52.0) * spec_strength * max(ndotl, 0.0) * geom_horizon;
-        let ocean_spec = ocean_ggx_glint(ndoth, ndotv, max(ndotl, 0.0), vdoth) * ocean_glint_mask * geom_horizon * 1.15;
-        let spec = (std_spec + ocean_spec) * ring_shadow_on_planet;
-        let star_tint = mix(vec3<f32>(1.0), scene.star_color_rad.rgb, 0.42);
+        var diff_acc = vec3<f32>(0.0);
+        var spec_acc = vec3<f32>(0.0);
+        var rayleigh_acc = vec3<f32>(0.0);
+        var rayleigh_w_acc = 0.0;
+        var day_rim_acc = vec3<f32>(0.0);
+        var sunset_acc = vec3<f32>(0.0);
+        var lit_geom_max = 0.0;
 
-        // Beer-Lambert Rayleigh aerial perspective veil across sunlit limbs of atmospheric worlds
-        var lit_surface = albedo * (ambient_vec + star_tint * diffuse * 1.08);
-        if (rayleigh_veil > 0.01) {
-            let airmass = clamp(1.0 - exp(-rayleigh_veil * (1.0 / max(ndotv, 0.22) - 0.85)), 0.0, 0.58);
-            let sun_scatter = smoothstep(-0.14, 0.55, ndotl_geom) * ring_shadow_on_planet;
-            lit_surface = mix(lit_surface, atmo_col * star_tint * (0.65 + 0.35 * sun_scatter), airmass * sun_scatter * 0.62);
+        for (var si = 0u; si < 3u; si = si + 1u) {
+            let sl = scene.star_col_lum[si].w;
+            if (sl <= 1.0e-5) {
+                continue;
+            }
+            let d_s = scene.star_pos_rad[si].xyz - hit_p;
+            let d_s2 = max(dot(d_s, d_s), 0.004);
+            let l_dir = d_s * inverseSqrt(d_s2);
+            let w_s = (sl / d_s2) * p_inv_flux;
+            let s_tint = mix(vec3<f32>(1.0), scene.star_col_lum[si].rgb, 0.44);
+
+            // Exact analytic Cassini ring shadow cast onto planet clouds for star `si`!
+            var ring_shadow_i = 1.0;
+            if (ring_s > 0.05) {
+                let d_l = dot(l_dir, ring_n_sh);
+                if (abs(d_l) > 1.0e-4) {
+                    let tl = -dot(hit_p - center, ring_n_sh) / d_l;
+                    if (tl > 0.0) {
+                        let r_hit = length((hit_p - center) + l_dir * tl) / max(rad, 1.0e-5);
+                        if (r_hit > 1.24 && r_hit < r_out_sh) {
+                            let sh_prof = cassini_ring_profile(r_hit, seed);
+                            let cpd_tau = smoothstep(1.24, 1.45, r_hit) * smoothstep(r_out_sh, r_out_sh - 0.35, r_hit) * 0.65;
+                            let ring_tau = mix(sh_prof.x, cpd_tau, cpd_sh);
+                            ring_shadow_i = 1.0 - clamp(ring_tau * ring_s * mix(0.84, 0.50, cpd_sh), 0.0, 0.86);
+                        }
+                    }
+                }
+            }
+
+            let ndotl = dot(n, l_dir);
+            let ndotl_geom = dot(n_geom, l_dir);
+            lit_geom_max = max(lit_geom_max, clamp(ndotl_geom * 1.4 * w_s * 1.4, 0.0, 1.0));
+            let geom_horizon = smoothstep(-0.04, 0.08, ndotl_geom);
+            let vdotl = dot(view_dir, l_dir);
+
+            var diffuse = 0.0;
+            if (minnaert_k > 0.05) {
+                let wrap_l = clamp((ndotl_geom + 0.07) / 1.07, 0.0, 1.0);
+                let smooth_t = wrap_l * wrap_l * (3.0 - 2.0 * wrap_l);
+                let soft_l = mix(pow(wrap_l, 1.15), smooth_t, 0.35);
+                let limb_atten = mix(1.0, pow(max(ndotv, 0.08), 0.24), minnaert_k);
+                diffuse = soft_l * limb_atten * 1.14 * ring_shadow_i;
+            } else if (surf_roughness > 0.45) {
+                let air_wrap = select(0.0, 0.035, atmo_strength > 0.20);
+                let nl_r = (ndotl + air_wrap) / (1.0 + air_wrap);
+                diffuse = regolith_diffuse(nl_r, ndotv, vdotl, surf_roughness) * geom_horizon * ring_shadow_i;
+            } else {
+                let wrap_o = clamp((ndotl + 0.08) / 1.08, 0.0, 1.0);
+                diffuse = pow(wrap_o, 1.02) * smoothstep(-0.10, 0.06, ndotl_geom) * ring_shadow_i;
+            }
+
+            let half_v = normalize(l_dir + view_dir);
+            let ndoth = max(dot(n, half_v), 0.0);
+            let vdoth = max(dot(view_dir, half_v), 0.0);
+            let std_spec = pow(ndoth, 52.0) * spec_strength * max(ndotl, 0.0) * geom_horizon;
+            let ocean_spec = ocean_ggx_glint(ndoth, ndotv, max(ndotl, 0.0), vdoth) * ocean_glint_mask * geom_horizon * 1.15;
+            let spec = (std_spec + ocean_spec) * ring_shadow_i;
+
+            diff_acc += s_tint * (diffuse * 1.08 * w_s);
+            spec_acc += s_tint * (spec * w_s);
+
+            if (rayleigh_veil > 0.01) {
+                let sun_scatter = smoothstep(-0.14, 0.55, ndotl_geom) * ring_shadow_i;
+                rayleigh_acc += atmo_col * s_tint * (0.65 + 0.35 * sun_scatter) * (sun_scatter * w_s);
+                rayleigh_w_acc += sun_scatter * w_s;
+            }
+
+            let day_rim_i = 0.05 + 0.95 * smoothstep(-0.18, 0.58, ndotl_geom);
+            day_rim_acc += s_tint * (day_rim_i * w_s);
+
+            let twilight_band = exp(-pow((ndotl_geom + 0.01) / 0.13, 2.0)) * smoothstep(-0.16, 0.14, ndotl_geom) * has_sunset * ring_shadow_i;
+            let sunset_col = vec3<f32>(1.08, 0.38, 0.10) * mix(vec3<f32>(1.0), scene.star_col_lum[si].rgb, 0.35);
+            sunset_acc += sunset_col * (twilight_band * (fresnel * 0.48 + cloud_sunset_mask * 0.26) * w_s);
         }
 
-        var sphere_col = lit_surface + star_tint * spec + emissive;
+        // Beer-Lambert Rayleigh aerial perspective veil across sunlit limbs of atmospheric worlds
+        var lit_surface = albedo * (ambient_vec + diff_acc);
+        if (rayleigh_veil > 0.01 && rayleigh_w_acc > 1.0e-4) {
+            let airmass = clamp(1.0 - exp(-rayleigh_veil * (1.0 / max(ndotv, 0.22) - 0.85)), 0.0, 0.58);
+            let veil_blend = clamp(airmass * rayleigh_w_acc * 0.62, 0.0, 0.62);
+            lit_surface = mix(lit_surface, rayleigh_acc / max(rayleigh_w_acc, 1.0e-4), veil_blend);
+        }
+
+        var sphere_col = lit_surface + spec_acc + emissive;
         // Whispered ring-shine bounce light onto planet nightside (molten orange for synestia, subtle icy sheen!)
         if (abs_ring_s > 0.05) {
             let eq_w = 1.0 - abs(n_local.y) * 0.65;
-            let night_w = 1.0 - clamp(ndotl_geom * 1.4, 0.0, 1.0);
+            let night_w = 1.0 - clamp(lit_geom_max, 0.0, 1.0);
             if (is_synestia_ring) {
                 sphere_col += albedo * vec3<f32>(0.52, 0.15, 0.03) * abs_ring_s * eq_w * (0.35 + 0.65 * night_w);
             } else {
                 sphere_col += albedo * vec3<f32>(0.011, 0.010, 0.009) * ring_s * eq_w * night_w;
             }
         }
-        let day_rim = 0.05 + 0.95 * smoothstep(-0.18, 0.58, ndotl_geom);
-        sphere_col += atmo_col * fresnel * atmo_strength * day_rim;
-
-        // Warm Rayleigh sunset scattering right along the twilight terminator (and glowing amber cloud tops!)
-        let twilight_band = exp(-pow((ndotl_geom + 0.01) / 0.13, 2.0)) * smoothstep(-0.16, 0.14, ndotl_geom) * has_sunset * ring_shadow_on_planet;
-        let sunset_col = vec3<f32>(1.08, 0.38, 0.10);
-        sphere_col += sunset_col * twilight_band * (fresnel * 0.48 + cloud_sunset_mask * 0.26);
+        sphere_col += atmo_col * fresnel * atmo_strength * day_rim_acc;
+        sphere_col += sunset_acc;
 
         let s_alpha = ellip_aa * solid_blend;
         out = premul_over(vec4<f32>(sphere_col * s_alpha, s_alpha), out);
@@ -1662,24 +1755,36 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // Physical scale-height outer Rayleigh/Mie atmosphere hugging the exact oblate silhouette:
     // - Zero fake aura on airless Mercury!
-    // - Dramatic Cassini backlit forward-scattering crescent when looking toward the star!
+    // - Dramatic Cassini backlit forward-scattering crescent from EVERY active star!
     let outer_atmo = planet_outer_atmo(kind, h1, h2, iron_f, water_f, temp_k, excess_k);
     if (outer_atmo.w > 0.01 && solid_blend > 0.02) {
         let glow_k = clamp((excess_k - 380.0) / 1600.0, 0.0, 1.0);
         let limb_dir = safe_norm3(p_closest, vec3<f32>(1.0, 0.0, 0.0));
-        let sun_dir = safe_norm3(-center, vec3<f32>(1.0, 0.0, 0.0));
-        let backlit = pow(max(dot(sun_dir, rd), 0.0), 3.0);
-        let day_halo = mix(
-            0.03 + 0.97 * smoothstep(-0.20, 0.55, dot(limb_dir, sun_dir)) + backlit * 0.72,
-            1.0,
-            glow_k,
-        );
+        var halo_lit = vec3<f32>(0.0);
+        for (var si = 0u; si < 3u; si = si + 1u) {
+            let sl = scene.star_col_lum[si].w;
+            if (sl <= 1.0e-5) {
+                continue;
+            }
+            let d_s = scene.star_pos_rad[si].xyz - center;
+            let d_s2 = max(dot(d_s, d_s), 0.004);
+            let sun_dir = d_s * inverseSqrt(d_s2);
+            let w_s = (sl / d_s2) * p_inv_flux;
+            let backlit = pow(max(dot(sun_dir, rd), 0.0), 3.0);
+            let day_halo_i = mix(
+                0.03 + 0.97 * smoothstep(-0.20, 0.55, dot(limb_dir, sun_dir)) + backlit * 0.72,
+                1.0,
+                glow_k,
+            );
+            let s_tint = mix(vec3<f32>(1.0), scene.star_col_lum[si].rgb, 0.30);
+            halo_lit += s_tint * (day_halo_i * w_s);
+        }
         let scale_h = select(10.5, 6.2, glow_k > 0.25);
         let halo_edge_fade = smoothstep(1.62, 1.06, r_ellip) * quad_edge_fade;
         // Strictly outside solid silhouette (1.0 - ellip_aa) -> zero bowtie bleed across planet face!
-        let halo = exp(-max(r_ellip - 1.0, 0.0) * scale_h) * outer_atmo.w * 0.56 * day_halo * halo_edge_fade * (1.0 - ellip_aa) * solid_blend;
+        let halo = exp(-max(r_ellip - 1.0, 0.0) * scale_h) * outer_atmo.w * 0.56 * halo_edge_fade * (1.0 - ellip_aa) * solid_blend;
         if (halo > 0.003) {
-            out = vec4<f32>(out.rgb + outer_atmo.rgb * halo, out.a);
+            out = vec4<f32>(out.rgb + outer_atmo.rgb * halo_lit * halo, out.a);
         }
     }
 

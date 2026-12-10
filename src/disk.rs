@@ -44,12 +44,27 @@ pub struct DiskSample {
     pub eta: f64,
 }
 
+/// Optional multi-star tidal boundary configuration for `DiskGrid`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DiskBounds {
+    /// Artymowicz & Lubow (1994) circumbinary inner tidal cavity radius (AU), or `0.0` for single/S-type.
+    pub inner_cavity_au: f64,
+    /// Artymowicz & Lubow (1994) / Pichardo (2005) outer companion tidal truncation radius (AU), or `0.0` for untruncated.
+    pub outer_trunc_au: f64,
+    /// Optional combined effective luminosity (L_sun) of disk-hosting stars at t = 0 (`0.0` = single-star default).
+    pub initial_host_lum_solar: f64,
+}
+
 pub struct DiskGrid {
     pub r_in: f64,
     pub r_out: f64,
     pub ln_r_in: f64,
     pub ln_r_out: f64,
     pub d_ln_r: f64,
+    /// Active circumbinary inner cavity radius (AU), or 0.0 for single/S-type disks.
+    pub inner_cavity_au: f64,
+    /// Active outer companion tidal truncation radius (AU), or 0.0 if untruncated.
+    pub outer_trunc_au: f64,
 
     pub r: [f64; GRID_BINS],
     pub area: [f64; GRID_BINS],
@@ -95,9 +110,46 @@ impl DiskGrid {
         metallicity: f64,
         alpha_visc: f64,
     ) -> Self {
-        let m_star = star_mass_solar.clamp(0.09, 2.5);
-        let r_in = magnetospheric_cavity_au(m_star);
-        let r_out = (52.0 * m_star.sqrt()).clamp(12.0, 72.0);
+        Self::new_with_bounds(
+            star_mass_solar,
+            disk_mass_mmsn,
+            metallicity,
+            alpha_visc,
+            DiskBounds::default(),
+        )
+    }
+
+    pub fn new_with_bounds(
+        star_mass_solar: f64,
+        disk_mass_mmsn: f64,
+        metallicity: f64,
+        alpha_visc: f64,
+        bounds: DiskBounds,
+    ) -> Self {
+        let m_star = star_mass_solar.clamp(0.09, 3.5);
+        let r_mag = magnetospheric_cavity_au(m_star);
+        let inner_cavity_au = if bounds.inner_cavity_au > r_mag * 1.4 {
+            bounds.inner_cavity_au
+        } else {
+            0.0
+        };
+        let r_in = if inner_cavity_au > 0.0 {
+            (inner_cavity_au * 0.72).max(r_mag)
+        } else {
+            r_mag
+        };
+        let r_out_default = (52.0 * m_star.sqrt()).clamp(12.0, 72.0);
+        let outer_trunc_au =
+            if bounds.outer_trunc_au > r_in * 2.2 && bounds.outer_trunc_au < r_out_default * 0.85 {
+                bounds.outer_trunc_au
+            } else {
+                0.0
+            };
+        let r_out = if outer_trunc_au > 0.0 {
+            (outer_trunc_au * 2.4).clamp(12.0, r_out_default)
+        } else {
+            r_out_default
+        };
         let ln_r_in = r_in.ln();
         let ln_r_out = r_out.ln();
         let d_ln_r = (ln_r_out - ln_r_in) / (GRID_BINS - 1) as f64;
@@ -113,19 +165,44 @@ impl DiskGrid {
         }
 
         // Physical disk mass scaling (Pascucci et al. 2016: M_disk ~ 0.015 M_sun * mmsn * M_star^1.2)
-        let target_gas_me =
-            (0.015 / EARTH_MASS_IN_SOLAR) * disk_mass_mmsn.clamp(0.2, 4.0) * m_star.powf(1.2);
-        // Hendler et al. (2020) steeper outer cutoff scaling for low-mass/ultra-cool stars
-        let r_c = (24.0 * m_star.powf(0.60)).clamp(5.8, 38.0);
+        // When a wide companion tidally truncates the outer disk, retain realistic local surface density
+        // rather than cramming the entire untruncated outer mass budget inside r_trunc!
+        let r_c_default = (24.0 * m_star.powf(0.60)).clamp(5.8, 38.0);
+        let trunc_mass_frac = if outer_trunc_au > 0.0 {
+            (1.0 - (-outer_trunc_au / r_c_default).exp()).clamp(0.32, 1.0)
+        } else {
+            1.0
+        };
+        let target_gas_me = (0.015 / EARTH_MASS_IN_SOLAR)
+            * disk_mass_mmsn.clamp(0.2, 4.0)
+            * m_star.powf(1.2)
+            * trunc_mass_frac;
+        let r_c = if outer_trunc_au > 0.0 {
+            r_c_default.min(outer_trunc_au * 0.85)
+        } else {
+            r_c_default
+        };
 
         // Self-similar Lynden-Bell & Pringle surface density profile: Sigma ~ (r/r_c)^-1 * exp(-r/r_c)
-        // with smooth inner magnetospheric cavity roll-off near r_in.
+        // with smooth inner magnetospheric / Artymowicz-Lubow circumbinary cavity roll-off and
+        // optional wide-companion outer tidal truncation taper.
         let mut sigma_g = [0.0; GRID_BINS];
         let mut raw_mass = 0.0;
         for k in 0..GRID_BINS {
             let rk = r[k];
-            let cavity_taper = (1.0 - (r_in / rk).powf(3.0)).clamp(0.04, 1.0);
-            let prof = cavity_taper * (rk / r_c).powf(-1.0) * (-rk / r_c).exp();
+            let cavity_taper = if inner_cavity_au > 0.0 {
+                // Smooth Artymowicz-Lubow (1994) tidal cavity creating a real pressure-bump trap near r_cav
+                let cb = 1.0 / (1.0 + (inner_cavity_au / rk).powf(6.5));
+                cb.clamp(0.015, 1.0)
+            } else {
+                (1.0 - (r_in / rk).powf(3.0)).clamp(0.04, 1.0)
+            };
+            let outer_taper = if outer_trunc_au > 0.0 {
+                (-(rk / (outer_trunc_au * 1.08)).powf(4.5)).exp()
+            } else {
+                1.0
+            };
+            let prof = cavity_taper * outer_taper * (rk / r_c).powf(-1.0) * (-rk / r_c).exp();
             sigma_g[k] = prof;
             raw_mass += prof * area[k];
         }
@@ -144,6 +221,8 @@ impl DiskGrid {
             ln_r_in,
             ln_r_out,
             d_ln_r,
+            inner_cavity_au,
+            outer_trunc_au,
             r,
             area,
             sigma_g,
@@ -168,10 +247,18 @@ impl DiskGrid {
             alpha_gap: (alpha_visc * 3.5).clamp(1.0e-3, 5.0e-3),
         };
 
-        grid.sigma_ref_1au = grid
-            .sample_array(&grid.sigma_g, 1.0_f64.clamp(r_in, r_out))
-            .max(5.0);
-        grid.update_thermodynamics(m_star, 0.0, metallicity);
+        let ref_r = if inner_cavity_au > 0.0 {
+            (inner_cavity_au * 1.45).clamp(r_in, r_out)
+        } else {
+            1.0_f64.clamp(r_in, r_out)
+        };
+        grid.sigma_ref_1au = grid.sample_array(&grid.sigma_g, ref_r).max(5.0);
+        let init_lum = if bounds.initial_host_lum_solar > 0.0 {
+            bounds.initial_host_lum_solar
+        } else {
+            effective_luminosity(m_star, 0.0, 1.0)
+        };
+        grid.update_thermodynamics_with_lum(m_star, init_lum, metallicity);
 
         // Initialize conservative pebble surface density: solar Z_0 = 0.015 * metallicity,
         // with Hayashi water-ice condensation jump outside the 170 K water snow line!
@@ -389,11 +476,35 @@ impl DiskGrid {
         }
     }
 
-    /// Advance the coupled 1D gas + pebble disk by `dt_myr` Myr.
+    /// Advance the coupled 1D gas + pebble disk by `dt_myr` Myr (single-star luminosity).
     pub fn step(
         &mut self,
         dt_myr: f64,
         star_mass_solar: f64,
+        age_myr: f64,
+        metallicity: f64,
+        disk_lifetime_myr: f64,
+        perturbers: &[DiskPerturber],
+    ) {
+        let l_eff = effective_luminosity(star_mass_solar, age_myr, self.gas_fraction());
+        self.step_with_lum(
+            dt_myr,
+            star_mass_solar,
+            l_eff,
+            age_myr,
+            metallicity,
+            disk_lifetime_myr,
+            perturbers,
+        );
+    }
+
+    /// Advance the coupled 1D gas + pebble disk with explicit combined host luminosity `host_lum_solar`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_with_lum(
+        &mut self,
+        dt_myr: f64,
+        host_mass_solar: f64,
+        host_lum_solar: f64,
         age_myr: f64,
         metallicity: f64,
         disk_lifetime_myr: f64,
@@ -404,36 +515,40 @@ impl DiskGrid {
         }
 
         // 1. Update midplane thermodynamics T(r, t), H/r, and condensation fronts
-        self.update_thermodynamics(star_mass_solar, age_myr, metallicity);
+        self.update_thermodynamics_with_lum(host_mass_solar, host_lum_solar, metallicity);
 
         // 2. Recompute inverted O(N_giants * 128) Kanagawa planetary gaps
-        self.recompute_gaps(star_mass_solar, perturbers);
+        self.recompute_gaps(host_mass_solar, perturbers);
 
         // 3. Implicit Thomas tridiagonal viscous diffusion + inside-out photoevaporation for Sigma_g
         if self.total_gas_mass_me > 1e-4 {
             self.step_gas_viscous_and_photoevap(
                 dt_myr,
-                star_mass_solar,
+                host_mass_solar,
                 age_myr,
                 disk_lifetime_myr,
             );
         }
 
         // 4. Refresh effective gas, pressure gradient eta(r), and Birnstiel Stokes numbers
-        self.update_pressure_and_stokes(star_mass_solar);
+        self.update_pressure_and_stokes(host_mass_solar);
 
         // 5. Conservative 1D upwind pebble drift + snow-line / silicate-front sublimation + pebble growth front
         if self.total_pebble_mass_me > 1e-6 && self.gas_fraction() > 0.004 {
-            self.step_pebbles_upwind(dt_myr, star_mass_solar, age_myr);
+            self.step_pebbles_upwind(dt_myr, host_mass_solar, age_myr);
         }
 
         // 6. Pack precomputed [sigma_eff_norm, pressure_rim, eta, gap_factor] for GPU shaders
         self.pack_gpu_bins();
     }
 
-    fn update_thermodynamics(&mut self, star_mass_solar: f64, age_myr: f64, metallicity: f64) {
-        let gas_frac = self.gas_fraction();
-        let l_eff = effective_luminosity(star_mass_solar, age_myr, gas_frac);
+    fn update_thermodynamics_with_lum(
+        &mut self,
+        star_mass_solar: f64,
+        host_lum_solar: f64,
+        metallicity: f64,
+    ) {
+        let l_eff = host_lum_solar.max(1e-4);
         let kappa_r = 0.85 * metallicity.clamp(0.2, 3.0).sqrt();
         let m_star = star_mass_solar.max(0.1);
 
@@ -634,7 +749,23 @@ impl DiskGrid {
                 (0.75 / tau) * (rk / clear_front).powf(-1.2)
             };
             let pe_decay = (-pe_profile * uv_switch * dt_myr).exp();
-            self.sigma_g[k] *= global_drain * pe_decay;
+            // Ongoing Artymowicz-Lubow (1994) binary tidal clearing maintains inner circumbinary cavity
+            // & outer wide-companion tidal truncation against viscous spreading!
+            let cb_tidal = if self.inner_cavity_au > 0.0 && rk < self.inner_cavity_au * 1.05 {
+                let depth = ((self.inner_cavity_au * 1.05 - rk) / (self.inner_cavity_au * 0.45))
+                    .clamp(0.0, 2.0);
+                (-3.8 * depth * depth * dt_myr).exp()
+            } else {
+                1.0
+            };
+            let out_tidal = if self.outer_trunc_au > 0.0 && rk > self.outer_trunc_au * 0.98 {
+                let excess = ((rk - self.outer_trunc_au * 0.98) / (self.outer_trunc_au * 0.35))
+                    .clamp(0.0, 3.0);
+                (-4.2 * excess * excess * dt_myr).exp()
+            } else {
+                1.0
+            };
+            self.sigma_g[k] *= global_drain * pe_decay * cb_tidal * out_tidal;
             if self.sigma_g[k] < 1e-6 {
                 self.sigma_g[k] = 0.0;
             }
@@ -802,8 +933,16 @@ impl DiskGrid {
             // Sharp ALMA pressure-bump rim highlight right outside/inside carved gaps + pebble pileup
             let gap_edge = ((g_curr - g_in).max(0.0) + (g_curr - g_out).max(0.0)) as f32;
             let peb_pile = ((self.sigma_p[k] / (ref_s * 0.015)).clamp(0.0, 4.0) * 0.25) as f32;
+            // Subtle warm ALMA dust-pileup glow along a circumbinary cavity edge (GG Tau / GW Ori ring!)
+            let cb_rim = if self.inner_cavity_au > 0.0 {
+                let dr = (self.r[k] - self.inner_cavity_au * 1.18) / (self.inner_cavity_au * 0.26);
+                (0.55 * (-0.5 * dr * dr).exp()) as f32
+            } else {
+                0.0
+            };
             let pressure_rim =
-                (gap_edge * 2.5 + peb_pile * (1.0 - g_in.min(g_out) as f32)).clamp(0.0, 2.0);
+                (gap_edge * 2.5 + peb_pile * (1.0 - g_in.min(g_out) as f32) + cb_rim)
+                    .clamp(0.0, 2.0);
             self.gpu_bins[k] = [sigma_norm, pressure_rim, self.eta[k] as f32, g_curr as f32];
         }
     }
@@ -886,6 +1025,48 @@ mod tests {
         assert!(
             disk.total_pebble_mass_me < peb_before,
             "sublimation + inner drift must reduce pebble mass conservatively"
+        );
+    }
+
+    #[test]
+    fn circumbinary_cavity_creates_pressure_bump_and_outer_truncation_clears_rim() {
+        let cb_disk = DiskGrid::new_with_bounds(
+            1.42,
+            1.5,
+            1.25,
+            4.0e-4,
+            DiskBounds {
+                inner_cavity_au: 0.90,
+                outer_trunc_au: 0.0,
+                initial_host_lum_solar: 1.5,
+            },
+        );
+        // Inside the Artymowicz-Lubow cavity edge, pressure rises outward -> eta < 0 (parking trap!)
+        let mut min_eta_cav = f64::INFINITY;
+        for r_test in [0.75, 0.85, 0.95, 1.05] {
+            min_eta_cav = min_eta_cav.min(cb_disk.sample_eta(r_test));
+        }
+        assert!(
+            min_eta_cav < -0.001,
+            "circumbinary cavity edge must produce a negative-eta pressure trap, got {min_eta_cav}"
+        );
+
+        let wb_disk = DiskGrid::new_with_bounds(
+            1.05,
+            1.35,
+            1.25,
+            4.0e-4,
+            DiskBounds {
+                inner_cavity_au: 0.0,
+                outer_trunc_au: 6.2,
+                initial_host_lum_solar: 0.0,
+            },
+        );
+        let sigma_inner = wb_disk.sample_sigma_g(1.5);
+        let sigma_outside = wb_disk.sample_sigma_g(11.0);
+        assert!(
+            sigma_outside < sigma_inner * 0.01,
+            "wide binary outer tidal truncation must clear outer gas disk: inner={sigma_inner:.2}, outside={sigma_outside:.4}"
         );
     }
 }

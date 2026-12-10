@@ -863,6 +863,7 @@ fn main() {
             migration_strength: 1.0,
             alpha_visc,
             seed: 9_000_000 + (i as u64) * 104_729,
+            ..SimConfig::default()
         };
         jobs_exp2.push((cfg, exp2_myr, 2.0));
     }

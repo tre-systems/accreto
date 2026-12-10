@@ -33,8 +33,20 @@ const INFO = {
     'Gently orbits and breathes the camera so the formation plays like a living film. Dragging, pinching, or scrolling hands control straight back.',
   'view-select':
     'Smooth camera viewpoints across the disk, inner terrestrial zone, edge-on dust lane, and outer ice giants.',
+  'star-arch-select':
+    'Stellar hierarchy topology: Single Star, Close Circumbinary Pair (P-type disk with Artymowicz–Lubow inner cavity), Wide Binary (S-type disk tidally truncated by Star B), or Hierarchical Trinary (tight inner pair + wide Star C). Click Apply (Same Seed) to rebuild.',
   'star-mass-slider':
-    'Central protostar mass (0.10–2.00 M☉). Higher mass increases luminosity, pushing the water snow line and Kopparapu habitable zone outward.',
+    'Primary protostar (Star A) mass (0.10–2.00 M☉). Higher mass increases luminosity, pushing the water snow line and Kopparapu habitable zone outward.',
+  'comp-mass-slider':
+    'Secondary star (Star B) mass (0.10–1.50 M☉). Adds combined luminosity in close binaries and strengthens outer tidal truncation in wide binaries.',
+  'binary-sep-slider':
+    'Binary semi-major axis: 0.15–0.65 AU sets the inner pair and circumbinary cavity width (P-type); 10–36 AU sets Star B’s orbit and outer disk truncation (S-type).',
+  'binary-ecc-slider':
+    'Binary orbital eccentricity (0.00–0.40). Higher eccentricity widens the Holman–Wiegert unstable zone and carves deeper tidal cavities.',
+  'outer-mass-slider':
+    'Outer third star (Star C) mass (0.10–1.20 M☉) patrolling the perimeter of a hierarchical trinary system.',
+  'outer-sep-slider':
+    'Outer third star (Star C) semi-major axis (16–40 AU). Enforces hierarchical stability and tidally truncates the outer circumbinary disk.',
   'disk-mass-slider':
     'Initial protoplanetary gas and solid disk budget relative to the Minimum Mass Solar Nebula (0.3–3.0× MMSN). Click Apply (Same Seed) to restart with the new nebula.',
   'metallicity-slider':
@@ -203,8 +215,33 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   // eliminates the empty dead zone next to the star while keeping the logarithmic ruler
   // rock-steady (zero jitter or illusory planet motion from continuous auto-zooming!).
   const lineupAxisProfile = (tel) => {
-    const mStar = tel.star_mass_solar || 1.0;
+    const mStar = tel.host_mass_solar || tel.star_mass_solar || 1.0;
     const scenario = tel.scenario || '';
+    const arch = tel.star_architecture || 'single';
+    if (arch === 'close-binary' || scenario === 'circumbinary') {
+      return {
+        initMin: 0.4,
+        initMax: 36.0,
+        innerRungs: [0.4, 0.2, 0.08],
+        outerRungs: [36.0, 65.0, 110.0],
+      };
+    }
+    if (arch === 'trinary' || scenario === 'hierarchical-trinary') {
+      return {
+        initMin: 0.36,
+        initMax: 36.0,
+        innerRungs: [0.36, 0.18, 0.08],
+        outerRungs: [36.0, 65.0, 110.0],
+      };
+    }
+    if (arch === 'wide-binary' || scenario === 'wide-binary') {
+      return {
+        initMin: 0.16,
+        initMax: 36.0,
+        innerRungs: [0.16, 0.08, 0.035],
+        outerRungs: [36.0, 65.0, 110.0],
+      };
+    }
     if (mStar < 0.2) {
       return {
         initMin: 0.018,
@@ -276,6 +313,14 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       if (a > 0 && Number.isFinite(a)) {
         if (a < minMajor) minMajor = a;
         if (a > maxMajor) maxMajor = a;
+      }
+    }
+
+    // Ensure any wide bound companion star (Star B / Star C) fits cleanly inside the right rim
+    for (const st of tel.stars || []) {
+      if (st.role === 'outer-companion') {
+        const sa = st.orbit_au || st.dist_au || 0;
+        if (sa > maxMajor) maxMajor = sa;
       }
     }
 
@@ -354,11 +399,11 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     ro.observe(canvasEl);
   }
 
-  // Offscreen static backdrop cache (nebula wash + micro-starfield + host stellar limb)
+  // Offscreen static backdrop cache (nebula wash + micro-starfield + host single/twin stellar limb)
   let bgCanvas = null;
   let bgCacheKey = '';
-  const ensureBackdropCache = (W, H, dpr, compact, padL, cy, starPal) => {
-    const key = `${W}x${H}@${dpr}:${compact ? 1 : 0}:${starPal.mid}`;
+  const ensureBackdropCache = (W, H, dpr, compact, padL, cy, starPal, compPal = null, compRatio = 0.65) => {
+    const key = `${W}x${H}@${dpr}:${compact ? 1 : 0}:${starPal.mid}:${compPal ? compPal.mid : ''}:${compRatio.toFixed(2)}`;
     if (bgCanvas && bgCacheKey === key) return bgCanvas;
     bgCacheKey = key;
     if (!bgCanvas) bgCanvas = document.createElement('canvas');
@@ -389,27 +434,91 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       bc.fill();
     }
 
-    // Glowing Host Stellar Limb on Far Left Edge
-    const starR = H * 0.92;
-    const starCx = -starR * 0.78 + (compact ? 12 : 18);
-    const coronaGrad = bc.createRadialGradient(starCx, cy, starR * 0.82, starCx, cy, starR * 1.48);
+    // Glowing Host Stellar Limb on Far Left Edge (single sun OR paired circumbinary twin suns!)
+    const starR = H * (compPal ? 0.80 : 0.92);
+    const starCx = -starR * 0.78 + (compact ? 11 : 17);
+    const starCy = compPal ? cy + H * 0.12 : cy;
+    const coronaGrad = bc.createRadialGradient(starCx, starCy, starR * 0.82, starCx, starCy, starR * 1.48);
     coronaGrad.addColorStop(0.0, starPal.corona);
     coronaGrad.addColorStop(0.55, 'rgba(255, 160, 60, 0.08)');
     coronaGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
     bc.fillStyle = coronaGrad;
-    bc.fillRect(0, 0, padL + 70, H);
+    bc.fillRect(0, 0, padL + 74, H);
 
-    const discGrad = bc.createRadialGradient(starCx - starR * 0.1, cy, starR * 0.15, starCx, cy, starR);
+    const discGrad = bc.createRadialGradient(starCx - starR * 0.1, starCy, starR * 0.15, starCx, starCy, starR);
     discGrad.addColorStop(0.0, starPal.core);
     discGrad.addColorStop(0.72, starPal.mid);
     discGrad.addColorStop(0.95, starPal.limb);
     discGrad.addColorStop(1.0, 'rgba(255, 130, 30, 0)');
     bc.fillStyle = discGrad;
     bc.beginPath();
-    bc.arc(starCx, cy, starR, 0, Math.PI * 2);
+    bc.arc(starCx, starCy, starR, 0, Math.PI * 2);
     bc.fill();
 
+    // Paired inner circumbinary companion orb tucked neatly along the upper-right corona!
+    if (compPal) {
+      const cR = Math.max(compact ? 7 : 9, Math.min(compact ? 12 : 16, H * (0.12 + 0.08 * compRatio)));
+      const cX = compact ? 22 : 30;
+      const cY = Math.max(cR + 4, cy - H * 0.19);
+      const cHalo = bc.createRadialGradient(cX, cY, cR * 0.4, cX, cY, cR * 2.5);
+      cHalo.addColorStop(0.0, compPal.corona);
+      cHalo.addColorStop(0.6, 'rgba(255, 120, 48, 0.10)');
+      cHalo.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+      bc.fillStyle = cHalo;
+      bc.beginPath();
+      bc.arc(cX, cY, cR * 2.5, 0, Math.PI * 2);
+      bc.fill();
+
+      const cDisc = bc.createRadialGradient(cX - cR * 0.2, cY - cR * 0.15, cR * 0.12, cX, cY, cR);
+      cDisc.addColorStop(0.0, compPal.core);
+      cDisc.addColorStop(0.68, compPal.mid);
+      cDisc.addColorStop(0.96, compPal.limb);
+      cDisc.addColorStop(1.0, 'rgba(255, 100, 30, 0)');
+      bc.fillStyle = cDisc;
+      bc.beginPath();
+      bc.arc(cX, cY, cR, 0, Math.PI * 2);
+      bc.fill();
+    }
+
     return bgCanvas;
+  };
+
+  /** Draw a glowing outer companion star marker (Wide Binary Star B / Trinary Star C) on the AU axis. */
+  const drawCompanionStarOn = (c, x, y, r, pal, isHovered = false) => {
+    c.save();
+    const haloR = r * (isHovered ? 3.8 : 3.2);
+    const halo = c.createRadialGradient(x, y, r * 0.3, x, y, haloR);
+    halo.addColorStop(0.0, pal.corona);
+    halo.addColorStop(0.45, pal.wash);
+    halo.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    c.fillStyle = halo;
+    c.beginPath();
+    c.arc(x, y, haloR, 0, Math.PI * 2);
+    c.fill();
+
+    // Crisp 4-point JWST-style diffraction spikes
+    const arm = r * (isHovered ? 3.1 : 2.5);
+    c.strokeStyle = pal.core;
+    c.globalAlpha = isHovered ? 0.78 : 0.56;
+    c.lineWidth = Math.max(0.9, r * 0.14);
+    c.beginPath();
+    c.moveTo(x - arm, y);
+    c.lineTo(x + arm, y);
+    c.moveTo(x, y - arm * 0.85);
+    c.lineTo(x, y + arm * 0.85);
+    c.stroke();
+    c.globalAlpha = 1;
+
+    const disc = c.createRadialGradient(x - r * 0.18, y - r * 0.15, r * 0.1, x, y, r);
+    disc.addColorStop(0.0, pal.core);
+    disc.addColorStop(0.66, pal.mid);
+    disc.addColorStop(0.96, pal.limb);
+    disc.addColorStop(1.0, 'rgba(255, 140, 40, 0)');
+    c.fillStyle = disc;
+    c.beginPath();
+    c.arc(x, y, r, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
   };
 
   const drawRingHalf = (c, x, y, rx, ry, tilt, isFront, ringStyle, seed) => {
@@ -895,6 +1004,21 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         frag.append(moonsEl);
       }
       tooltipEl.replaceChildren(frag);
+    } else if (target.type === 'star') {
+      const st = target.star;
+      const metaText = `Companion Star · ${formatAuLabel(st.orbit_au || st.dist_au)} · ${st.mass_solar.toFixed(2)} M☉ (${Math.round(st.temp_k)} K)`;
+      const key = `s:${st.id}:${st.label}:${metaText}`;
+      if (key === lastTooltipKey) return;
+      lastTooltipKey = key;
+      const frag = document.createDocumentFragment();
+      const titleEl = document.createElement('span');
+      titleEl.className = 'tt-title';
+      titleEl.textContent = st.label;
+      const metaEl = document.createElement('span');
+      metaEl.className = 'tt-meta';
+      metaEl.textContent = metaText;
+      frag.append(titleEl, metaEl);
+      tooltipEl.replaceChildren(frag);
     } else {
       const belt = target.belt;
       const metaText = `${formatAuLabel(belt.inner_au)} – ${formatAuLabel(belt.outer_au)} · ${belt.count} minor bodies`;
@@ -981,7 +1105,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     const cy = Math.round(H * 0.43);
     const axisY = H - (compact ? 13 : 15);
 
-    const boundsKey = `${tel.scenario || ''}:${tel.seed_str || ''}`;
+    const boundsKey = `${tel.scenario || ''}:${tel.star_architecture || 'single'}:${tel.seed_str || ''}`;
     const resetBounds =
       lockedMin === null ||
       boundsKey !== lastBoundsKey ||
@@ -1027,16 +1151,52 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       return padL + ((Math.log10(clamped) - logMin) / (logMax - logMin)) * plotW;
     };
 
-    const starPal = starPaletteForTemp(tel.star_temp_k || 5780);
+    const stars = tel.stars || [];
+    const starA = stars[0];
+    const innerComp = stars.find((s) => s.role === 'inner-companion') || null;
+    const outerStars = stars.filter((s) => s.role === 'outer-companion');
+    const starPal = starPaletteForTemp(starA?.temp_k || tel.star_temp_k || 5780);
+    const compPal = innerComp ? starPaletteForTemp(innerComp.temp_k || 3600) : null;
+    const compRatio =
+      innerComp && starA ? Math.pow(Math.max(0.1, innerComp.mass_solar / Math.max(0.1, starA.mass_solar)), 0.38) : 0.65;
 
-    // 1. Blit cached cosmic nebula wash + micro-starfield + glowing host stellar limb
-    const cachedBg = ensureBackdropCache(W, H, dpr, compact, padL, cy, starPal);
+    // 1. Blit cached cosmic nebula wash + micro-starfield + glowing host single/twin stellar limb
+    const cachedBg = ensureBackdropCache(W, H, dpr, compact, padL, cy, starPal, compPal, compRatio);
     if (cachedBg) {
       ctx.drawImage(cachedBg, 0, 0, W, H);
     }
 
-    // 2. Habitable Zone emerald shimmer + Water Snow Line frost hairline
+    // 2. Circumbinary Cavity, Habitable Zone emerald shimmer & Water Snow Line frost hairline
     const occupiedTopLabels = [];
+    if (tel.inner_cavity_au > aMin * 1.05 && tel.inner_cavity_au < aMax * 0.6) {
+      const cxCav = toX(tel.inner_cavity_au);
+      const cavW = Math.max(0, cxCav - (padL - 8));
+      if (cavW > 6) {
+        const cavGrad = ctx.createLinearGradient(padL - 8, 0, cxCav, 0);
+        cavGrad.addColorStop(0.0, 'rgba(255, 178, 92, 0.12)');
+        cavGrad.addColorStop(1.0, 'rgba(255, 152, 68, 0.03)');
+        ctx.fillStyle = cavGrad;
+        ctx.fillRect(padL - 8, 0, cavW, axisY);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 186, 108, 0.34)';
+        ctx.setLineDash([2, 3]);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cxCav, 14);
+        ctx.lineTo(cxCav, axisY);
+        ctx.stroke();
+        ctx.restore();
+        if (cavW >= 32) {
+          const lx = padL - 8 + cavW * 0.5;
+          occupiedTopLabels.push({ x: lx, hw: 18 });
+          ctx.font = '600 8px -apple-system, BlinkMacSystemFont, sans-serif';
+          ctx.fillStyle = 'rgba(255, 198, 128, 0.62)';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillText('Cavity', lx, 4);
+        }
+      }
+    }
     if (tel.hz_inner_au > 0 && tel.hz_outer_au > tel.hz_inner_au) {
       const hx0 = toX(tel.hz_inner_au);
       const hx1 = toX(tel.hz_outer_au);
@@ -1080,12 +1240,16 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       ctx.restore();
     }
 
-    // 2.5. Early-Epoch Protoplanetary Gas & Pebble Nebula Band (fades naturally as disk clears!)
+    // 2.5. Early-Epoch Protoplanetary Gas & Pebble Nebula Band (respects binary cavity & outer truncation!)
     const gasFrac = Math.max(0, Math.min(1, tel.gas_fraction || 0));
     if (gasFrac > 0.02) {
       const nebAlpha = Math.pow(gasFrac, 0.72);
-      const nebX0 = Math.max(padL - 10, toX(aMin * 1.05));
-      const nebX1 = W - padR + 6;
+      const nebInnerA = tel.inner_cavity_au > 0 ? Math.max(aMin * 1.05, tel.inner_cavity_au * 0.96) : aMin * 1.05;
+      const nebX0 = Math.max(padL - 10, toX(nebInnerA));
+      const nebX1 =
+        tel.outer_trunc_au > 0
+          ? Math.min(W - padR + 6, toX(tel.outer_trunc_au * 1.15))
+          : W - padR + 6;
       const nebW = Math.max(20, nebX1 - nebX0);
       const snowNorm = Math.max(
         0.08,
@@ -1492,6 +1656,58 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       }
     }
 
+    // 6.5. Wide Outer Companion Star(s) on the AU Axis (Wide Binary Star B / Trinary Star C)
+    for (const st of outerStars) {
+      const sa = st.orbit_au || st.dist_au || 0;
+      if (sa <= aMin || sa > aMax * 1.02) continue;
+      const sx = Math.max(padL + 10, Math.min(W - padR - 8, toX(sa)));
+      const sr = Math.max(5.5, Math.min(10.5, 5.8 + 4.2 * Math.pow(st.mass_solar || 0.7, 0.45))) * scale;
+      const stPal = starPaletteForTemp(st.temp_k || 4800);
+      const isStarHover = hoveredTarget && hoveredTarget.type === 'star' && hoveredTarget.star.id === st.id;
+
+      ctx.save();
+      ctx.strokeStyle = isStarHover ? 'rgba(255, 224, 152, 0.85)' : 'rgba(255, 204, 128, 0.36)';
+      ctx.setLineDash([2, 2.5]);
+      ctx.lineWidth = isStarHover ? 1.2 : 0.9;
+      ctx.beginPath();
+      ctx.moveTo(sx, cy + sr + 3);
+      ctx.lineTo(sx, axisY - 1);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      drawCompanionStarOn(ctx, sx, cy, sr, stPal, isStarHover);
+
+      // Top label ("Star B" / "Star C") + bottom AU label
+      const topHw = st.label.length * 3.0 + 6;
+      if (!occupiedTopLabels.some((l) => Math.abs(l.x - sx) < l.hw + topHw)) {
+        occupiedTopLabels.push({ x: sx, hw: topHw });
+        ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.fillStyle = isStarHover ? '#fff6dc' : 'rgba(255, 218, 154, 0.86)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText(st.label, sx, 4);
+      }
+      const distText = `${formatAuShort(sa)} AU`;
+      const estW = distText.length * 5.2 + 8;
+      if (!occupiedLabels.some((l) => Math.abs(l.x - sx) < (l.w + estW) * 0.5)) {
+        occupiedLabels.push({ x: sx, w: estW });
+        ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.fillStyle = isStarHover ? '#fff6dc' : 'rgba(255, 214, 146, 0.86)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(distText, sx, axisY - 2);
+      }
+
+      hitTargets.push({
+        type: 'star',
+        x: sx,
+        y: cy,
+        r: Math.max(13, sr + 6),
+        star: st,
+      });
+    }
+
     // Keep planetTargets strictly sorted left-to-right for intuitive ArrowLeft / ArrowRight navigation!
     planetTargets.sort((a, b) => a.x - b.x);
 
@@ -1631,6 +1847,11 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       if (hoveredTarget.type === 'planet') {
         const match = planetTargets.find((p) => p.id === hoveredTarget.id);
         hoveredTarget = match || null;
+      } else if (hoveredTarget.type === 'star') {
+        const match = hitTargets.find(
+          (t) => t.type === 'star' && t.star.id === hoveredTarget.star.id,
+        );
+        hoveredTarget = match || null;
       } else {
         const match = hitTargets.find(
           (t) => t.type === 'belt' && t.belt.label === hoveredTarget.belt.label,
@@ -1642,7 +1863,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   };
 
   const hitTest = (mx, my) => {
-    // Prioritize major planets over tiny condensing protoplanets, and planets over belts!
+    // Prioritize major planets over tiny condensing protoplanets, companion stars, and belts!
     let bestMajor = null;
     let bestMajorD2 = Infinity;
     let bestProto = null;
@@ -1662,6 +1883,12 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     if (bestMajor) return bestMajor;
     if (bestProto) return bestProto;
     for (const t of hitTargets) {
+      if (t.type === 'star') {
+        const d2 = (mx - t.x) ** 2 + (my - t.y) ** 2;
+        if (d2 <= t.r * t.r) return t;
+      }
+    }
+    for (const t of hitTargets) {
       if (t.type === 'belt' && mx >= t.x0 && mx <= t.x1) {
         return t;
       }
@@ -1674,6 +1901,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     const changed =
       (hit?.type !== hoveredTarget?.type) ||
       (hit?.type === 'planet' && hit.id !== hoveredTarget?.id) ||
+      (hit?.type === 'star' && hit.star.id !== hoveredTarget?.star?.id) ||
       (hit?.type === 'belt' && hit.belt.label !== hoveredTarget?.belt?.label);
     hoveredTarget = hit;
     canvasEl.classList.toggle('is-hovering', hit?.type === 'planet');
@@ -1758,7 +1986,12 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       return Promise.resolve(false);
     }
 
-    const starPal = starPaletteForTemp(tel.star_temp_k || 5780);
+    const pStars = tel.stars || [];
+    const pStarA = pStars[0];
+    const pInnerComp = pStars.find((s) => s.role === 'inner-companion') || null;
+    const pOuterStars = pStars.filter((s) => s.role === 'outer-companion');
+    const starPal = starPaletteForTemp(pStarA?.temp_k || tel.star_temp_k || 5780);
+    const pCompPal = pInnerComp ? starPaletteForTemp(pInnerComp.temp_k || 3600) : null;
     // Deep obsidian + warm-to-sapphire cosmic nebula backdrop
     c.fillStyle = '#03050c';
     c.fillRect(0, 0, W, H);
@@ -1794,6 +2027,10 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       padL + ((Math.log10(Math.max(aMin, Math.min(aMax, a))) - logMin) / (logMax - logMin)) * plotW;
 
     // Header
+    const starSummary =
+      pStars.length >= 2
+        ? `${tel.star_architecture_label || 'Multi-Star'} (${pStars.map((s) => `${s.mass_solar.toFixed(2)}`).join(' + ')} M☉)`
+        : `Host Star ${(tel.star_mass_solar || 1).toFixed(2)} M☉ (${Math.round(tel.star_temp_k || 5778)} K)`;
     c.fillStyle = '#f4f7ff';
     c.font = '700 22px -apple-system, BlinkMacSystemFont, sans-serif';
     c.textAlign = 'left';
@@ -1802,7 +2039,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     c.fillStyle = 'rgba(199, 210, 254, 0.78)';
     c.font = '500 13px -apple-system, BlinkMacSystemFont, sans-serif';
     c.fillText(
-      `Epoch ${tel.epoch_label}  ·  ${formatAge(tel.age_myr || 0)}  ·  Host Star ${(tel.star_mass_solar || 1).toFixed(2)} M☉ (${Math.round(tel.star_temp_k || 5778)} K)  ·  Seed ${tel.seed_str || ''}`,
+      `Epoch ${tel.epoch_label}  ·  ${formatAge(tel.age_myr || 0)}  ·  ${starSummary}  ·  Seed ${tel.seed_str || ''}`,
       42,
       56,
     );
@@ -1905,24 +2142,52 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       }
     }
 
-    // Glowing Host Star Limb
-    const starR = 235;
+    // Glowing Host Star Limb (single sun OR paired circumbinary twin suns!)
+    const starR = pCompPal ? 205 : 235;
     const starCx = -starR * 0.68 + 26;
-    const corona = c.createRadialGradient(starCx, cy, starR * 0.82, starCx, cy, starR * 1.58);
+    const starCy = pCompPal ? cy + 36 : cy;
+    const corona = c.createRadialGradient(starCx, starCy, starR * 0.82, starCx, starCy, starR * 1.58);
     corona.addColorStop(0.0, starPal.corona);
     corona.addColorStop(0.6, 'rgba(255, 160, 60, 0.08)');
     corona.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
     c.fillStyle = corona;
     c.fillRect(0, 0, 320, H);
-    const disc = c.createRadialGradient(starCx - 20, cy, 30, starCx, cy, starR);
+    const disc = c.createRadialGradient(starCx - 20, starCy, 30, starCx, starCy, starR);
     disc.addColorStop(0.0, starPal.core);
     disc.addColorStop(0.72, starPal.mid);
     disc.addColorStop(0.95, starPal.limb);
     disc.addColorStop(1.0, 'rgba(255, 130, 30, 0)');
     c.fillStyle = disc;
     c.beginPath();
-    c.arc(starCx, cy, starR, 0, Math.PI * 2);
+    c.arc(starCx, starCy, starR, 0, Math.PI * 2);
     c.fill();
+    if (pCompPal) {
+      drawCompanionStarOn(c, 82, cy - 58, 34, pCompPal, false);
+    }
+    for (const st of pOuterStars) {
+      const sa = st.orbit_au || st.dist_au || 0;
+      if (sa > aMin && sa <= aMax * 1.02) {
+        const sx = toX(sa);
+        const stPal = starPaletteForTemp(st.temp_k || 4800);
+        c.save();
+        c.strokeStyle = 'rgba(255, 204, 128, 0.42)';
+        c.setLineDash([4, 4]);
+        c.beginPath();
+        c.moveTo(sx, cy + 28);
+        c.lineTo(sx, axisY - 2);
+        c.stroke();
+        c.restore();
+        drawCompanionStarOn(c, sx, cy, 20, stPal, false);
+        c.fillStyle = '#fff2d2';
+        c.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
+        c.textAlign = 'center';
+        c.textBaseline = 'top';
+        c.fillText(`${st.label} (${st.mass_solar.toFixed(2)} M☉)`, sx, cy + 34);
+        c.fillStyle = 'rgba(255, 214, 146, 0.85)';
+        c.font = '500 11px -apple-system, BlinkMacSystemFont, sans-serif';
+        c.fillText(formatAuLabel(sa), sx, cy + 50);
+      }
+    }
 
     // Logarithmic baseline & ticks
     c.strokeStyle = 'rgba(255, 255, 255, 0.18)';
@@ -2793,8 +3058,26 @@ async function boot() {
     const applyReseedWrap = document.getElementById('apply-reseed-wrap');
     const physicsDirtyDot = document.getElementById('physics-dirty-dot');
 
+    const starArchSelect = document.getElementById('star-arch-select');
+    const starMassLabel = document.getElementById('star-mass-label');
     const starMassSlider = document.getElementById('star-mass-slider');
     const starMassReadout = document.getElementById('star-mass-readout');
+    const compMassRow = document.getElementById('comp-mass-row');
+    const compMassSlider = document.getElementById('comp-mass-slider');
+    const compMassReadout = document.getElementById('comp-mass-readout');
+    const binarySepRow = document.getElementById('binary-sep-row');
+    const binarySepLabel = document.getElementById('binary-sep-label');
+    const binarySepSlider = document.getElementById('binary-sep-slider');
+    const binarySepReadout = document.getElementById('binary-sep-readout');
+    const binaryEccRow = document.getElementById('binary-ecc-row');
+    const binaryEccSlider = document.getElementById('binary-ecc-slider');
+    const binaryEccReadout = document.getElementById('binary-ecc-readout');
+    const outerMassRow = document.getElementById('outer-mass-row');
+    const outerMassSlider = document.getElementById('outer-mass-slider');
+    const outerMassReadout = document.getElementById('outer-mass-readout');
+    const outerSepRow = document.getElementById('outer-sep-row');
+    const outerSepSlider = document.getElementById('outer-sep-slider');
+    const outerSepReadout = document.getElementById('outer-sep-readout');
     const diskMassSlider = document.getElementById('disk-mass-slider');
     const diskMassReadout = document.getElementById('disk-mass-readout');
     const metallicitySlider = document.getElementById('metallicity-slider');
@@ -2870,9 +3153,65 @@ async function boot() {
       if (slider) slider.setAttribute('aria-valuetext', text);
     };
 
+    const syncMultiStarControls = (cfg) => {
+      const arch = cfg.star_architecture || 'single';
+      const isMulti = arch !== 'single';
+      const isWide = arch === 'wide-binary';
+      const isTrinary = arch === 'trinary';
+      if (starArchSelect) starArchSelect.value = arch;
+      if (starMassLabel) starMassLabel.textContent = isMulti ? 'Star A Mass' : 'Star Mass';
+      if (compMassRow) compMassRow.hidden = !isMulti;
+      if (binarySepRow) binarySepRow.hidden = !isMulti;
+      if (binaryEccRow) binaryEccRow.hidden = !isMulti;
+      if (outerMassRow) outerMassRow.hidden = !isTrinary;
+      if (outerSepRow) outerSepRow.hidden = !isTrinary;
+
+      if (isMulti && compMassSlider) {
+        const mb = cfg.companion_mass_solar || 0.45;
+        compMassSlider.value = mb.toFixed(2);
+        setSliderText(compMassSlider, compMassReadout, `${mb.toFixed(2)} M☉`);
+      }
+      if (isMulti && binarySepSlider) {
+        if (isWide) {
+          binarySepSlider.min = '10.0';
+          binarySepSlider.max = '36.0';
+          binarySepSlider.step = '0.5';
+          if (binarySepLabel) binarySepLabel.textContent = 'Star B Orbit';
+          const sep = cfg.binary_sep_au || 24.0;
+          binarySepSlider.value = sep.toFixed(1);
+          setSliderText(binarySepSlider, binarySepReadout, `${sep.toFixed(1)} AU`);
+        } else {
+          binarySepSlider.min = '0.15';
+          binarySepSlider.max = '0.65';
+          binarySepSlider.step = '0.01';
+          if (binarySepLabel) binarySepLabel.textContent = 'Binary Sep';
+          const sep = cfg.binary_sep_au || 0.36;
+          binarySepSlider.value = sep.toFixed(2);
+          setSliderText(binarySepSlider, binarySepReadout, `${sep.toFixed(2)} AU`);
+        }
+      }
+      if (isMulti && binaryEccSlider) {
+        const ecc = cfg.binary_ecc || 0.1;
+        binaryEccSlider.max = isWide ? '0.40' : '0.35';
+        binaryEccSlider.value = ecc.toFixed(2);
+        setSliderText(binaryEccSlider, binaryEccReadout, ecc.toFixed(2));
+      }
+      if (isTrinary && outerMassSlider) {
+        const mc = cfg.outer_star_mass_solar || 0.62;
+        outerMassSlider.value = mc.toFixed(2);
+        setSliderText(outerMassSlider, outerMassReadout, `${mc.toFixed(2)} M☉`);
+      }
+      if (isTrinary && outerSepSlider) {
+        const osep = cfg.outer_star_sep_au || 26.0;
+        outerSepSlider.value = osep.toFixed(1);
+        setSliderText(outerSepSlider, outerSepReadout, `${osep.toFixed(1)} AU`);
+      }
+    };
+
     const syncConfigSliders = (cfgJson) => {
       try {
         const cfg = JSON.parse(cfgJson);
+        syncMultiStarControls(cfg);
         starMassSlider.value = cfg.star_mass_solar.toFixed(2);
         setSliderText(starMassSlider, starMassReadout, `${cfg.star_mass_solar.toFixed(2)} M☉`);
         diskMassSlider.value = cfg.disk_mass_mmsn.toFixed(2);
@@ -2934,13 +3273,29 @@ async function boot() {
         const v = Number(raw);
         return Number.isFinite(v) ? v : null;
       };
+      const qArch = params.get('arch');
       const qM = parseNum('m');
+      const qMb = parseNum('mb');
+      const qSep = parseNum('sep');
+      const qBe = parseNum('be');
+      const qMc = parseNum('mc');
+      const qOsep = parseNum('osep');
       const qD = parseNum('d');
       const qZ = parseNum('z');
       const qLt = parseNum('lt');
       const qMig = parseNum('mig');
       const hasCustomPhysics =
-        qM !== null || qD !== null || qZ !== null || qLt !== null || qMig !== null;
+        qArch !== null ||
+        qM !== null ||
+        qMb !== null ||
+        qSep !== null ||
+        qBe !== null ||
+        qMc !== null ||
+        qOsep !== null ||
+        qD !== null ||
+        qZ !== null ||
+        qLt !== null ||
+        qMig !== null;
 
       if (qScenario || qSeed || hasCustomPhysics) {
         const targetSc = qScenario || scenarioSelect.value;
@@ -2950,7 +3305,13 @@ async function boot() {
         }
         captureScenarioBase(cfgJson);
         if (hasCustomPhysics) {
+          if (qArch !== null) app.set_star_architecture(qArch);
           if (qM !== null) app.set_star_mass(qM);
+          if (qMb !== null) app.set_companion_mass(qMb);
+          if (qSep !== null) app.set_binary_sep(qSep);
+          if (qBe !== null) app.set_binary_ecc(qBe);
+          if (qMc !== null) app.set_outer_star_mass(qMc);
+          if (qOsep !== null) app.set_outer_star_sep(qOsep);
           if (qD !== null) app.set_disk_mass(qD);
           if (qZ !== null) app.set_metallicity(qZ);
           if (qLt !== null) app.set_disk_lifetime(qLt);
@@ -3099,13 +3460,59 @@ async function boot() {
 
     viewSelect.addEventListener('change', () => applyViewPreset(viewSelect.value));
 
-    // Nebula & Star sliders
+    // Nebula & Star sliders + Multi-Star Architecture controls
+    starArchSelect?.addEventListener('change', () => {
+      const cfgJson = app.set_star_architecture(starArchSelect.value);
+      try {
+        syncMultiStarControls(JSON.parse(cfgJson));
+      } catch {
+        // ignore parse error
+      }
+      setPhysicsDirty(true);
+    });
+
     starMassSlider.addEventListener('input', () => {
       const v = parseFloat(starMassSlider.value);
       app.set_star_mass(v);
       setSliderText(starMassSlider, starMassReadout, `${v.toFixed(2)} M☉`);
       setPhysicsDirty(true);
       markTelemetryDirty();
+    });
+
+    compMassSlider?.addEventListener('input', () => {
+      const v = parseFloat(compMassSlider.value);
+      app.set_companion_mass(v);
+      setSliderText(compMassSlider, compMassReadout, `${v.toFixed(2)} M☉`);
+      setPhysicsDirty(true);
+    });
+
+    binarySepSlider?.addEventListener('input', () => {
+      const v = parseFloat(binarySepSlider.value);
+      app.set_binary_sep(v);
+      const isWide = starArchSelect?.value === 'wide-binary';
+      setSliderText(binarySepSlider, binarySepReadout, `${v.toFixed(isWide ? 1 : 2)} AU`);
+      setPhysicsDirty(true);
+    });
+
+    binaryEccSlider?.addEventListener('input', () => {
+      const v = parseFloat(binaryEccSlider.value);
+      app.set_binary_ecc(v);
+      setSliderText(binaryEccSlider, binaryEccReadout, v.toFixed(2));
+      setPhysicsDirty(true);
+    });
+
+    outerMassSlider?.addEventListener('input', () => {
+      const v = parseFloat(outerMassSlider.value);
+      app.set_outer_star_mass(v);
+      setSliderText(outerMassSlider, outerMassReadout, `${v.toFixed(2)} M☉`);
+      setPhysicsDirty(true);
+    });
+
+    outerSepSlider?.addEventListener('input', () => {
+      const v = parseFloat(outerSepSlider.value);
+      app.set_outer_star_sep(v);
+      setSliderText(outerSepSlider, outerSepReadout, `${v.toFixed(1)} AU`);
+      setPhysicsDirty(true);
     });
 
     diskMassSlider.addEventListener('input', () => {
@@ -3292,14 +3699,49 @@ async function boot() {
     shareSeedBtn?.addEventListener('click', async () => {
       if (halted || !app) return;
       const u = new URL(window.location.href);
-      for (const k of ['m', 'd', 'z', 'lt', 'mig']) u.searchParams.delete(k);
+      for (const k of ['arch', 'm', 'mb', 'sep', 'be', 'mc', 'osep', 'd', 'z', 'lt', 'mig']) {
+        u.searchParams.delete(k);
+      }
       u.searchParams.set('scenario', scenarioSelect.value);
       u.searchParams.set('seed', app.current_seed());
       try {
         const cur = JSON.parse(app.config_json());
         const base = scenarioBaseCfg || cur;
+        if (cur.star_architecture && cur.star_architecture !== base.star_architecture) {
+          u.searchParams.set('arch', cur.star_architecture);
+        }
         if (Math.abs(cur.star_mass_solar - base.star_mass_solar) > 0.005) {
           u.searchParams.set('m', cur.star_mass_solar.toFixed(2));
+        }
+        if (
+          cur.star_architecture !== 'single' &&
+          Math.abs((cur.companion_mass_solar || 0) - (base.companion_mass_solar || 0)) > 0.005
+        ) {
+          u.searchParams.set('mb', cur.companion_mass_solar.toFixed(2));
+        }
+        if (
+          cur.star_architecture !== 'single' &&
+          Math.abs((cur.binary_sep_au || 0) - (base.binary_sep_au || 0)) > 0.005
+        ) {
+          u.searchParams.set('sep', cur.binary_sep_au.toFixed(cur.star_architecture === 'wide-binary' ? 1 : 2));
+        }
+        if (
+          cur.star_architecture !== 'single' &&
+          Math.abs((cur.binary_ecc || 0) - (base.binary_ecc || 0)) > 0.005
+        ) {
+          u.searchParams.set('be', cur.binary_ecc.toFixed(2));
+        }
+        if (
+          cur.star_architecture === 'trinary' &&
+          Math.abs((cur.outer_star_mass_solar || 0) - (base.outer_star_mass_solar || 0)) > 0.005
+        ) {
+          u.searchParams.set('mc', cur.outer_star_mass_solar.toFixed(2));
+        }
+        if (
+          cur.star_architecture === 'trinary' &&
+          Math.abs((cur.outer_star_sep_au || 0) - (base.outer_star_sep_au || 0)) > 0.05
+        ) {
+          u.searchParams.set('osep', cur.outer_star_sep_au.toFixed(1));
         }
         if (Math.abs(cur.disk_mass_mmsn - base.disk_mass_mmsn) > 0.005) {
           u.searchParams.set('d', cur.disk_mass_mmsn.toFixed(2));

@@ -197,6 +197,16 @@ impl Camera {
         }
     }
 
+    pub fn pull_out_to_keep_autopilot(&mut self, min_target_dist: f32) {
+        if self.target_distance < min_target_dist {
+            self.target_distance = min_target_dist.clamp(self.min_distance, 115.0);
+        }
+    }
+
+    pub fn set_distance_keep_autopilot(&mut self, target_dist: f32) {
+        self.target_distance = target_dist.clamp(self.min_distance, 115.0);
+    }
+
     pub fn update(&mut self, dt_sec: f32, followed_pos: Option<Vec3>) {
         let is_following = followed_pos.is_some();
         if let Some(pos) = followed_pos {

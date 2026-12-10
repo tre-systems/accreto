@@ -23,6 +23,10 @@ struct SceneUniforms {
     star_and_hz: vec4<f32>,
     // x = show_nebula, y = r_in_au, z = r_out_au, w = giant_wake_count
     flags: vec4<f32>,
+    // Up to 3 active stars (xyz = pos AU, w = visual radius)
+    star_pos_rad: array<vec4<f32>, 3>,
+    // Matching linear RGB + effective luminosity
+    star_col_lum: array<vec4<f32>, 3>,
 };
 
 struct GiantWake {

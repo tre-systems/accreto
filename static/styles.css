@@ -440,9 +440,14 @@ body.encounter-active #status-toast {
   outline-offset: 1px;
 }
 
-.control select option {
+.control select option,
+.control select optgroup {
   background: #0a0e1c;
   color: #fff;
+}
+
+.control[hidden] {
+  display: none;
 }
 
 .control-hint {

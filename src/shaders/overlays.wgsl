@@ -12,6 +12,8 @@ struct SceneUniforms {
     star_color_rad: vec4<f32>,
     star_and_hz: vec4<f32>,
     flags: vec4<f32>,
+    star_pos_rad: array<vec4<f32>, 3>,
+    star_col_lum: array<vec4<f32>, 3>,
 };
 
 @group(0) @binding(0) var<uniform> scene: SceneUniforms;

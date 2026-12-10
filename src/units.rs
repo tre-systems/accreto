@@ -129,24 +129,111 @@ pub fn magnetospheric_cavity_au(star_mass_solar: f64) -> f64 {
     (0.055 * star_mass_solar.clamp(0.09, 2.5).powf(0.50)).clamp(0.017, 0.085)
 }
 
-/// Kopparapu et al. (2014) T_eff-dependent liquid-water Habitable Zone (inner Runaway Greenhouse,
-/// outer Maximum Greenhouse) in AU for a 1 M_earth planet on the main sequence.
-pub fn habitable_zone_au(star_mass_solar: f64) -> (f64, f64) {
-    let l_ms = main_sequence_luminosity(star_mass_solar);
+/// Kopparapu et al. (2014) Table 1 effective stellar flux thresholds `(S_in, S_out)` for
+/// Runaway Greenhouse (inner) and Maximum Greenhouse (outer) as a function of `T_eff`.
+#[inline]
+fn kopparapu_s_eff(star_mass_solar: f64) -> (f64, f64) {
     let t_eff = star_effective_temp_k(star_mass_solar, 100.0).clamp(2600.0, 7200.0);
     let dt = t_eff - 5780.0;
 
-    // Kopparapu et al. (2014) Table 1 coefficients: Runaway Greenhouse (inner) & Maximum Greenhouse (outer)
     let s_in = 1.107 + 1.332e-4 * dt + 1.580e-8 * dt * dt
         - 8.308e-12 * dt.powi(3)
         - 1.931e-15 * dt.powi(4);
     let s_out = 0.356 + 6.171e-5 * dt + 1.698e-9 * dt * dt
         - 3.198e-12 * dt.powi(3)
         - 5.575e-16 * dt.powi(4);
+    (s_in.max(0.4), s_out.max(0.15))
+}
 
-    let r_in = (l_ms / s_in.max(0.4)).sqrt();
-    let r_out = (l_ms / s_out.max(0.15)).sqrt();
+/// Kopparapu et al. (2014) T_eff-dependent liquid-water Habitable Zone (inner Runaway Greenhouse,
+/// outer Maximum Greenhouse) in AU for a 1 M_earth planet on the main sequence.
+pub fn habitable_zone_au(star_mass_solar: f64) -> (f64, f64) {
+    let l_ms = main_sequence_luminosity(star_mass_solar);
+    let (s_in, s_out) = kopparapu_s_eff(star_mass_solar);
+    let r_in = (l_ms / s_in).sqrt();
+    let r_out = (l_ms / s_out).sqrt();
     (r_in, r_out)
+}
+
+/// Spectrally weighted multi-star Habitable Zone (Haghighipour & Kaltenegger 2013, ApJ 777, 166;
+/// Kopparapu et al. 2014): sums `L_k / S_eff(T_k)` across every disk-hosting star so a cool M-dwarf
+/// companion contributes more weighted IR heating per unit luminosity than a hotter G/F primary.
+/// Reduces identically to `habitable_zone_au` for a single star.
+pub fn multi_star_habitable_zone_au(host_star_masses: &[f64]) -> (f64, f64) {
+    if host_star_masses.is_empty() {
+        return habitable_zone_au(1.0);
+    }
+    let mut sum_in = 0.0;
+    let mut sum_out = 0.0;
+    for &m in host_star_masses {
+        let l_ms = main_sequence_luminosity(m);
+        let (s_in, s_out) = kopparapu_s_eff(m);
+        sum_in += l_ms / s_in;
+        sum_out += l_ms / s_out;
+    }
+    (sum_in.max(1e-6).sqrt(), sum_out.max(1e-6).sqrt())
+}
+
+/// Combined effective bolometric luminosity (L_sun) across all disk-hosting stars.
+pub fn combined_effective_luminosity(
+    host_star_masses: &[f64],
+    age_myr: f64,
+    gas_fraction: f64,
+) -> f64 {
+    if host_star_masses.is_empty() {
+        return effective_luminosity(1.0, age_myr, gas_fraction);
+    }
+    host_star_masses
+        .iter()
+        .map(|&m| effective_luminosity(m, age_myr, gas_fraction))
+        .sum()
+}
+
+/// Holman & Wiegert (1999, AJ 117, 621, Eq. 3) P-type (circumbinary) critical stability semi-major axis (AU).
+/// Orbits with `a < a_crit` are dynamically cleared by overlapping binary mean-motion resonances.
+pub fn holman_wiegert_ptype_crit_au(a_bin: f64, e_bin: f64, m1: f64, m2: f64) -> f64 {
+    let m_tot = (m1 + m2).max(0.05);
+    let mu = (m1.min(m2) / m_tot).clamp(0.0, 0.5);
+    let e = e_bin.clamp(0.0, 0.65);
+    let ratio = 1.60 + 5.10 * e - 2.22 * e * e + 4.12 * mu - 4.27 * e * mu - 5.09 * mu * mu
+        + 4.61 * e * e * mu * mu;
+    (a_bin.max(0.02) * ratio.max(1.5)).max(a_bin * 1.5)
+}
+
+/// Holman & Wiegert (1999, AJ 117, 621, Eq. 1) S-type (circumstellar) outer critical stability semi-major axis (AU)
+/// around `m_host` perturbed by a bound companion `m_perturber` at `(a_bin, e_bin)`.
+pub fn holman_wiegert_stype_crit_au(a_bin: f64, e_bin: f64, m_host: f64, m_perturber: f64) -> f64 {
+    let m_tot = (m_host + m_perturber).max(0.05);
+    let mu = (m_perturber / m_tot).clamp(0.0, 0.9);
+    let e = e_bin.clamp(0.0, 0.70);
+    let ratio =
+        0.464 - 0.380 * mu - 0.631 * e + 0.586 * mu * e + 0.150 * e * e - 0.198 * mu * e * e;
+    a_bin.max(0.5) * ratio.clamp(0.06, 0.48)
+}
+
+/// Artymowicz & Lubow (1994, ApJ 421, 651) circumbinary inner tidal cavity edge (AU).
+/// Sits slightly inside `holman_wiegert_ptype_crit_au` so the positive pressure gradient peaks
+/// near `a_crit`, parking migrating planets at the Kepler-16b / Kepler-47b stability rim.
+pub fn artymowicz_lubow_cavity_au(a_bin: f64, e_bin: f64, m1: f64, m2: f64) -> f64 {
+    let a_hw = holman_wiegert_ptype_crit_au(a_bin, e_bin, m1, m2);
+    let al_raw = a_bin.max(0.02) * (1.70 + 1.45 * e_bin.clamp(0.0, 0.65).sqrt());
+    (0.55 * al_raw + 0.45 * (a_hw * 0.86)).max(a_bin * 1.65)
+}
+
+/// Artymowicz & Lubow (1994) / Pichardo et al. (2005) outer tidal truncation radius (AU) of a disk
+/// hosted by `m_host` under an outer bound companion `m_perturber` at `(a_out, e_out)`.
+pub fn artymowicz_lubow_outer_trunc_au(
+    a_out: f64,
+    e_out: f64,
+    m_host: f64,
+    m_perturber: f64,
+) -> f64 {
+    let a_hw = holman_wiegert_stype_crit_au(a_out, e_out, m_host, m_perturber);
+    let q_fac = (m_host / (m_host + m_perturber).max(0.05))
+        .clamp(0.15, 0.98)
+        .powf(0.18);
+    let al_raw = 0.34 * a_out.max(1.0) * (1.0 - e_out.clamp(0.0, 0.70)) * q_fac;
+    al_raw.max(a_hw * 1.08)
 }
 
 /// Continuous mass-radius relation (Zeng et al. 2019 solid EOS + Lopez & Fortney 2014 H2/He envelope
@@ -340,6 +427,35 @@ mod tests {
         let (in_fstar, out_fstar) = habitable_zone_au(1.4);
         assert!(in_mdwarf < in_sol && in_sol < in_fstar);
         assert!(out_mdwarf < out_sol && out_sol < out_fstar);
+    }
+
+    #[test]
+    fn multi_star_hz_and_holman_wiegert_match_published_relations() {
+        // Single-star multi_star_habitable_zone_au matches habitable_zone_au identically
+        let (in1, out1) = habitable_zone_au(0.96);
+        let (in_m1, out_m1) = multi_star_habitable_zone_au(&[0.96]);
+        assert!((in1 - in_m1).abs() < 1e-12 && (out1 - out_m1).abs() < 1e-12);
+
+        // Adding a secondary star pushes the circumbinary HZ strictly outward
+        let (in_cb, out_cb) = multi_star_habitable_zone_au(&[0.96, 0.46]);
+        assert!(in_cb > in1 && out_cb > out1);
+
+        // Holman & Wiegert (1999) P-type: equal-mass circular binary has a_crit / a_bin ~ 2.39
+        let a_p_circ = holman_wiegert_ptype_crit_au(1.0, 0.0, 0.5, 0.5);
+        assert!(
+            (2.25..=2.50).contains(&a_p_circ),
+            "equal-mass circular P-type a_crit/a_b ~ 2.39, got {a_p_circ:.3}"
+        );
+        // Higher eccentricity widens the unstable zone
+        let a_p_ecc = holman_wiegert_ptype_crit_au(1.0, 0.25, 0.5, 0.5);
+        assert!(a_p_ecc > a_p_circ + 0.5);
+
+        // Holman & Wiegert (1999) S-type: Alpha Cen-like (a=24, e=0.20, 1.05+0.78) ~ 5.5 AU
+        let a_s = holman_wiegert_stype_crit_au(24.0, 0.20, 1.05, 0.78);
+        assert!(
+            (4.5..=6.5).contains(&a_s),
+            "Wide binary S-type stability boundary should be ~5.5 AU, got {a_s:.2}"
+        );
     }
 
     #[test]

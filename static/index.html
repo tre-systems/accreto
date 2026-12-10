@@ -154,13 +154,20 @@
         <div class="control">
           <label for="scenario-select">Scenario</label>
           <select id="scenario-select">
-            <option value="solar-analog" selected>Solar System Analog</option>
-            <option value="compact-super-earths">Compact Super-Earths (M-Dwarf)</option>
-            <option value="hot-jupiter">Hot Jupiter Migration</option>
-            <option value="heavy-multi-giant">Heavy Metal-Rich Disk</option>
-            <option value="metal-poor-rocky">Metal-Poor Terrestrial</option>
-            <option value="grand-tack">Grand Tack Resonance</option>
-            <option value="trappist-resonant">TRAPPIST-1 Resonant Chain</option>
+            <optgroup label="Single-Star Systems">
+              <option value="solar-analog" selected>Solar System Analog</option>
+              <option value="compact-super-earths">Compact Super-Earths (M-Dwarf)</option>
+              <option value="hot-jupiter">Hot Jupiter Migration</option>
+              <option value="heavy-multi-giant">Heavy Metal-Rich Disk</option>
+              <option value="metal-poor-rocky">Metal-Poor Terrestrial</option>
+              <option value="grand-tack">Grand Tack Resonance</option>
+              <option value="trappist-resonant">TRAPPIST-1 Resonant Chain</option>
+            </optgroup>
+            <optgroup label="Binary &amp; Trinary Systems">
+              <option value="circumbinary">Circumbinary (Kepler-47)</option>
+              <option value="wide-binary">Wide Binary (Alpha Cen)</option>
+              <option value="hierarchical-trinary">Trinary (Kepler-64)</option>
+            </optgroup>
           </select>
           <button
             id="restart-btn"
@@ -241,9 +248,43 @@
               </button>
             </div>
             <div class="control">
-              <label for="star-mass-slider">Star Mass</label>
+              <label for="star-arch-select">Star System</label>
+              <select id="star-arch-select">
+                <option value="single" selected>Single Star</option>
+                <option value="close-binary">Close Binary (P-type)</option>
+                <option value="wide-binary">Wide Binary (S-type)</option>
+                <option value="trinary">Hierarchical Trinary</option>
+              </select>
+            </div>
+            <div class="control">
+              <label for="star-mass-slider" id="star-mass-label">Star Mass</label>
               <input id="star-mass-slider" type="range" min="0.10" max="2.00" step="0.02" value="1.00" />
               <span id="star-mass-readout" class="readout">1.00 M☉</span>
+            </div>
+            <div class="control" id="comp-mass-row" hidden>
+              <label for="comp-mass-slider">Star B Mass</label>
+              <input id="comp-mass-slider" type="range" min="0.10" max="1.50" step="0.02" value="0.46" />
+              <span id="comp-mass-readout" class="readout">0.46 M☉</span>
+            </div>
+            <div class="control" id="binary-sep-row" hidden>
+              <label for="binary-sep-slider" id="binary-sep-label">Binary Sep</label>
+              <input id="binary-sep-slider" type="range" min="0.15" max="0.65" step="0.01" value="0.46" />
+              <span id="binary-sep-readout" class="readout">0.46 AU</span>
+            </div>
+            <div class="control" id="binary-ecc-row" hidden>
+              <label for="binary-ecc-slider">Binary Ecc</label>
+              <input id="binary-ecc-slider" type="range" min="0.00" max="0.38" step="0.01" value="0.10" />
+              <span id="binary-ecc-readout" class="readout">0.10</span>
+            </div>
+            <div class="control" id="outer-mass-row" hidden>
+              <label for="outer-mass-slider">Star C Mass</label>
+              <input id="outer-mass-slider" type="range" min="0.10" max="1.20" step="0.02" value="0.62" />
+              <span id="outer-mass-readout" class="readout">0.62 M☉</span>
+            </div>
+            <div class="control" id="outer-sep-row" hidden>
+              <label for="outer-sep-slider">Star C Orbit</label>
+              <input id="outer-sep-slider" type="range" min="16.0" max="40.0" step="0.5" value="26.0" />
+              <span id="outer-sep-readout" class="readout">26.0 AU</span>
             </div>
             <div class="control">
               <label for="disk-mass-slider">Disk Mass</label>

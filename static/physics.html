@@ -6,7 +6,7 @@
     <title>Accreto — The Physics of Solar System Formation</title>
     <meta
       name="description"
-      content="Technical reference for Accreto: barycentric N-body gravity, 1D viscous gas and pebble disks, snow lines, pebble accretion, core-accretion gas capture, disk migration, giant impacts, and explicit model approximations."
+      content="Technical reference for Accreto: exact multi-star and planetary N-body gravity, 1D viscous gas and pebble disks, snow lines, pebble accretion, core-accretion gas capture, migration, binary/trinary hierarchies, giant impacts, and explicit model approximations."
     />
     <link rel="canonical" href="https://accreto.tre.systems/physics" />
     <meta property="og:title" content="Accreto — The Physics of Solar System Formation" />
@@ -63,9 +63,10 @@
         <a href="#s06">06 Migration</a>
         <a href="#s07">07 Disk Dispersal</a>
         <a href="#s08">08 Impacts &amp; XUV</a>
-        <a href="#s09">09 CPU + GPU</a>
-        <a href="#s10">10 Real vs. Simplified</a>
-        <a href="#s11">11 References</a>
+        <a href="#s09">09 Multi-Star Systems</a>
+        <a href="#s10">10 CPU + GPU</a>
+        <a href="#s11">11 Real vs. Simplified</a>
+        <a href="#s12">12 References</a>
       </nav>
     </header>
 
@@ -84,10 +85,14 @@
           negligible minor-to-minor self-gravity for roughly a 5× CPU speedup.
         </p>
         <p>
-          Equations of motion are written in heliocentric coordinates with the host star pinned at
-          the origin. Because massive planets and passing stars accelerate the host star around the
-          system barycenter, this frame is non-inertial. Accreto adds the exact indirect reflex term
-          so trajectories match inertial barycentric dynamics:
+          Equations of motion are written in the disk-host coordinate frame: pinned to the host star
+          in single-star and wide-binary (S-type) runs, or to the inner binary's center of mass in
+          circumbinary (P-type) and hierarchical trinary runs (Section&nbsp;<a href="#s09">09</a>).
+          Because massive planets, companion stars, and passing field stars accelerate the frame
+          origin around the system barycenter, this frame is non-inertial. Accreto subtracts the
+          exact origin acceleration <var>a</var><sub>origin</sub> (reducing to the classic
+          heliocentric indirect reflex below for a single star) so trajectories match inertial
+          barycentric dynamics:
         </p>
         <div class="eq">
           <var>a</var><sub><var>i</var></sub> =
@@ -136,10 +141,12 @@
           <a href="#r1">[1]</a>. Each frame subdivides the orbital step so the innermost active body
           (≥&nbsp;0.006&nbsp;<var>M</var><sub>⊕</sub> when <var>N</var>&nbsp;&gt;&nbsp;24) satisfies
           Δ<var>t</var>&nbsp;≤&nbsp;<var>P</var><sub>min</sub>&nbsp;/&nbsp;18
-          (Ω<sub>K</sub>Δ<var>t</var>&nbsp;≤&nbsp;0.35), capped at 180 substeps per frame with
-          proportional time-step throttling if a very tight orbit or high playback speed would
-          otherwise exceed that budget. After collisions or large gas-accretion steps modify body
-          masses, accelerations are recomputed before the next kick.
+          (Ω<sub>K</sub>Δ<var>t</var>&nbsp;≤&nbsp;0.35), and tight inner stellar binaries
+          additionally enforce Δ<var>t</var>&nbsp;≤&nbsp;<var>P</var><sub>bin</sub>&nbsp;/&nbsp;40.
+          Steps are capped at 240 substeps per frame with proportional time-step throttling if a
+          very tight orbit or high playback speed would otherwise exceed that budget. After
+          collisions or large gas-accretion steps modify body masses, accelerations are recomputed
+          before the next kick.
         </p>
         <div class="note key">
           <span class="tag">Numerical verification</span>
@@ -175,10 +182,12 @@
           <var>r</var><sub>mag</sub>&nbsp;=&nbsp;0.055&nbsp;(<var>M</var><sub>★</sub>/<var>M</var><sub>☉</sub>)<sup>1/2</sup>&nbsp;AU
           (clamped to 0.017–0.085&nbsp;AU across 0.10–2.00&nbsp;<var>M</var><sub>☉</sub>) out to
           52&nbsp;(<var>M</var><sub>★</sub>/<var>M</var><sub>☉</sub>)<sup>1/2</sup>&nbsp;AU
-          (clamped to 12–72&nbsp;AU). Each bin stores gas surface density Σ<sub>g</sub>, effective
-          gap-modulated density Σ<sub>g,eff</sub>, pebble surface density Σ<sub>p</sub>, midplane
-          temperature <var>T</var>, aspect ratio <var>H</var>/<var>r</var>, pressure-gradient
-          parameter <var>η</var>, and Stokes number St.
+          (clamped to 12–72&nbsp;AU), or from 0.72&nbsp;<var>r</var><sub>cav</sub> / out to
+          2.4&nbsp;<var>r</var><sub>trunc</sub> in binary and trinary disks
+          (Section&nbsp;<a href="#s09">09</a>). Each bin stores gas surface density Σ<sub>g</sub>,
+          effective gap-modulated density Σ<sub>g,eff</sub>, pebble surface density Σ<sub>p</sub>,
+          midplane temperature <var>T</var>, aspect ratio <var>H</var>/<var>r</var>,
+          pressure-gradient parameter <var>η</var>, and Stokes number St.
         </p>
         <p>
           Midplane temperature blends optically thick flared irradiation
@@ -649,9 +658,10 @@
           preserve compact resonant chains analogous to TRAPPIST-1 <a href="#r27">[27]</a>.
         </p>
         <p>
-          All seven scenarios evaluate the same migration routine with no scenario-ID branches.
-          Preset differences enter solely through physical disk inputs (<var>M</var><sub>★</sub>,
-          disk mass, metallicity, lifetime, <var>α</var><sub>visc</sub>) and the torque multiplier
+          All ten presets evaluate the same migration routine with no scenario-ID branches.
+          Preset differences enter solely through physical disk and stellar inputs
+          (<var>M</var><sub>★</sub>, companion hierarchy, disk mass, metallicity, lifetime,
+          <var>α</var><sub>visc</sub>) and the torque multiplier
           <code>migration_strength</code> (0.50× to 2.20×). The net radial torque direction comes
           from comparing the live gas-gap averages in the inner and outer resonant annuli:
         </p>
@@ -897,7 +907,117 @@
 
       <!-- 09 -->
       <section id="s09">
-        <h2><span class="num">09</span>Hybrid CPU (<code>f64</code>) and WebGPU (<code>f32</code>) architecture</h2>
+        <h2><span class="num">09</span>Multi-star hierarchies (binary and trinary systems)</h2>
+        <p>
+          Roughly half of Sun-like stars form in binary or higher-order multiple systems. Alongside
+          single-star disks, Accreto models three dynamically stable hierarchical architectures:
+        </p>
+        <ul>
+          <li>
+            <strong>Close Circumbinary (P-type, <em>Kepler-47</em> analog):</strong> Two closely
+            orbiting stars (default 0.96&nbsp;+&nbsp;0.46&nbsp;<var>M</var><sub>☉</sub> at
+            <var>a</var><sub>bin</sub>&nbsp;=&nbsp;0.46&nbsp;AU, <var>e</var>&nbsp;=&nbsp;0.10)
+            share a single circumbinary disk outside their inner tidal cavity.
+          </li>
+          <li>
+            <strong>Wide Binary (S-type, <em>Alpha Centauri AB</em> analog):</strong> A primary star
+            (default 1.05&nbsp;<var>M</var><sub>☉</sub>) hosts a circumstellar disk tidally
+            truncated from the outside by a bound companion (0.78&nbsp;<var>M</var><sub>☉</sub> at
+            <var>a</var><sub>bin</sub>&nbsp;=&nbsp;24&nbsp;AU, <var>e</var>&nbsp;=&nbsp;0.20).
+          </li>
+          <li>
+            <strong>Hierarchical Trinary (<em>Kepler-64</em> analog):</strong> A close inner pair
+            (0.95&nbsp;+&nbsp;0.42&nbsp;<var>M</var><sub>☉</sub> at 0.42&nbsp;AU,
+            <var>e</var>&nbsp;=&nbsp;0.10) hosts a circumbinary disk truncated on the outside by a
+            third star (0.62&nbsp;<var>M</var><sub>☉</sub> at 26&nbsp;AU,
+            <var>e</var>&nbsp;=&nbsp;0.16). Custom configurations enforce the Mardling &amp;
+            Aarseth (2001) hierarchical stability margin
+            <var>a</var><sub>out</sub>&nbsp;&ge;&nbsp;28&nbsp;<var>a</var><sub>in</sub>
+            <a href="#r47">[47]</a> so the triple does not undergo immediate three-body disruption.
+          </li>
+        </ul>
+        <p>
+          All bound stars (1 to 3), planets, and passing flyby stars are integrated together by the
+          same <code>f64</code> Velocity Verlet loop in the disk-host coordinate frame. In Single
+          and Wide Binary systems, the origin tracks Star&nbsp;A
+          (<var>a</var><sub>origin</sub>&nbsp;=&nbsp;<var>a</var><sub>A</sub>); in Close Binary and
+          Trinary systems, it tracks the inner binary's center of mass:
+        </p>
+        <div class="eq">
+          <var>a</var><sub>origin</sub> =
+          <span class="frac"><span class="num"><var>M</var><sub>A</sub><var>a</var><sub>A</sub> + <var>M</var><sub>B</sub><var>a</var><sub>B</sub></span><span class="den"><var>M</var><sub>A</sub> + <var>M</var><sub>B</sub></span></span>
+          &nbsp;&nbsp;,&nbsp;&nbsp;&nbsp;
+          <var>a</var><sub><var>i</var>,frame</sub> = <var>a</var><sub><var>i</var>,inert</sub> − <var>a</var><sub>origin</sub>
+          <span class="where">
+            subtracted identically from every star, planet, flyby intruder, and GPU dust tracer so
+            frame dynamics remain exact while <code>DiskGrid</code> stays centered on the host
+          </span>
+        </div>
+        <p>
+          Overlapping mean-motion resonances clear planets from the unstable zone around a binary.
+          Accreto computes the Holman &amp; Wiegert (1999) critical stability radii
+          <var>a</var><sub>crit</sub> for both P-type (Eq.&nbsp;3) and S-type (Eq.&nbsp;1) orbits
+          <a href="#r48">[48]</a>, and shapes <code>DiskGrid</code> using the Artymowicz &amp; Lubow
+          (1994) <a href="#r49">[49]</a> and Pichardo, Sparke &amp; Aguilar (2005)
+          <a href="#r50">[50]</a> tidal truncation boundaries:
+        </p>
+        <div class="eq">
+          <span style="white-space: nowrap;"><var>r</var><sub>cav</sub> = 0.55&nbsp;<var>a</var><sub>bin</sub>(1.70 + 1.45&nbsp;√<var>e</var><sub>bin</sub>) + 0.45&nbsp;(0.86&nbsp;<var>a</var><sub>HW,P</sub>)</span>
+          &nbsp;&nbsp;,&nbsp;&nbsp;&nbsp;
+          <span style="white-space: nowrap;"><var>r</var><sub>trunc</sub> = max(0.34&nbsp;<var>a</var><sub>out</sub>(1 − <var>e</var><sub>out</sub>)&nbsp;<var>q</var><sub>host</sub><sup>0.18</sup>,&nbsp;1.08&nbsp;<var>a</var><sub>HW,S</sub>)</span>
+          <span class="where">
+            <var>q</var><sub>host</sub> = <var>M</var><sub>host</sub> / (<var>M</var><sub>host</sub> + <var>M</var><sub>out</sub>) ·
+            truncated circumstellar disk mass scales by clamp(1 − exp(−<var>r</var><sub>trunc</sub>/<var>r</var><sub>c</sub>), 0.32, 1.0) to preserve realistic local Σ<sub>g</sub>
+          </span>
+        </div>
+        <p>
+          Inside <var>r</var><sub>cav</sub>, binary tidal torques maintain a depleted cavity whose
+          steep outer wall drives
+          <var>d</var>&nbsp;ln&nbsp;<var>P</var>/<var>d</var>&nbsp;ln&nbsp;<var>r</var>&nbsp;&gt;&nbsp;0
+          (<var>η</var>&nbsp;&lt;&nbsp;0). Inward-drifting pebbles pile into a glowing dust ring at
+          the cavity rim and migrating planets park just outside <var>a</var><sub>crit</sub>,
+          matching the observed pileup of circumbinary planets such as Kepler-16b and Kepler-47b
+          (Pierens &amp; Nelson 2013 <a href="#r51">[51]</a>). Radiative heating sums bolometric
+          luminosity from the central star(s) plus time-varying irradiation from any outer companion
+          (∝&nbsp;<var>L</var><sub>out</sub>&nbsp;/&nbsp;|<var>r</var><sub>p</sub>&nbsp;−&nbsp;<var>r</var><sub>out</sub>|²),
+          and the liquid-water Habitable Zone follows the spectrally weighted multi-star flux
+          balance of Haghighipour &amp; Kaltenegger (2013) <a href="#r52">[52]</a>:
+        </p>
+        <div class="eq">
+          <var>r</var><sub>HZ</sub> =
+          (<span style="white-space: nowrap;">∑<sub><var>k</var></sub> <var>L</var><sub><var>k</var></sub> / <var>S</var><sub>eff</sub>(<var>T</var><sub><var>k</var></sub>)</span>)<sup>1/2</sup>
+          <span class="where">
+            summing over the disk-hosting star(s) with Kopparapu et al. (2014) <a href="#r7">[7]</a>
+            spectral coefficients <var>S</var><sub>eff</sub>(<var>T</var><sub>eff</sub>)
+          </span>
+        </div>
+        <div class="note key">
+          <span class="tag">Multi-star numerical verification</span>
+          <p>
+            Pure <em>N</em>-body conservation tests on the Close Circumbinary, Wide Binary, and
+            Hierarchical Trinary presets verify relative total-energy drift below 10<sup>−5</sup>,
+            barycentric angular-momentum drift below 10<sup>−10</sup>, and exact inner-binary
+            center-of-mass lock to the coordinate origin (&lt;&nbsp;10<sup>−12</sup>&nbsp;AU) while
+            maintaining a genuine <var>η</var>&nbsp;&lt;&nbsp;0 cavity pressure trap.
+          </p>
+        </div>
+        <div class="note honesty">
+          <span class="tag">1D axisymmetric disk vs. 3D binary hydrodynamics</span>
+          <p>
+            Full 2D/3D hydrodynamical simulations of circumbinary and circumstellar binary disks
+            develop eccentric, precessing cavities, non-axisymmetric accretion streams feeding the
+            stars, and tidally driven outer spiral arms. Accreto's 1D <code>DiskGrid</code> captures
+            the radial cavity wall, pressure-bump pebble trap, and outer truncation profile
+            axisymmetrically while resolving full 3D <em>N</em>-body gravitational perturbations
+            (including resonant clearing, eccentricity excitation, and starfall onto any bound star)
+            on planets and GPU dust tracers.
+          </p>
+        </div>
+      </section>
+
+      <!-- 10 -->
+      <section id="s10">
+        <h2><span class="num">10</span>Hybrid CPU (<code>f64</code>) and WebGPU (<code>f32</code>) architecture</h2>
         <p>
           Accurate orbital dynamics requires double precision for the gravitating bodies, while
           rendering a continuous dust disk requires tens of thousands of tracer particles at 60&nbsp;FPS.
@@ -915,21 +1035,22 @@
           <li>
             <strong>GPU Compute (<code>f32</code> WGSL):</strong> Advances 60,032 workgroup-aligned
             dust and planetesimal tracers (configurable from 20k to 100k) in a fused substep compute
-            shader with workgroup-cached planet and flyby-star gravity, aerodynamic Stokes drag
-            (∝&nbsp;Ω<sub>K</sub>/St), turbulent vertical dispersion, gap-aware respawns, and
-            Keplerian-sheared impact ejecta.
+            shader with workgroup-cached planet, multi-star (up to 3 bound stars plus exact
+            <var>a</var><sub>origin</sub> reflex), and flyby-star gravity, aerodynamic Stokes drag
+            (∝&nbsp;Ω<sub>K</sub>/St), turbulent vertical dispersion, cavity- and truncation-aware
+            respawns, and Keplerian-sheared impact ejecta.
           </li>
           <li>
             <strong>GPU HDR Rendering (<code>Rgba16Float</code>):</strong> Composites a 64-step
-            half-resolution Beer–Lambert volumetric gas disk (with host-star spectral scattering,
-            1450&nbsp;K inner sublimation wall emission, and an edge-on dark equatorial lane),
-            anti-aliased dust and ejecta sprites, and raycast planets with analytic polar flattening
-            (up to 9.2% on Saturn-class giants), Oren–Nayar/Lommel–Seeliger regolith photometry,
-            C¹-smooth gas-giant limb darkening, GGX ocean sun-glint, shared ring
-            scattering/shadowing, Claret limb-darkened protostars, and 3D orbiting moons with
-            analytic planetary eclipse shadows (shown when paused or below 0.18× speed). HDR buffers
-            pass through a 3-level progressive Karis bloom pyramid and an AgX Punchy filmic tone
-            curve.
+            half-resolution Beer–Lambert volumetric gas disk (with host-star spectral scattering, a
+            feathered inner dust cavity anchored to the 1450&nbsp;K silicate sublimation front or
+            circumbinary tidal cavity, tidal wakes, and an edge-on dark equatorial lane), anti-aliased dust and ejecta sprites, and raycast planets with analytic polar
+            flattening (up to 9.2% on Saturn-class giants), multi-star illumination (summing up to
+            three luminous stars per fragment for dual/triple crescents, spectral tints, GGX ocean
+            sun-glints, Cassini ring shadows, and analytic moon eclipses), Oren–Nayar/Lommel–Seeliger
+            regolith photometry, C¹-smooth gas-giant limb darkening, Claret limb-darkened protostars,
+            and 3D orbiting moons (shown when paused or below 0.18× speed). HDR buffers pass through
+            a 3-level progressive Karis bloom pyramid and an AgX Punchy filmic tone curve.
           </li>
         </ul>
 
@@ -1042,27 +1163,30 @@
         </figure>
       </section>
 
-      <!-- 10 -->
-      <section id="s10">
-        <h2><span class="num">10</span>What is first-principles, and what is simplified</h2>
+      <!-- 11 -->
+      <section id="s11">
+        <h2><span class="num">11</span>What is first-principles, and what is simplified</h2>
         <p>
-          All seven presets (<em>Solar System Analog</em>, <em>Compact Super-Earths</em>,
-          <em>Hot Jupiter Migration</em>, <em>Heavy Metal-Rich Disk</em>,
-          <em>Metal-Poor Terrestrial</em>, <em>Grand Tack Resonance</em>, and
-          <em>TRAPPIST-1 Resonant Chain</em>) execute the same physics code, differing only in
-          stellar mass, initial disk mass, metallicity, disk lifetime, viscosity, migration torque
-          multiplier, and RNG seed. Figure&nbsp;6 summarizes the emergent architectures and the
-          table below audits which mechanisms are solved directly versus parameterized.
+          All ten presets (seven single-star disks — <em>Solar System Analog</em>,
+          <em>Compact Super-Earths</em>, <em>Hot Jupiter Migration</em>,
+          <em>Heavy Metal-Rich Disk</em>, <em>Metal-Poor Terrestrial</em>,
+          <em>Grand Tack Resonance</em>, and <em>TRAPPIST-1 Resonant Chain</em> — plus three
+          multi-star hierarchies: <em>Circumbinary Pair</em>, <em>Wide Binary</em>, and
+          <em>Hierarchical Trinary</em>) execute the same physics code, differing only in stellar
+          hierarchy and masses, initial disk mass, metallicity, disk lifetime, viscosity, migration
+          torque multiplier, and RNG seed. Figure&nbsp;6 summarizes the single-star preset
+          architectures and the table below audits which mechanisms are solved directly versus
+          parameterized.
         </p>
 
-        <!-- Diagram 6: Seven-Scenario Emergent Outcome Map & Radius Valley -->
+        <!-- Diagram 6: Seven Single-Star Preset Outcome Map & Radius Valley -->
         <figure class="diagram">
           <svg viewBox="0 0 760 300" role="img" aria-labelledby="d6-title d6-desc">
-            <title id="d6-title">Typical Emergent Architectures Across All Seven Presets and XUV Radius Valley</title>
-            <desc id="d6-desc">Left log-log summary diagram shows typical final planet mass versus semi-major axis regions for all seven presets: Solar Analog, Hot Jupiter, Compact Super-Earths, TRAPPIST-1 Resonant Chain, Metal-Poor Terrestrial, Heavy Multi-Giant, and Grand Tack migration path. Right schematic plots planet radius versus orbital distance showing the Owen-Wu photoevaporation boundary separating stripped rocky super-Earths from intact sub-Neptunes.</desc>
+            <title id="d6-title">Typical Emergent Architectures Across the Seven Single-Star Presets and XUV Radius Valley</title>
+            <desc id="d6-desc">Left log-log summary diagram shows typical final planet mass versus semi-major axis regions for the seven single-star presets: Solar Analog, Hot Jupiter, Compact Super-Earths, TRAPPIST-1 Resonant Chain, Metal-Poor Terrestrial, Heavy Multi-Giant, and Grand Tack migration path. Right schematic plots planet radius versus orbital distance showing the Owen-Wu photoevaporation boundary separating stripped rocky super-Earths from intact sub-Neptunes.</desc>
 
             <!-- Left Panel: Mass vs Semi-Major Axis -->
-            <text x="54" y="18" fill="#c7d2fe" font-size="11" font-weight="700" letter-spacing="0.06em">TYPICAL ARCHITECTURES (ALL 7 PRESETS)</text>
+            <text x="54" y="18" fill="#c7d2fe" font-size="11" font-weight="700" letter-spacing="0.06em">TYPICAL ARCHITECTURES (7 SINGLE-STAR PRESETS)</text>
             <g stroke="rgba(255,255,255,0.08)" stroke-width="1">
               <line x1="111" y1="30" x2="111" y2="242"/>
               <line x1="254" y1="30" x2="254" y2="242"/>
@@ -1178,10 +1302,12 @@
             </g>
           </svg>
           <figcaption>
-            <strong>Figure 6 — Schematic architecture map and XUV radius valley.</strong> Left:
-            representative final mass–distance regions produced by the seven presets (quantitative
-            ensemble statistics are listed below). Right: Owen–Wu XUV photoevaporation separates
-            close-in stripped rocky super-Earths from intact sub-Neptunes across ~1.7–2.0&nbsp;R⊕.
+            <strong>Figure 6 — Schematic single-star architecture map and XUV radius valley.</strong>
+            Left: representative final mass–distance regions produced by the seven single-star
+            presets (quantitative ensemble statistics are listed below; multi-star hierarchies are
+            covered in Section&nbsp;<a href="#s09">09</a>). Right: Owen–Wu XUV photoevaporation
+            separates close-in stripped rocky super-Earths from intact sub-Neptunes across
+            ~1.7–2.0&nbsp;R⊕.
           </figcaption>
         </figure>
 
@@ -1198,7 +1324,12 @@
               <tr>
                 <td><strong><em>N</em>-body gravity &amp; reflex</strong></td>
                 <td><span class="badge badge-real">Direct</span></td>
-                <td>Double-precision Velocity Verlet with exact indirect reflex, adaptive Δ<var>t</var>&nbsp;≤&nbsp;<var>P</var><sub>min</sub>/18 (up to 180 substeps), minor-body gravity partitioning below 0.012&nbsp;M⊕ when <var>N</var>&nbsp;&gt;&nbsp;24, and flyby back-reaction.</td>
+                <td>Double-precision Velocity Verlet for 1–3 bound stars, planets, and flyby stars with exact disk-host <var>a</var><sub>origin</sub> reflex, adaptive Δ<var>t</var>&nbsp;≤&nbsp;min(<var>P</var><sub>min</sub>/18,&nbsp;<var>P</var><sub>bin</sub>/40) (up to 240 substeps), and minor-body gravity partitioning below 0.012&nbsp;M⊕ when <var>N</var>&nbsp;&gt;&nbsp;24.</td>
+              </tr>
+              <tr>
+                <td><strong>Multi-star disk &amp; HZ</strong></td>
+                <td><span class="badge badge-param">Calibrated</span></td>
+                <td>Holman–Wiegert P/S-type stability radii, Artymowicz–Lubow / Pichardo axisymmetric inner cavity and outer tidal truncation tapers on <code>DiskGrid</code> (producing an emergent <var>η</var>&nbsp;&lt;&nbsp;0 cavity trap), Mardling–Aarseth hierarchical bounds, and Haghighipour–Kaltenegger spectrally weighted HZ.</td>
               </tr>
               <tr>
                 <td><strong>1D gas &amp; pebble transport</strong></td>
@@ -1239,12 +1370,13 @@
           </table>
         </div>
 
-        <h3>Ensemble benchmark summary (102 headless native runs)</h3>
+        <h3>Ensemble benchmark summary (102 headless single-star runs)</h3>
         <p>
           To test whether these coupled equations reproduce broad exoplanet population trends, a
-          102-run headless <code>f64</code> benchmark (42 seven-preset 40&nbsp;Myr runs, 60
-          randomized 45&nbsp;Myr FGK and M-dwarf systems, plus 100&nbsp;Myr conservation checks)
-          was compared against observational surveys:
+          102-run headless <code>f64</code> single-star benchmark (42 seven-preset 40&nbsp;Myr runs,
+          60 randomized 45&nbsp;Myr FGK and M-dwarf systems, plus 100&nbsp;Myr conservation checks)
+          was compared against observational surveys (multi-star hierarchies are verified separately
+          by the release conservation and formation tests in Section&nbsp;<a href="#s09">09</a>):
         </p>
         <div class="table-wrap">
           <table class="audit-table">
@@ -1303,9 +1435,9 @@
         </div>
       </section>
 
-      <!-- 11 -->
-      <section id="s11">
-        <h2><span class="num">11</span>References</h2>
+      <!-- 12 -->
+      <section id="s12">
+        <h2><span class="num">12</span>References</h2>
         <ol class="refs">
           <li id="r1"><cite>Dehnen, W. &amp; Read, J. I.</cite> (2011). <a href="https://doi.org/10.1140/epjp/i2011-11055-3" target="_blank" rel="noopener noreferrer">“N-body simulations of gravitational dynamics.”</a> <em>Eur. Phys. J. Plus</em> 126, 55.</li>
           <li id="r2"><cite>Chiang, E. I. &amp; Goldreich, P.</cite> (1997). <a href="https://doi.org/10.1086/304869" target="_blank" rel="noopener noreferrer">“Spectral Energy Distributions of T Tauri Stars with Passive Circumstellar Disks.”</a> <em>ApJ</em> 490, 368–376.</li>
@@ -1353,6 +1485,12 @@
           <li id="r44"><cite>Owen, J. E. &amp; Wu, Y.</cite> (2017). <a href="https://doi.org/10.3847/1538-4357/aa890a" target="_blank" rel="noopener noreferrer">“The Evaporation Valley in the Kepler Planets.”</a> <em>ApJ</em> 847, 29.</li>
           <li id="r45"><cite>Fulton, B. J. et al.</cite> (2017). <a href="https://doi.org/10.3847/1538-3881/aa80eb" target="_blank" rel="noopener noreferrer">“The California-Kepler Survey. III. A Gap in the Radius Distribution of Small Planets.”</a> <em>AJ</em> 154, 109.</li>
           <li id="r46"><cite>Fulton, B. J. et al.</cite> (2021). <a href="https://doi.org/10.3847/1538-4365/abfcc1" target="_blank" rel="noopener noreferrer">“California Legacy Survey. II. Occurrence of Giant Planets beyond the Ice Line.”</a> <em>ApJS</em> 255, 14.</li>
+          <li id="r47"><cite>Mardling, R. A. &amp; Aarseth, S. J.</cite> (2001). <a href="https://doi.org/10.1046/j.1365-8711.2001.03974.x" target="_blank" rel="noopener noreferrer">“Tidal interactions in star cluster simulations.”</a> <em>MNRAS</em> 321, 398–420.</li>
+          <li id="r48"><cite>Holman, M. J. &amp; Wiegert, P. A.</cite> (1999). <a href="https://doi.org/10.1086/300695" target="_blank" rel="noopener noreferrer">“Long-Term Stability of Planets in Binary Systems.”</a> <em>AJ</em> 117, 621–628.</li>
+          <li id="r49"><cite>Artymowicz, P. &amp; Lubow, S. H.</cite> (1994). <a href="https://doi.org/10.1086/173679" target="_blank" rel="noopener noreferrer">“Dynamics of binary-disk interaction. 1: Resonances and disk gap sizes.”</a> <em>ApJ</em> 421, 651–667.</li>
+          <li id="r50"><cite>Pichardo, B., Sparke, L. S. &amp; Aguilar, L. A.</cite> (2005). <a href="https://doi.org/10.1111/j.1365-2966.2005.08905.x" target="_blank" rel="noopener noreferrer">“Circumstellar and circumbinary discs in eccentric stellar binaries.”</a> <em>MNRAS</em> 359, 521–530.</li>
+          <li id="r51"><cite>Pierens, A. &amp; Nelson, R. P.</cite> (2013). <a href="https://doi.org/10.1051/0004-6361/201321777" target="_blank" rel="noopener noreferrer">“Migration and gas accretion scenarios for the Kepler 16, 34, and 35 circumbinary planets.”</a> <em>A&amp;A</em> 556, A134.</li>
+          <li id="r52"><cite>Haghighipour, N. &amp; Kaltenegger, L.</cite> (2013). <a href="https://doi.org/10.1088/0004-637X/777/2/166" target="_blank" rel="noopener noreferrer">“Calculating the Habitable Zone of Binary Star Systems. II. P-Type Binaries.”</a> <em>ApJ</em> 777, 166.</li>
         </ol>
       </section>
 

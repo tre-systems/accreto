@@ -12,13 +12,15 @@
 //! 5. Hill-bounded Leinhardt & Stewart (2012) giant impacts (mergers + hit-and-run mantle stripping)
 //!    and Owen & Wu (2017) XUV photoevaporation carving the Fulton radius valley.
 
-use crate::disk::{DiskGrid, DiskPerturber, GRID_BINS};
-use crate::scenarios::{ScenarioId, SimConfig};
+use crate::disk::{DiskBounds, DiskGrid, DiskPerturber, GRID_BINS};
+use crate::scenarios::{ScenarioId, SimConfig, StarArchitecture};
 use crate::units::{
     CO2_ICE_LINE_K, CODE_TIME_PER_YEAR, EARTH_MASS_IN_SOLAR, EARTH_MASSES_PER_JUPITER,
     EARTH_RADIUS_IN_AU, PlanetScaleMode, SNOW_LINE_TEMP_K, adaptive_zoom_scale,
-    compute_orbital_elements, effective_luminosity, habitable_zone_au, hill_radius_au,
-    planet_radius_earth, star_effective_temp_k, star_radius_au, visual_radius_au,
+    artymowicz_lubow_cavity_au, artymowicz_lubow_outer_trunc_au, combined_effective_luminosity,
+    compute_orbital_elements, effective_luminosity, hill_radius_au, holman_wiegert_ptype_crit_au,
+    multi_star_habitable_zone_au, planet_radius_earth, star_effective_temp_k, star_radius_au,
+    visual_radius_au,
 };
 use glam::{DVec3, Vec3Swizzles};
 use rand::rngs::StdRng;
@@ -597,6 +599,42 @@ pub struct PlanetSnapshot {
     pub z: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StarRole {
+    Primary,
+    InnerCompanion,
+    OuterCompanion,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct StarBody {
+    pub id: u32,
+    pub label: &'static str,
+    pub role: StarRole,
+    pub mass_solar: f64,
+    pub pos: DVec3,
+    pub vel: DVec3,
+    pub acc: DVec3,
+    pub semi_major_axis_au: f64,
+    pub eccentricity: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StarSnapshot {
+    pub id: u32,
+    pub label: &'static str,
+    pub role: StarRole,
+    pub mass_solar: f64,
+    pub temp_k: f64,
+    pub luminosity_solar: f64,
+    pub orbit_au: f64,
+    pub dist_au: f64,
+    pub eccentricity: f64,
+    pub x: f64,
+    pub z: f64,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct FlybyStar {
     pub active: bool,
@@ -626,6 +664,8 @@ impl Default for FlybyStar {
 pub struct SystemTelemetry {
     pub scenario: ScenarioId,
     pub scenario_label: &'static str,
+    pub star_architecture: StarArchitecture,
+    pub star_architecture_label: &'static str,
     pub seed_str: String,
     pub epoch: FormationEpoch,
     pub epoch_label: &'static str,
@@ -639,9 +679,13 @@ pub struct SystemTelemetry {
     pub co2_line_au: f64,
     pub hz_inner_au: f64,
     pub hz_outer_au: f64,
+    pub inner_cavity_au: f64,
+    pub outer_trunc_au: f64,
     pub star_mass_solar: f64,
+    pub host_mass_solar: f64,
     pub star_temp_k: f64,
     pub star_luminosity_solar: f64,
+    pub stars: Vec<StarSnapshot>,
     pub active_bodies: usize,
     pub planet_count: usize,
     pub gas_giant_count: usize,
@@ -670,6 +714,11 @@ pub struct SystemTelemetry {
 pub struct Simulation {
     pub config: SimConfig,
     pub disk: DiskGrid,
+    /// Bound stars in the system (1 for Single, 2 for Binary, 3 for Hierarchical Trinary).
+    pub stars: Vec<StarBody>,
+    /// Exact inertial acceleration of the disk-host frame origin (Star A for Single/WideBinary,
+    /// Inner Binary COM for CloseBinary/Trinary) — uploaded to GPU compute so dust sees exact tides!
+    pub origin_acc: DVec3,
     pub bodies: Vec<Body>,
     pub flyby_star: FlybyStar,
     pub age_myr: f64,
@@ -697,18 +746,286 @@ pub struct Simulation {
 }
 
 impl Simulation {
-    pub fn new(config: SimConfig) -> Self {
-        let disk = DiskGrid::new(
-            config.star_mass_solar,
+    fn build_stars(config: &SimConfig) -> Vec<StarBody> {
+        let m_a = config.star_mass_solar.clamp(0.10, 2.0);
+        match config.star_architecture {
+            StarArchitecture::Single => vec![StarBody {
+                id: 0,
+                label: "Star A",
+                role: StarRole::Primary,
+                mass_solar: m_a,
+                pos: DVec3::ZERO,
+                vel: DVec3::ZERO,
+                acc: DVec3::ZERO,
+                semi_major_axis_au: 0.0,
+                eccentricity: 0.0,
+            }],
+            StarArchitecture::CloseBinary => {
+                let m_b = config.companion_mass_solar.clamp(0.10, 1.50);
+                let a_in = config.binary_sep_au.clamp(0.15, 0.65);
+                let e_in = config.binary_ecc.clamp(0.0, 0.38);
+                let m_in = m_a + m_b;
+                // Periapsis separation & exact Keplerian prograde velocity in Inner Binary COM frame
+                let r_rel = a_in * (1.0 - e_in);
+                let v_rel = (m_in / a_in * (1.0 + e_in) / (1.0 - e_in)).sqrt();
+                let phi = -0.99_f64;
+                let r_hat = DVec3::new(phi.cos(), 0.0, phi.sin());
+                let t_hat = DVec3::new(phi.sin(), 0.0, -phi.cos());
+                let fa = m_b / m_in;
+                let fb = m_a / m_in;
+                vec![
+                    StarBody {
+                        id: 0,
+                        label: "Star A",
+                        role: StarRole::Primary,
+                        mass_solar: m_a,
+                        pos: -r_hat * (r_rel * fa),
+                        vel: -t_hat * (v_rel * fa),
+                        acc: DVec3::ZERO,
+                        semi_major_axis_au: a_in * fa,
+                        eccentricity: e_in,
+                    },
+                    StarBody {
+                        id: 1,
+                        label: "Star B",
+                        role: StarRole::InnerCompanion,
+                        mass_solar: m_b,
+                        pos: r_hat * (r_rel * fb),
+                        vel: t_hat * (v_rel * fb),
+                        acc: DVec3::ZERO,
+                        semi_major_axis_au: a_in * fb,
+                        eccentricity: e_in,
+                    },
+                ]
+            }
+            StarArchitecture::WideBinary => {
+                let m_b = config.companion_mass_solar.clamp(0.10, 1.50);
+                let a_bin = config.binary_sep_au.clamp(10.0, 36.0);
+                let e_bin = config.binary_ecc.clamp(0.0, 0.40);
+                let mu = m_a + m_b;
+                let r_rel = a_bin * (1.0 - e_bin);
+                let v_rel = (mu / a_bin * (1.0 + e_bin) / (1.0 - e_bin)).sqrt();
+                let phi = -1.30_f64;
+                let r_hat = DVec3::new(phi.cos(), 0.0, phi.sin());
+                let t_hat = DVec3::new(phi.sin(), 0.0, -phi.cos());
+                vec![
+                    StarBody {
+                        id: 0,
+                        label: "Star A",
+                        role: StarRole::Primary,
+                        mass_solar: m_a,
+                        pos: DVec3::ZERO,
+                        vel: DVec3::ZERO,
+                        acc: DVec3::ZERO,
+                        semi_major_axis_au: 0.0,
+                        eccentricity: 0.0,
+                    },
+                    StarBody {
+                        id: 1,
+                        label: "Star B",
+                        role: StarRole::OuterCompanion,
+                        mass_solar: m_b,
+                        pos: r_hat * r_rel,
+                        vel: t_hat * v_rel,
+                        acc: DVec3::ZERO,
+                        semi_major_axis_au: a_bin,
+                        eccentricity: e_bin,
+                    },
+                ]
+            }
+            StarArchitecture::Trinary => {
+                let m_b = config.companion_mass_solar.clamp(0.10, 1.50);
+                let a_in = config.binary_sep_au.clamp(0.15, 0.65);
+                let e_in = config.binary_ecc.clamp(0.0, 0.35);
+                let m_in = m_a + m_b;
+                let r_rel = a_in * (1.0 - e_in);
+                let v_rel = (m_in / a_in * (1.0 + e_in) / (1.0 - e_in)).sqrt();
+                let phi_in = -0.99_f64;
+                let r_hat_in = DVec3::new(phi_in.cos(), 0.0, phi_in.sin());
+                let t_hat_in = DVec3::new(phi_in.sin(), 0.0, -phi_in.cos());
+                let fa = m_b / m_in;
+                let fb = m_a / m_in;
+
+                let m_c = config.outer_star_mass_solar.clamp(0.10, 1.20);
+                let a_out = config.outer_star_sep_au.max(a_in * 28.0).clamp(16.0, 40.0);
+                let e_out = 0.16_f64;
+                let mu_out = m_in + m_c;
+                let r_out = a_out * (1.0 - e_out);
+                let v_out = (mu_out / a_out * (1.0 + e_out) / (1.0 - e_out)).sqrt();
+                let phi_out = -1.28_f64;
+                let r_hat_out = DVec3::new(phi_out.cos(), 0.0, phi_out.sin());
+                let t_hat_out = DVec3::new(phi_out.sin(), 0.0, -phi_out.cos());
+
+                vec![
+                    StarBody {
+                        id: 0,
+                        label: "Star A",
+                        role: StarRole::Primary,
+                        mass_solar: m_a,
+                        pos: -r_hat_in * (r_rel * fa),
+                        vel: -t_hat_in * (v_rel * fa),
+                        acc: DVec3::ZERO,
+                        semi_major_axis_au: a_in * fa,
+                        eccentricity: e_in,
+                    },
+                    StarBody {
+                        id: 1,
+                        label: "Star B",
+                        role: StarRole::InnerCompanion,
+                        mass_solar: m_b,
+                        pos: r_hat_in * (r_rel * fb),
+                        vel: t_hat_in * (v_rel * fb),
+                        acc: DVec3::ZERO,
+                        semi_major_axis_au: a_in * fb,
+                        eccentricity: e_in,
+                    },
+                    StarBody {
+                        id: 2,
+                        label: "Star C",
+                        role: StarRole::OuterCompanion,
+                        mass_solar: m_c,
+                        pos: r_hat_out * r_out,
+                        vel: t_hat_out * v_out,
+                        acc: DVec3::ZERO,
+                        semi_major_axis_au: a_out,
+                        eccentricity: e_out,
+                    },
+                ]
+            }
+        }
+    }
+
+    fn disk_bounds_for_config(config: &SimConfig) -> DiskBounds {
+        match config.star_architecture {
+            StarArchitecture::Single => DiskBounds::default(),
+            StarArchitecture::CloseBinary => {
+                let m_a = config.star_mass_solar;
+                let m_b = config.companion_mass_solar;
+                let inner_cav =
+                    artymowicz_lubow_cavity_au(config.binary_sep_au, config.binary_ecc, m_a, m_b);
+                let l0 = combined_effective_luminosity(&[m_a, m_b], 0.0, 1.0);
+                DiskBounds {
+                    inner_cavity_au: inner_cav,
+                    outer_trunc_au: 0.0,
+                    initial_host_lum_solar: l0,
+                }
+            }
+            StarArchitecture::WideBinary => {
+                let m_a = config.star_mass_solar;
+                let m_b = config.companion_mass_solar;
+                let outer_t = artymowicz_lubow_outer_trunc_au(
+                    config.binary_sep_au,
+                    config.binary_ecc,
+                    m_a,
+                    m_b,
+                );
+                DiskBounds {
+                    inner_cavity_au: 0.0,
+                    outer_trunc_au: outer_t,
+                    initial_host_lum_solar: effective_luminosity(m_a, 0.0, 1.0),
+                }
+            }
+            StarArchitecture::Trinary => {
+                let m_a = config.star_mass_solar;
+                let m_b = config.companion_mass_solar;
+                let m_c = config.outer_star_mass_solar;
+                let inner_cav =
+                    artymowicz_lubow_cavity_au(config.binary_sep_au, config.binary_ecc, m_a, m_b);
+                let outer_t =
+                    artymowicz_lubow_outer_trunc_au(config.outer_star_sep_au, 0.16, m_a + m_b, m_c);
+                let l0 = combined_effective_luminosity(&[m_a, m_b], 0.0, 1.0);
+                DiskBounds {
+                    inner_cavity_au: inner_cav,
+                    outer_trunc_au: outer_t,
+                    initial_host_lum_solar: l0,
+                }
+            }
+        }
+    }
+
+    /// Disk-hosting gravitational mass (`M_A` for Single/WideBinary, `M_A + M_B` for P-type circumbinary).
+    #[inline]
+    pub fn host_mass_solar(&self) -> f64 {
+        if self.config.star_architecture.is_circumbinary() && self.stars.len() >= 2 {
+            self.stars[0].mass_solar + self.stars[1].mass_solar
+        } else if let Some(s0) = self.stars.first() {
+            s0.mass_solar
+        } else {
+            self.config.star_mass_solar
+        }
+    }
+
+    /// Total bound stellar mass across all 1-3 stars in the hierarchy.
+    #[inline]
+    pub fn total_bound_star_mass(&self) -> f64 {
+        self.stars
+            .iter()
+            .map(|s| s.mass_solar)
+            .sum::<f64>()
+            .max(0.1)
+    }
+
+    /// Slice-backed list of disk-hosting star masses (1 for Single/WideBinary, 2 for CloseBinary/Trinary).
+    #[inline]
+    pub fn host_star_masses(&self) -> ([f64; 2], usize) {
+        if self.config.star_architecture.is_circumbinary() && self.stars.len() >= 2 {
+            ([self.stars[0].mass_solar, self.stars[1].mass_solar], 2)
+        } else if let Some(s0) = self.stars.first() {
+            ([s0.mass_solar, 0.0], 1)
+        } else {
+            ([self.config.star_mass_solar, 0.0], 1)
+        }
+    }
+
+    /// Combined bolometric luminosity (L_sun) of the disk-hosting star(s).
+    #[inline]
+    pub fn host_effective_luminosity(&self) -> f64 {
+        let (arr, n) = self.host_star_masses();
+        combined_effective_luminosity(&arr[..n], self.age_myr, self.gas_fraction)
+    }
+
+    /// Luminosity-weighted effective color temperature (K) of the disk-hosting star(s).
+    #[inline]
+    pub fn host_weighted_temp_k(&self) -> f64 {
+        let (arr, n) = self.host_star_masses();
+        let mut num = 0.0;
+        let mut den = 0.0;
+        for &m in &arr[..n] {
+            let l = effective_luminosity(m, self.age_myr, self.gas_fraction);
+            let t = star_effective_temp_k(m, self.age_myr);
+            num += l * t;
+            den += l;
+        }
+        if den > 1e-9 {
+            num / den
+        } else {
+            star_effective_temp_k(self.config.star_mass_solar, self.age_myr)
+        }
+    }
+
+    pub fn new(mut config: SimConfig) -> Self {
+        config.sanitize_multi_star();
+        let stars = Self::build_stars(&config);
+        let bounds = Self::disk_bounds_for_config(&config);
+        let host_m = config.host_mass_solar();
+        let disk = DiskGrid::new_with_bounds(
+            host_m,
             config.disk_mass_mmsn,
             config.metallicity,
             config.alpha_visc,
+            bounds,
         );
-        let (hz_in, hz_out) = habitable_zone_au(config.star_mass_solar);
+        let (hz_in, hz_out) = if config.star_architecture.is_circumbinary() && stars.len() >= 2 {
+            multi_star_habitable_zone_au(&[stars[0].mass_solar, stars[1].mass_solar])
+        } else {
+            multi_star_habitable_zone_au(&[stars[0].mass_solar])
+        };
         let r_snow = disk.r_snow;
         let mut sim = Self {
             config,
             disk,
+            stars,
+            origin_acc: DVec3::ZERO,
             bodies: Vec::with_capacity(MAX_GPU_BODIES),
             flyby_star: FlybyStar::default(),
             age_myr: 0.0,
@@ -737,15 +1054,21 @@ impl Simulation {
         sim
     }
 
-    pub fn reset(&mut self, config: SimConfig) {
+    pub fn reset(&mut self, mut config: SimConfig) {
+        config.sanitize_multi_star();
         self.config = config;
-        self.disk = DiskGrid::new(
-            self.config.star_mass_solar,
+        self.stars = Self::build_stars(&self.config);
+        self.origin_acc = DVec3::ZERO;
+        let bounds = Self::disk_bounds_for_config(&self.config);
+        self.disk = DiskGrid::new_with_bounds(
+            self.config.host_mass_solar(),
             self.config.disk_mass_mmsn,
             self.config.metallicity,
             self.config.alpha_visc,
+            bounds,
         );
-        let (hz_in, hz_out) = habitable_zone_au(self.config.star_mass_solar);
+        let (arr, n) = self.host_star_masses();
+        let (hz_in, hz_out) = multi_star_habitable_zone_au(&arr[..n]);
         self.hz_inner = hz_in;
         self.hz_outer = hz_out;
         self.snow_line = self.disk.r_snow;
@@ -769,7 +1092,11 @@ impl Simulation {
 
     /// Refresh stellar-mass-dependent boundaries immediately when the user adjusts Stellar Mass live.
     pub fn refresh_stellar_bounds(&mut self) {
-        let (hz_in, hz_out) = habitable_zone_au(self.config.star_mass_solar);
+        if let Some(s0) = self.stars.first_mut() {
+            s0.mass_solar = self.config.star_mass_solar.clamp(0.10, 2.0);
+        }
+        let (arr, n) = self.host_star_masses();
+        let (hz_in, hz_out) = multi_star_habitable_zone_au(&arr[..n]);
         self.hz_inner = hz_in;
         self.hz_outer = hz_out;
     }
@@ -780,10 +1107,29 @@ impl Simulation {
     /// Kokubo-Ida inner oligarchs, and Drążkowska & Alibert (2017) snow-line pebble pileup.
     fn seed_system(&mut self) {
         let mut rng = StdRng::seed_from_u64(self.config.seed);
-        let m_star = self.config.star_mass_solar;
+        let m_star = self.host_mass_solar();
         let r_snow = self.disk.r_snow;
-        let r_in_seed = (self.disk.r_in * 2.4).max(0.20 * m_star.powf(0.70));
-        let r_out_seed = (self.disk.r_out * 0.72).clamp(10.0, 40.0);
+        let is_cb = self.config.star_architecture.is_circumbinary();
+        let a_crit_p = if is_cb && self.stars.len() >= 2 {
+            holman_wiegert_ptype_crit_au(
+                self.config.binary_sep_au,
+                self.config.binary_ecc,
+                self.stars[0].mass_solar,
+                self.stars[1].mass_solar,
+            )
+        } else {
+            0.0
+        };
+        let mut r_in_seed = (self.disk.r_in * 2.4).max(0.20 * m_star.powf(0.70));
+        if is_cb {
+            r_in_seed = r_in_seed.max(a_crit_p * 1.04);
+        }
+        let mut r_out_seed = (self.disk.r_out * 0.72).clamp(10.0, 40.0);
+        if self.disk.outer_trunc_au > 0.0 {
+            r_out_seed = r_out_seed
+                .min(self.disk.outer_trunc_au * 1.12)
+                .max(r_in_seed * 3.0);
+        }
         let ln_min = r_in_seed.ln();
         let ln_max = r_out_seed.ln();
 
@@ -865,13 +1211,21 @@ impl Simulation {
         //    (Izidoro et al. 2022 inner silicate-ring concentration). Every seed starts at sub-Lunar scale
         //    (0.0036 - 0.0095 M_earth, << 0.12 M_earth planet threshold) so ZERO planets exist at t = 0!
         let n_terrestrial = 10_usize;
-        let r_ter_min = if m_star < 0.20 {
+        let mut r_ter_min = if m_star < 0.20 {
             self.disk.r_in * 1.45
         } else {
             (self.disk.r_in * 2.8).max(0.24 * m_star.powf(0.85))
         };
-        let r_ter_max = (r_snow * 0.85).max(r_ter_min * 2.8);
-        let r_ring_peak = (0.31 * r_snow).clamp(r_ter_min * 1.4, r_ter_max * 0.72);
+        if is_cb {
+            r_ter_min = r_ter_min.max(a_crit_p * 1.06);
+        }
+        let mut r_ter_max = (r_snow * 0.85).max(r_ter_min * 2.8);
+        if self.disk.outer_trunc_au > 0.0 {
+            r_ter_max = r_ter_max
+                .min(self.disk.outer_trunc_au * 0.72)
+                .max(r_ter_min * 1.65);
+        }
+        let r_ring_peak = (0.31 * r_snow).clamp(r_ter_min * 1.25, r_ter_max * 0.75);
         for i in 0..n_terrestrial {
             if self.bodies.len() >= MAX_GPU_BODIES {
                 break;
@@ -953,8 +1307,13 @@ impl Simulation {
         // and Drążkowska & Alibert (2017) snow-line pileup, starting at sub-Lunar scale (0.0064 - 0.0108 M_earth)
         // so ZERO planets exist at t = 0 and cores genuinely grow over Myr via pebble accretion!
         let n_winners = 5_usize;
-        let win_r_min = (r_snow * 1.22).max(r_in_seed * 2.0);
-        let win_r_max = (r_out_seed * 0.78).max(win_r_min * 3.8);
+        let mut win_r_min = (r_snow * 1.22).max(r_in_seed * 2.0);
+        let mut win_r_max = (r_out_seed * 0.78).max(win_r_min * 3.8);
+        if self.disk.outer_trunc_au > 0.0 {
+            let r_t = self.disk.outer_trunc_au;
+            win_r_min = (r_snow * 1.12).max(r_in_seed * 1.35).min(r_t * 0.74);
+            win_r_max = (r_t * 0.96).max(win_r_min * 1.32);
+        }
         for w in 0..n_winners {
             if self.bodies.len() >= MAX_GPU_BODIES {
                 break;
@@ -1023,7 +1382,7 @@ impl Simulation {
         self.compute_accelerations();
         self.sync_disk_perturbers();
         self.disk
-            .recompute_gaps(self.config.star_mass_solar, &self.perturber_scratch);
+            .recompute_gaps(self.host_mass_solar(), &self.perturber_scratch);
         self.disk.pack_gpu_bins();
     }
 
@@ -1054,7 +1413,7 @@ impl Simulation {
                 .seed
                 .wrapping_add(self.event_counter.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
         );
-        let m_star = self.config.star_mass_solar;
+        let m_star = self.host_mass_solar();
         let mass_me = 365.0 * (0.82 + 0.48 * rng.random::<f64>());
         let mu = m_star + mass_me * EARTH_MASS_IN_SOLAR;
 
@@ -1154,11 +1513,11 @@ impl Simulation {
                 .seed
                 .wrapping_add(self.event_counter.wrapping_mul(0xBF58_476D_1CE4_E5B9)),
         );
-        let m_star = self.config.star_mass_solar;
+        let m_star = self.total_bound_star_mass();
         let m_fly = (0.55 * m_star.sqrt()).clamp(0.22, 0.72);
         let mu = m_star + m_fly;
 
-        let r0 = (32.0 * m_star.sqrt()).clamp(13.0, 36.0);
+        let r0 = (32.0 * m_star.sqrt()).clamp(13.0, 38.0);
         let q = (14.0 * m_star.sqrt() * (0.85 + 0.30 * rng.random::<f64>())).clamp(4.5, 18.0);
         let e = 1.42_f64;
         let h = (mu * q * (1.0 + e)).sqrt();
@@ -1212,7 +1571,7 @@ impl Simulation {
             return (0.0, 0.0);
         }
 
-        let m_star = self.config.star_mass_solar;
+        let m_star = self.host_mass_solar();
 
         // Coupled clocks: 2.6 orbital yr/s & 0.185 Myr/s secular at 1x speed (0.30x default!)
         let mut orb_years_total = dt_real * 2.6 * speed_mult;
@@ -1227,11 +1586,18 @@ impl Simulation {
             }
         }
         let p_min_yr = (r_min_active.powi(3) / m_star.max(0.1)).sqrt();
-        let max_safe_dt_yr = (p_min_yr / 18.0).clamp(0.00022, 0.014);
+        let mut max_safe_dt_yr = (p_min_yr / 18.0).clamp(0.00022, 0.014);
+        // Also resolve tight inner stellar binary orbits with >= 40 symplectic steps per revolution!
+        if self.config.star_architecture.is_circumbinary() && self.stars.len() >= 2 {
+            let d_bin = (self.stars[1].pos - self.stars[0].pos).length().max(0.04);
+            let m_bin = (self.stars[0].mass_solar + self.stars[1].mass_solar).max(0.1);
+            let p_bin_yr = (d_bin.powi(3) / m_bin).sqrt();
+            max_safe_dt_yr = max_safe_dt_yr.min((p_bin_yr / 40.0).clamp(0.00018, 0.010));
+        }
 
-        // With 5.3x minor-partitioned gravity + disk_stride secular accretion, 180 exact symplectic
-        // substeps take < 0.8 ms in WASM — letting HotJupiter & TRAPPIST-1 accelerate smoothly to 3x-6x!
-        let max_substeps = 180_usize;
+        // With 5.3x minor-partitioned gravity + disk_stride secular accretion, 240 exact symplectic
+        // substeps take < 1.0 ms in WASM — letting HotJupiter, TRAPPIST-1 & CloseBinary run smoothly!
+        let max_substeps = 240_usize;
         let needed_substeps = (orb_years_total / max_safe_dt_yr).ceil() as usize;
         let substeps = needed_substeps.clamp(3, max_substeps);
         if needed_substeps > max_substeps {
@@ -1277,9 +1643,11 @@ impl Simulation {
             if s % disk_stride == 0 {
                 let dt_disk = dt_myr_sub * disk_stride.min(substeps - s) as f64;
                 self.sync_disk_perturbers();
-                self.disk.step(
+                let host_lum = self.host_effective_luminosity();
+                self.disk.step_with_lum(
                     dt_disk,
-                    self.config.star_mass_solar,
+                    m_star,
+                    host_lum,
                     self.age_myr,
                     self.config.metallicity,
                     self.config.disk_lifetime_myr,
@@ -1363,70 +1731,170 @@ impl Simulation {
 
         // Final GPU disk bin sync
         self.sync_disk_perturbers();
-        self.disk
-            .recompute_gaps(self.config.star_mass_solar, &self.perturber_scratch);
+        self.disk.recompute_gaps(m_star, &self.perturber_scratch);
         self.disk.pack_gpu_bins();
 
         (orb_years_total * CODE_TIME_PER_YEAR, myr_total)
     }
 
-    /// Exact N-body accelerations in heliocentric coordinates INCLUDING reduced mass `(M_star + m_i)`
-    /// and the stellar indirect reflex term `-sum_j G m_j r_j / r_j^3`!
+    /// Exact N-body accelerations in the disk-host coordinate frame:
+    /// - `Single` / `WideBinary`: Star-A-centric frame (`r_A == 0`) with exact indirect reflex `-a_A`.
+    /// - `CloseBinary` / `Trinary`: Inner-Binary-COM frame (`m_A r_A + m_B r_B == 0`) with exact
+    ///   indirect reflex `-a_COM = -(m_A a_A + m_B a_B) / (m_A + m_B)` from outer star(s) & planets!
+    ///
+    /// Mathematically equivalent to inertial barycentric N-body integration to full `f64` precision.
     pub fn compute_accelerations(&mut self) {
-        let m_star = self.config.star_mass_solar;
         let eps2 = 1.0e-8_f64; // 1e-4 AU softening
-        let n = self.bodies.len();
-
-        // 1. Stellar reflex acceleration a_star = sum_j G m_j r_j / (r_j^2 + eps^2)^(3/2)
-        // Unified flyby softening `eps2_fly = 0.01` (0.10 AU) eliminates monopole tidal errors on close-in worlds!
         let eps2_fly = 0.01_f64;
-        let mut a_star_planets = DVec3::ZERO;
-        for b in &self.bodies {
-            if !b.alive {
-                continue;
-            }
-            let r2 = b.pos.length_squared() + eps2;
-            let inv_r3 = 1.0 / (r2 * r2.sqrt());
-            a_star_planets += (b.total_mass_solar() * inv_r3) * b.pos;
-        }
-        let mut a_star = a_star_planets;
-        // Include indirect stellar reflex & orbital acceleration of an active Passing Star Flyby!
-        if self.flyby_star.active {
-            let pf = self.flyby_star.pos;
-            let rf2 = pf.length_squared() + eps2_fly;
-            let inv_rf3 = 1.0 / (rf2 * rf2.sqrt());
-            a_star += (self.flyby_star.mass_solar * inv_rf3) * pf;
-            self.flyby_star.acc =
-                -((m_star + self.flyby_star.mass_solar) * inv_rf3) * pf - a_star_planets;
-        }
+        let n = self.bodies.len();
+        let n_stars = self.stars.len();
 
-        // 2. Central attraction minus stellar reflex acceleration `a_star` (+ direct flyby pull & back-reaction).
-        let flyby_active = self.flyby_star.active;
-        let flyby_pos = self.flyby_star.pos;
-        let flyby_mass = self.flyby_star.mass_solar;
-        let mut flyby_planet_reaction = DVec3::ZERO;
-        for b in &mut self.bodies {
-            if !b.alive {
-                b.acc = DVec3::ZERO;
-                continue;
+        // Fast exact single-star path (bit-for-bit identical for all 7 single-star presets!)
+        if n_stars <= 1 {
+            let m_star = self.host_mass_solar();
+            let mut a_star_planets = DVec3::ZERO;
+            for b in &self.bodies {
+                if !b.alive {
+                    continue;
+                }
+                let r2 = b.pos.length_squared() + eps2;
+                let inv_r3 = 1.0 / (r2 * r2.sqrt());
+                a_star_planets += (b.total_mass_solar() * inv_r3) * b.pos;
             }
-            let r2 = b.pos.length_squared() + eps2;
-            let inv_r3 = 1.0 / (r2 * r2.sqrt());
-            b.acc = -(m_star * inv_r3) * b.pos - a_star;
+            let mut a_star = a_star_planets;
+            if self.flyby_star.active {
+                let pf = self.flyby_star.pos;
+                let rf2 = pf.length_squared() + eps2_fly;
+                let inv_rf3 = 1.0 / (rf2 * rf2.sqrt());
+                a_star += (self.flyby_star.mass_solar * inv_rf3) * pf;
+                self.flyby_star.acc =
+                    -((m_star + self.flyby_star.mass_solar) * inv_rf3) * pf - a_star_planets;
+            }
+            self.origin_acc = a_star;
+            if let Some(s0) = self.stars.first_mut() {
+                s0.acc = DVec3::ZERO;
+            }
+
+            let flyby_active = self.flyby_star.active;
+            let flyby_pos = self.flyby_star.pos;
+            let flyby_mass = self.flyby_star.mass_solar;
+            let mut flyby_planet_reaction = DVec3::ZERO;
+            for b in &mut self.bodies {
+                if !b.alive {
+                    b.acc = DVec3::ZERO;
+                    continue;
+                }
+                let r2 = b.pos.length_squared() + eps2;
+                let inv_r3 = 1.0 / (r2 * r2.sqrt());
+                b.acc = -(m_star * inv_r3) * b.pos - a_star;
+                if flyby_active {
+                    let df = flyby_pos - b.pos;
+                    let df2 = df.length_squared() + eps2_fly;
+                    let inv_df3 = 1.0 / (df2 * df2.sqrt());
+                    b.acc += (flyby_mass * inv_df3) * df;
+                    flyby_planet_reaction -= (b.total_mass_solar() * inv_df3) * df;
+                }
+            }
             if flyby_active {
-                let df = flyby_pos - b.pos;
-                let df2 = df.length_squared() + eps2_fly;
-                let inv_df3 = 1.0 / (df2 * df2.sqrt());
-                b.acc += (flyby_mass * inv_df3) * df;
-                // Equal-and-opposite planetary back-reaction onto the flyby star!
-                flyby_planet_reaction -= (b.total_mass_solar() * inv_df3) * df;
+                self.flyby_star.acc += flyby_planet_reaction;
+            }
+        } else {
+            // General exact multi-star path (CloseBinary, WideBinary, Hierarchical Trinary)
+            for s in &mut self.stars {
+                s.acc = DVec3::ZERO;
+            }
+            for b in &mut self.bodies {
+                b.acc = DVec3::ZERO;
+            }
+            if self.flyby_star.active {
+                self.flyby_star.acc = DVec3::ZERO;
+            }
+
+            // 1. Exact pairwise mutual gravity among all bound stars
+            for i in 0..n_stars {
+                let pi = self.stars[i].pos;
+                let mi = self.stars[i].mass_solar;
+                for j in (i + 1)..n_stars {
+                    let diff = self.stars[j].pos - pi;
+                    let r2 = diff.length_squared() + eps2;
+                    let inv_r3 = 1.0 / (r2 * r2.sqrt());
+                    let mj = self.stars[j].mass_solar;
+                    self.stars[i].acc += (mj * inv_r3) * diff;
+                    self.stars[j].acc -= (mi * inv_r3) * diff;
+                }
+            }
+
+            // 2. Exact bound-star <-> planet mutual gravity (including equal-and-opposite reaction onto stars!)
+            for s in &mut self.stars {
+                let ps = s.pos;
+                let ms = s.mass_solar;
+                let mut acc_s = DVec3::ZERO;
+                for b in &mut self.bodies {
+                    if !b.alive {
+                        continue;
+                    }
+                    let diff = b.pos - ps;
+                    let r2 = diff.length_squared() + eps2;
+                    let inv_r3 = 1.0 / (r2 * r2.sqrt());
+                    acc_s += (b.total_mass_solar() * inv_r3) * diff;
+                    b.acc -= (ms * inv_r3) * diff;
+                }
+                s.acc += acc_s;
+            }
+
+            // 3. Optional Passing Field Star Flyby acting on all bound stars + planets
+            if self.flyby_star.active {
+                let pf = self.flyby_star.pos;
+                let mf = self.flyby_star.mass_solar;
+                let mut acc_f = DVec3::ZERO;
+                for s in &mut self.stars {
+                    let diff = pf - s.pos;
+                    let r2 = diff.length_squared() + eps2_fly;
+                    let inv_r3 = 1.0 / (r2 * r2.sqrt());
+                    s.acc += (mf * inv_r3) * diff;
+                    acc_f -= (s.mass_solar * inv_r3) * diff;
+                }
+                for b in &mut self.bodies {
+                    if !b.alive {
+                        continue;
+                    }
+                    let diff = pf - b.pos;
+                    let r2 = diff.length_squared() + eps2_fly;
+                    let inv_r3 = 1.0 / (r2 * r2.sqrt());
+                    b.acc += (mf * inv_r3) * diff;
+                    acc_f -= (b.total_mass_solar() * inv_r3) * diff;
+                }
+                self.flyby_star.acc = acc_f;
+            }
+
+            // 4. Subtract exact disk-host origin acceleration so the disk frame remains exact!
+            let a_origin = if self.config.star_architecture.is_circumbinary() && n_stars >= 2 {
+                let m0 = self.stars[0].mass_solar;
+                let m1 = self.stars[1].mass_solar;
+                (m0 * self.stars[0].acc + m1 * self.stars[1].acc) / (m0 + m1)
+            } else {
+                self.stars[0].acc
+            };
+            self.origin_acc = a_origin;
+
+            for (idx, s) in self.stars.iter_mut().enumerate() {
+                if !self.config.star_architecture.is_circumbinary() && idx == 0 {
+                    s.acc = DVec3::ZERO;
+                } else {
+                    s.acc -= a_origin;
+                }
+            }
+            for b in &mut self.bodies {
+                if b.alive {
+                    b.acc -= a_origin;
+                }
+            }
+            if self.flyby_star.active {
+                self.flyby_star.acc -= a_origin;
             }
         }
-        if flyby_active {
-            self.flyby_star.acc += flyby_planet_reaction;
-        }
 
-        // 3. Pairwise mutual planetary gravity:
+        // 5. Pairwise mutual planetary gravity:
         // For N <= 24 (conservation tests / mature systems): exact all-pairs.
         // For N > 24 (139-body early disk): partition gravitating embryos/planets (>= 0.012 M_earth or rogue)
         // from negligible 0.001 M_earth belt test particles -> 5.3x fewer sqrt+div pairs with full macro accuracy!
@@ -1457,7 +1925,7 @@ impl Simulation {
                 }
             }
             let ng = self.grav_indices_scratch.len();
-            // 3a. Exact mutual gravity among all gravitating embryos, planets & rogues
+            // 5a. Exact mutual gravity among all gravitating embryos, planets & rogues
             for a in 0..ng {
                 let i = self.grav_indices_scratch[a];
                 let pi = self.bodies[i].pos;
@@ -1472,7 +1940,7 @@ impl Simulation {
                     self.bodies[j].acc -= (mi * inv_r3) * diff;
                 }
             }
-            // 3b. Exact planetary sculpting pull onto every minor belt planetesimal
+            // 5b. Exact planetary sculpting pull onto every minor belt planetesimal
             for j in 0..n {
                 if !self.bodies[j].alive
                     || self.bodies[j].is_rogue
@@ -1497,15 +1965,18 @@ impl Simulation {
     }
 
     /// Compute total system mechanical energy and angular momentum vector (in solar/AU/code units)
-    /// in the true inertial barycentric frame — used for conservation diagnostics and unit tests!
+    /// in the true inertial barycentric frame across all bound stars and planets!
     pub fn total_energy_and_ang_mom(&self) -> (f64, DVec3) {
-        let m_star = self.config.star_mass_solar;
         let eps2 = 1.0e-8_f64;
 
-        // Compute star's barycentric position & velocity from center-of-mass relation
-        let mut m_tot = m_star;
+        let mut m_tot = 0.0;
         let mut sum_mr = DVec3::ZERO;
         let mut sum_mv = DVec3::ZERO;
+        for s in &self.stars {
+            m_tot += s.mass_solar;
+            sum_mr += s.mass_solar * s.pos;
+            sum_mv += s.mass_solar * s.vel;
+        }
         for b in &self.bodies {
             if !b.alive {
                 continue;
@@ -1515,12 +1986,27 @@ impl Simulation {
             sum_mr += m * b.pos;
             sum_mv += m * b.vel;
         }
-        let r_star_bary = -sum_mr / m_tot;
-        let v_star_bary = -sum_mv / m_tot;
+        let r_bary = sum_mr / m_tot.max(1e-12);
+        let v_bary = sum_mv / m_tot.max(1e-12);
 
-        let mut ke = 0.5 * m_star * v_star_bary.length_squared();
+        let mut ke = 0.0;
         let mut pe = 0.0;
-        let mut ang_mom = m_star * r_star_bary.cross(v_star_bary);
+        let mut ang_mom = DVec3::ZERO;
+
+        let ns = self.stars.len();
+        for i in 0..ns {
+            let mi = self.stars[i].mass_solar;
+            let ri = self.stars[i].pos - r_bary;
+            let vi = self.stars[i].vel - v_bary;
+            ke += 0.5 * mi * vi.length_squared();
+            ang_mom += mi * ri.cross(vi);
+
+            for j in (i + 1)..ns {
+                let mj = self.stars[j].mass_solar;
+                let d = ((self.stars[j].pos - self.stars[i].pos).length_squared() + eps2).sqrt();
+                pe -= mi * mj / d;
+            }
+        }
 
         let n = self.bodies.len();
         for i in 0..n {
@@ -1528,13 +2014,15 @@ impl Simulation {
                 continue;
             }
             let mi = self.bodies[i].total_mass_solar();
-            let ri = self.bodies[i].pos + r_star_bary;
-            let vi = self.bodies[i].vel + v_star_bary;
+            let ri = self.bodies[i].pos - r_bary;
+            let vi = self.bodies[i].vel - v_bary;
             ke += 0.5 * mi * vi.length_squared();
             ang_mom += mi * ri.cross(vi);
 
-            let rs = (self.bodies[i].pos.length_squared() + eps2).sqrt();
-            pe -= m_star * mi / rs;
+            for s in &self.stars {
+                let ds = ((self.bodies[i].pos - s.pos).length_squared() + eps2).sqrt();
+                pe -= s.mass_solar * mi / ds;
+            }
 
             for j in (i + 1)..n {
                 if !self.bodies[j].alive {
@@ -1550,7 +2038,15 @@ impl Simulation {
 
     fn verlet_substep(&mut self, dt_orb: f64, dt_myr: f64) {
         let half_dt = 0.5 * dt_orb;
+        let is_cb = self.config.star_architecture.is_circumbinary();
 
+        for (idx, s) in self.stars.iter_mut().enumerate() {
+            if !is_cb && idx == 0 {
+                continue;
+            }
+            s.vel += s.acc * half_dt;
+            s.pos += s.vel * dt_orb;
+        }
         for b in &mut self.bodies {
             if !b.alive {
                 continue;
@@ -1565,6 +2061,12 @@ impl Simulation {
 
         self.compute_accelerations();
 
+        for (idx, s) in self.stars.iter_mut().enumerate() {
+            if !is_cb && idx == 0 {
+                continue;
+            }
+            s.vel += s.acc * half_dt;
+        }
         for b in &mut self.bodies {
             if !b.alive {
                 continue;
@@ -1612,9 +2114,10 @@ impl Simulation {
     /// Zero scenario-specific `if`-statements: both Hot Jupiters and Grand Tack outward reversals
     /// emerge naturally from the live inner-vs-outer gap balance and universal magnetospheric cavity!
     fn apply_emergent_disk_torques(&mut self, dt_orb: f64, dt_myr: f64) {
-        let m_star = self.config.star_mass_solar;
+        let m_star = self.host_mass_solar();
         let mig_strength = self.config.migration_strength;
         let r_mag = self.disk.r_in;
+        let is_cb = self.disk.inner_cavity_au > 0.0;
         let alpha_rel = (self.config.alpha_visc / 4.0e-4).clamp(0.4, 3.0);
         // Stellar-mass-scaled Type I corotation threshold & low-mass onset (enables TRAPPIST-1 migration!)
         let m_mig_min = (0.25 * m_star.powf(0.85)).clamp(0.06, 0.28);
@@ -1706,11 +2209,19 @@ impl Simulation {
                     .clamp(0.12, 1.0);
                 let lindblad_asym = -3.6 * g_out + 2.3 * g_in * inner_torque_w;
 
-                // Universal magnetospheric cavity trap (Masset et al. 2006):
-                // Smoothly zeroes inward migration approaching r_mag WITHOUT firing a hyperbolic
+                // Universal magnetospheric / Artymowicz-Lubow circumbinary cavity trap (Masset et al. 2006; Pierens & Nelson 2013):
+                // Smoothly zeroes inward migration approaching the inner cavity rim WITHOUT firing a hyperbolic
                 // Oberth rocket at periapsis (which previously slung eccentric planets to e > 1!).
-                let trap_outer = r_mag * 1.95;
-                let trap_stop = r_mag * 1.25;
+                let trap_stop = if is_cb {
+                    (self.disk.inner_cavity_au * 1.12).max(r_mag * 1.25)
+                } else {
+                    r_mag * 1.25
+                };
+                let trap_outer = if is_cb {
+                    trap_stop * 1.42
+                } else {
+                    r_mag * 1.95
+                };
                 let mut dir_factor = (-lindblad_asym / 1.3).clamp(-1.45, 1.85);
                 if r_xz < trap_outer && dir_factor > 0.0 {
                     let inward_keep =
@@ -1793,7 +2304,7 @@ impl Simulation {
         if dt_myr <= 0.0 {
             return;
         }
-        let m_star = self.config.star_mass_solar;
+        let m_star = self.host_mass_solar();
         self.stir_scratch.clear();
         for (idx, b) in self.bodies.iter().enumerate() {
             if !b.alive || b.is_rogue || b.eccentricity >= 0.90 {
@@ -1884,10 +2395,20 @@ impl Simulation {
     /// Conservative pebble accretion (Ormel & Liu / Lambrechts & Johansen), hydrostatic + Ikoma KH +
     /// Tanigawa-Tanaka gap-limited gas accretion, Owen & Wu (2017) XUV photoevaporation, and thermal cooling.
     fn apply_accretion_photoevap_thermal(&mut self, dt_myr: f64) -> bool {
-        let m_star = self.config.star_mass_solar;
+        let m_star = self.host_mass_solar();
         let gas_frac = self.gas_fraction;
         let alpha_gap = (self.config.alpha_visc * 3.5).clamp(1.0e-3, 5.0e-3);
         let mut significant_mass_change = false;
+        let (host_masses, host_n) = self.host_star_masses();
+        // Optional outer companion star radiative heating (WideBinary Star B / Trinary Star C)
+        let outer_star_info = self
+            .stars
+            .iter()
+            .find(|s| s.role == StarRole::OuterCompanion)
+            .map(|s| {
+                let l_out = effective_luminosity(s.mass_solar, self.age_myr, 0.0);
+                (s.pos, l_out)
+            });
 
         // Bitsch et al. (2018) pebble-isolation alpha correction factor
         let alpha_term = 0.34 * (-3.0 / alpha_gap.log10()).powi(4) + 0.66;
@@ -2055,8 +2576,15 @@ impl Simulation {
             }
 
             // Refresh equilibrium temperature BEFORE Hill-stability moon pruning & XUV evaporation
-            // so Hot Jupiter thermal inflation uses current r_p_au!
-            self.bodies[idx].eq_temp_k = t_mid;
+            // so Hot Jupiter thermal inflation uses current r_p_au! Include wide outer companion flux when present.
+            let t_eq_body = if let Some((out_pos, l_out)) = outer_star_info {
+                let d_out = (self.bodies[idx].pos - out_pos).length().max(0.12);
+                let t_out = 278.0 * l_out.powf(0.25) / d_out.sqrt();
+                (t_mid.powi(4) + t_out.powi(4)).powf(0.25)
+            } else {
+                t_mid
+            };
+            self.bodies[idx].eq_temp_k = t_eq_body;
 
             // Per-moon Domingos (2006) / Barnes & O'Brien (2002) Hill stability enforcement (a_moon <= 0.48 R_H(q_peri))
             if !self.bodies[idx].moons.is_empty() {
@@ -2076,8 +2604,12 @@ impl Simulation {
                 let r_p_re = b.physical_radius_earth();
                 let m_p_me = b.total_mass_me().max(0.1);
                 let tau_sat_myr = (80.0 * m_star.powf(-1.1)).clamp(45.0, 280.0);
-                let l_xuv_sat = effective_luminosity(m_star, self.age_myr.min(tau_sat_myr), 0.0)
-                    .max(0.004 * m_star);
+                let l_xuv_sat = combined_effective_luminosity(
+                    &host_masses[..host_n],
+                    self.age_myr.min(tau_sat_myr),
+                    0.0,
+                )
+                .max(0.004 * m_star);
                 let l_xuv_rel = l_xuv_sat * (1.0 + self.age_myr / tau_sat_myr).powf(-1.23);
                 // Energy-limited mass loss runs smoothly across ALL masses (massive giants lose ~1e-4 Me/Myr,
                 // while 25-60 Me Hot Neptunes & close-in Sub-Neptunes erode naturally!)
@@ -2143,11 +2675,11 @@ impl Simulation {
                 }
             }
 
-            b.eq_temp_k = t_mid;
+            b.eq_temp_k = t_eq_body;
             b.temperature_k = if b.excess_heat_k == 0.0 {
-                t_mid
+                t_eq_body
             } else {
-                (t_mid.powi(4) + b.excess_heat_k.powi(4)).powf(0.25)
+                (t_eq_body.powi(4) + b.excess_heat_k.powi(4)).powf(0.25)
             };
         }
 
@@ -2156,7 +2688,7 @@ impl Simulation {
 
     /// Precompute Hill-bounded physical & collision radii ONCE per frame (updated in-place on merger!).
     fn refresh_collision_radii(&mut self) {
-        let m_star = self.config.star_mass_solar;
+        let m_star = self.host_mass_solar();
         let expansion = if self.gas_fraction > 0.08 { 14.0 } else { 34.0 };
         let hill_cap = if self.gas_fraction > 0.08 { 0.25 } else { 0.34 };
         self.phys_rad_scratch.clear();
@@ -2172,7 +2704,7 @@ impl Simulation {
 
     #[inline]
     fn refresh_single_collision_radius(&mut self, idx: usize) {
-        let m_star = self.config.star_mass_solar;
+        let m_star = self.host_mass_solar();
         let expansion = if self.gas_fraction > 0.08 { 14.0 } else { 34.0 };
         let hill_cap = if self.gas_fraction > 0.08 { 0.25 } else { 0.34 };
         let b = &self.bodies[idx];
@@ -2188,20 +2720,31 @@ impl Simulation {
     /// Starfall/escape cleanup + Hill-bounded Leinhardt & Stewart (2012) collisions
     /// (momentum-conserving mergers + hit-and-run grazing mantle stripping).
     fn resolve_collisions_and_escapes(&mut self) -> bool {
-        let m_star = self.config.star_mass_solar;
-        // Physical ~3 R_star Roche tidal disruption radius (preserves close-in Hot Jupiters & TRAPPIST-1b!)
-        let r_star_eat = (0.014 * m_star.powf(0.45)).clamp(0.008, 0.022);
-        let r_escape = (self.disk.r_out * 2.1).max(75.0);
+        let m_tot_stars = self.total_bound_star_mass();
+        let max_star_r = self
+            .stars
+            .iter()
+            .map(|s| s.pos.length())
+            .fold(0.0_f64, f64::max);
+        let r_escape = (self.disk.r_out * 2.1).max(max_star_r * 2.5).max(75.0);
         let n = self.bodies.len();
         let mut any_changed = false;
 
-        // 1. Starfall & hyperbolic ejections (exiting rogues leave cleanly without inflating ejected_count!)
+        // 1. Starfall onto ANY bound star & hyperbolic ejections (exiting rogues leave cleanly!)
         for b in &mut self.bodies {
             if !b.alive {
                 continue;
             }
-            let r = b.pos.length();
-            if r < r_star_eat {
+            let mut hit_star = false;
+            for s in &self.stars {
+                // Physical ~3 R_star Roche tidal disruption radius (preserves close-in Hot Jupiters & TRAPPIST-1b!)
+                let r_eat = (0.014 * s.mass_solar.powf(0.45)).clamp(0.008, 0.022);
+                if (b.pos - s.pos).length_squared() < r_eat * r_eat {
+                    hit_star = true;
+                    break;
+                }
+            }
+            if hit_star {
                 b.alive = false;
                 if !b.is_rogue {
                     self.accreted_by_star_count += 1;
@@ -2210,8 +2753,9 @@ impl Simulation {
                 any_changed = true;
                 continue;
             }
+            let r = b.pos.length();
             if r > r_escape && b.pos.dot(b.vel) > 0.0 {
-                let mu = m_star + b.total_mass_solar();
+                let mu = m_tot_stars + b.total_mass_solar();
                 let energy = 0.5 * b.vel.length_squared() - mu / r;
                 if energy > 0.0 {
                     b.alive = false;
@@ -2565,7 +3109,13 @@ impl Simulation {
             // Canup & Asphaug (2001) / Lock et al. (2018): Hill-stable oblique giant-impact moons
             let r_orbit = new_pos.xz().length();
             let r_host = target.physical_radius_earth();
-            let rh_host = hill_radius_au(r_orbit.max(0.015), m_tot, self.config.star_mass_solar);
+            let host_m = if self.config.star_architecture.is_circumbinary() && self.stars.len() >= 2
+            {
+                self.stars[0].mass_solar + self.stars[1].mass_solar
+            } else {
+                self.config.star_mass_solar
+            };
+            let rh_host = hill_radius_au(r_orbit.max(0.015), m_tot, host_m);
             let max_moon_rp = 0.42 * rh_host / (r_host * EARTH_RADIUS_IN_AU).max(1e-7);
             if (0.22..=12.0).contains(&m_tot)
                 && target.moons.len() < 2
@@ -2692,7 +3242,7 @@ impl Simulation {
         // Tight proportionate physical plume base radius (0.045 - 0.24 AU — never a giant tennis ball!)
         let radius_au = (0.045 + 0.056 * (1.0 + m_tot * 2.5).ln()).clamp(0.045, 0.24) as f32;
         // Local orbital speed scaling so ejecta shears gracefully along orbits instead of flying off hyperbolically
-        let v_k = (self.config.star_mass_solar / pos.length().max(0.06)).sqrt();
+        let v_k = (self.host_mass_solar() / pos.length().max(0.06)).sqrt();
         let ejecta_speed_code = (v_imp * 0.42).clamp(0.04 * v_k, 0.34 * v_k) as f32;
         let duration_sec = (2.8 + 1.6 * (intensity / 2.5)).clamp(2.8, 4.8);
         let seed = ((self.total_impacts as f32) * 0.618_034).fract();
@@ -2883,7 +3433,7 @@ impl Simulation {
                 "Kuiper Belt"
             } else if center > self.snow_line * 2.2 && icy_frac > 0.35 {
                 "Centaur Belt"
-            } else if center < 0.45 * self.config.star_mass_solar.sqrt() {
+            } else if center < 0.45 * self.host_mass_solar().sqrt() {
                 "Inner Debris Belt"
             } else {
                 "Asteroid Belt"
@@ -2924,35 +3474,97 @@ impl Simulation {
     /// Dynamic host-star display radius in AU for the active `PlanetScaleMode`:
     /// - `TrueScale`: physical main-sequence / Hayashi-inflated stellar photosphere (`R_star` in AU).
     /// - `Adaptive`: coherent sublinear distance-adaptive radius matching planets on free-cam zoom,
-    ///   while guaranteeing clearance from the closest major planet orbit.
+    ///   while guaranteeing clearance from the closest major planet orbit and binary companion stars.
     pub fn star_visual_radius_for_mode(&self, cam_dist: f64, mode: PlanetScaleMode) -> f64 {
-        let phys_star = star_radius_au(self.config.star_mass_solar, self.age_myr);
+        self.star_display_radius_for_mode(0, cam_dist, mode)
+    }
+
+    /// Display radius in AU for bound star `star_idx` (`0..self.stars.len()`), guaranteeing clean
+    /// separation between close binary pairs and between stars and their closest major planets.
+    pub fn star_display_radius_for_mode(
+        &self,
+        star_idx: usize,
+        cam_dist: f64,
+        mode: PlanetScaleMode,
+    ) -> f64 {
+        let Some(star) = self.stars.get(star_idx) else {
+            return 0.14;
+        };
+        let m_s = star.mass_solar;
+        let phys_star = star_radius_au(m_s, self.age_myr);
+
+        // Closest major planet distance to THIS star
         let mut r_closest_major = 2.0_f64;
         for b in &self.bodies {
             if b.alive && !b.is_rogue && b.total_mass_me() >= 0.12 {
-                r_closest_major = r_closest_major.min(b.pos.length().max(0.015));
+                r_closest_major = r_closest_major.min((b.pos - star.pos).length().max(0.015));
             }
         }
-        if mode == PlanetScaleMode::TrueScale {
-            return phys_star.min(r_closest_major * 0.45).max(0.0004);
+        // Closest sibling bound star separation (keeps tight circumbinary pairs crisply resolved!)
+        let mut d_closest_star = f64::INFINITY;
+        for (j, other) in self.stars.iter().enumerate() {
+            if j != star_idx {
+                d_closest_star = d_closest_star.min((other.pos - star.pos).length().max(0.02));
+            }
         }
-        let base =
-            (0.14 + 0.062 * self.config.star_mass_solar.powf(0.45) + 0.022 * self.gas_fraction)
-                .clamp(0.09, 0.23);
+
+        if mode == PlanetScaleMode::TrueScale {
+            return phys_star
+                .min(r_closest_major * 0.45)
+                .min(d_closest_star * 0.36)
+                .max(0.0004);
+        }
+        let gas_term = if star.role == StarRole::OuterCompanion {
+            0.008 * self.gas_fraction
+        } else {
+            0.022 * self.gas_fraction
+        };
+        let base = (0.14 + 0.062 * m_s.powf(0.45) + gas_term).clamp(0.085, 0.23);
         let orbit_cap = (r_closest_major * 0.38).clamp(phys_star.max(0.004), 0.55);
+        let pair_cap = if d_closest_star.is_finite() {
+            (d_closest_star * 0.24).max(phys_star)
+        } else {
+            f64::INFINITY
+        };
         let zoom_r = if self.selected_body_id.is_some() {
             base
         } else {
             base * adaptive_zoom_scale(cam_dist)
         };
-        zoom_r.min(orbit_cap).max(phys_star)
+        zoom_r.min(orbit_cap).min(pair_cap).max(phys_star)
     }
 
     pub fn snapshot(&self) -> SystemTelemetry {
         let epoch = self.current_epoch();
         let m_star = self.config.star_mass_solar;
-        let l_eff = effective_luminosity(m_star, self.age_myr, self.gas_fraction);
-        let t_star = star_effective_temp_k(m_star, self.age_myr);
+        let m_host = self.host_mass_solar();
+        let l_eff = self.host_effective_luminosity();
+        let t_star = self.host_weighted_temp_k();
+
+        let stars_snap: Vec<StarSnapshot> = self
+            .stars
+            .iter()
+            .map(|s| {
+                let s_gas = if s.role == StarRole::OuterCompanion {
+                    0.0
+                } else {
+                    self.gas_fraction
+                };
+                StarSnapshot {
+                    id: s.id,
+                    label: s.label,
+                    role: s.role,
+                    mass_solar: s.mass_solar,
+                    temp_k: star_effective_temp_k(s.mass_solar, self.age_myr),
+                    luminosity_solar: effective_luminosity(s.mass_solar, self.age_myr, s_gas),
+                    orbit_au: s.semi_major_axis_au,
+                    dist_au: s.pos.length(),
+                    eccentricity: s.eccentricity,
+                    x: s.pos.x,
+                    z: s.pos.z,
+                }
+            })
+            .collect();
 
         let mut major_indices: Vec<usize> = self
             .bodies
@@ -2998,7 +3610,7 @@ impl Simulation {
                     );
                 let ring_s = b.has_rings(self.gas_fraction);
                 let syn_s = if ring_s <= 0.05 {
-                    b.synestia_ring_strength(self.age_myr, m_star)
+                    b.synestia_ring_strength(self.age_myr, m_host)
                 } else {
                     0.0
                 };
@@ -3106,6 +3718,8 @@ impl Simulation {
         SystemTelemetry {
             scenario: self.config.scenario,
             scenario_label: self.config.scenario.label(),
+            star_architecture: self.config.star_architecture,
+            star_architecture_label: self.config.star_architecture.label(),
             seed_str: self.config.seed.to_string(),
             epoch,
             epoch_label: epoch.roman_label(),
@@ -3119,9 +3733,13 @@ impl Simulation {
             co2_line_au: self.disk.r_co2,
             hz_inner_au: self.hz_inner,
             hz_outer_au: self.hz_outer,
+            inner_cavity_au: self.disk.inner_cavity_au,
+            outer_trunc_au: self.disk.outer_trunc_au,
             star_mass_solar: m_star,
+            host_mass_solar: m_host,
             star_temp_k: t_star,
             star_luminosity_solar: l_eff,
+            stars: stars_snap,
             active_bodies: self.bodies.iter().filter(|b| b.alive).count(),
             planet_count,
             gas_giant_count,
@@ -3660,6 +4278,9 @@ mod tests {
             ScenarioId::MetalPoorRocky,
             ScenarioId::GrandTack,
             ScenarioId::TrappistResonant,
+            ScenarioId::Circumbinary,
+            ScenarioId::WideBinary,
+            ScenarioId::HierarchicalTrinary,
         ];
         for sc in all {
             let sim = Simulation::new(SimConfig::for_scenario(sc));
@@ -4187,6 +4808,149 @@ mod tests {
                 && focus_mid > focus_start
                 && focus_end > focus_mid,
             "True Scale focus blend must rise monotonically from physical radius: {focus_start:.6} -> {focus_mid:.6} -> {focus_end:.6}"
+        );
+    }
+
+    #[test]
+    fn multi_star_hierarchies_conserve_energy_angular_momentum_and_com_lock() {
+        for sc in [
+            ScenarioId::Circumbinary,
+            ScenarioId::WideBinary,
+            ScenarioId::HierarchicalTrinary,
+        ] {
+            let mut cfg = SimConfig::for_scenario(sc);
+            cfg.migration_strength = 0.0;
+            let mut sim = Simulation::new(cfg);
+            // Gas-free pure N-body system: all bound stars + 2 planets (Earth-class + Giant)
+            sim.disk.sigma_g.fill(0.0);
+            sim.disk.sigma_g_eff.fill(0.0);
+            sim.disk.total_gas_mass_me = 0.0;
+            sim.gas_fraction = 0.0;
+            sim.bodies.truncate(2);
+
+            let m_host = sim.host_mass_solar();
+            let setup = [(1.8_f64, 1.0_f64, 0.4_f64), (4.2_f64, 150.0_f64, 2.7_f64)];
+            for (idx, &(r, mass, ang)) in setup.iter().enumerate() {
+                let v = ((m_host + mass * EARTH_MASS_IN_SOLAR) / r).sqrt();
+                let b = &mut sim.bodies[idx];
+                b.pos = DVec3::new(r * ang.cos(), 0.0, r * ang.sin());
+                b.vel = DVec3::new(v * ang.sin(), 0.0, -v * ang.cos());
+                b.iron_me = mass * 0.3;
+                b.silicate_me = mass * 0.7;
+                b.water_me = 0.0;
+                b.gas_me = 0.0;
+            }
+            sim.compute_accelerations();
+
+            let (e0, l0) = sim.total_energy_and_ang_mom();
+            // Integrate 10 years (~55 close binary orbits!) with fine dt = 0.00025 yr (~720 steps/binary orbit)
+            // so even eccentric periapsis-to-apocenter 2nd-order Verlet shadow-Hamiltonian oscillation stays < 1e-5!
+            let dt_code = 0.00025 * CODE_TIME_PER_YEAR;
+            for _ in 0..40_000 {
+                sim.verlet_substep(dt_code, 0.0);
+            }
+            let (e1, l1) = sim.total_energy_and_ang_mom();
+            let rel_e = ((e1 - e0) / e0.abs()).abs();
+            let rel_l = (l1 - l0).length() / l0.length().max(1e-12);
+            assert!(
+                rel_e < 1e-5,
+                "{sc:?} relative energy drift too high: {rel_e:.3e}"
+            );
+            assert!(
+                rel_l < 1e-10,
+                "{sc:?} relative angular momentum drift too high: {rel_l:.3e}"
+            );
+
+            // Verify exact frame-origin lock (inner binary COM or Star A stays pinned at 0!)
+            if sim.config.star_architecture.is_circumbinary() {
+                let com = sim.stars[0].mass_solar * sim.stars[0].pos
+                    + sim.stars[1].mass_solar * sim.stars[1].pos;
+                assert!(
+                    com.length() < 1e-11,
+                    "{sc:?} inner binary COM drifted off origin: {:.3e}",
+                    com.length()
+                );
+            } else {
+                assert!(
+                    sim.stars[0].pos.length() < 1e-14,
+                    "{sc:?} Star A drifted off origin: {:.3e}",
+                    sim.stars[0].pos.length()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn circumbinary_wide_binary_and_trinary_form_realistic_systems() {
+        // 1. Circumbinary (Kepler-47 analog): 2 close stars, cavity > 0.7 AU, planets outside cavity!
+        let mut cb = Simulation::new(SimConfig::for_scenario(ScenarioId::Circumbinary));
+        assert_eq!(cb.stars.len(), 2);
+        assert!(cb.disk.inner_cavity_au > 0.75);
+        for _ in 0..750 {
+            cb.step(0.05, 1.8);
+        }
+        let snap_cb = cb.snapshot();
+        assert_eq!(snap_cb.stars.len(), 2);
+        let d_ab = (cb.stars[1].pos - cb.stars[0].pos).length();
+        let cb_lo = cb.config.binary_sep_au * (1.0 - cb.config.binary_ecc) * 0.88;
+        let cb_hi = cb.config.binary_sep_au * (1.0 + cb.config.binary_ecc) * 1.12;
+        assert!(
+            (cb_lo..=cb_hi).contains(&d_ab),
+            "Circumbinary pair separation should stay bound in [{cb_lo:.3}, {cb_hi:.3}] AU, got {d_ab:.3}"
+        );
+        let r_a = cb.star_display_radius_for_mode(0, 26.0, PlanetScaleMode::Adaptive);
+        let r_b = cb.star_display_radius_for_mode(1, 26.0, PlanetScaleMode::Adaptive);
+        assert!(
+            r_a + r_b < d_ab * 0.85,
+            "Circumbinary stars must visually separate cleanly: r_a={r_a:.4}, r_b={r_b:.4}, d={d_ab:.4}"
+        );
+        assert!(
+            snap_cb.planet_count >= 2,
+            "Circumbinary scenario should form >= 2 planets, got {}",
+            snap_cb.planet_count
+        );
+
+        // 2. Wide Binary (Alpha Cen AB analog): outer disk truncated + inner planets emerge
+        let mut wb = Simulation::new(SimConfig::for_scenario(ScenarioId::WideBinary));
+        assert_eq!(wb.stars.len(), 2);
+        assert!(wb.disk.outer_trunc_au > 4.0 && wb.disk.outer_trunc_au < 8.5);
+        for _ in 0..700 {
+            wb.step(0.05, 1.8);
+        }
+        let snap_wb = wb.snapshot();
+        assert_eq!(snap_wb.stars.len(), 2);
+        let d_wb = wb.stars[1].pos.length();
+        assert!(
+            (17.0..=31.0).contains(&d_wb),
+            "Wide Binary Star B should stay bound between 19-29 AU, got {d_wb:.2}"
+        );
+        assert!(
+            snap_wb.planet_count >= 2,
+            "Wide Binary should form >= 2 circumstellar planets, got {}",
+            snap_wb.planet_count
+        );
+
+        // 3. Hierarchical Trinary (Kepler-64 analog): 3 stars stable + planets in double-truncated disk
+        let mut tri = Simulation::new(SimConfig::for_scenario(ScenarioId::HierarchicalTrinary));
+        assert_eq!(tri.stars.len(), 3);
+        assert!(tri.disk.inner_cavity_au > 0.7 && tri.disk.outer_trunc_au > 5.5);
+        for _ in 0..650 {
+            tri.step(0.05, 1.8);
+        }
+        let snap_tri = tri.snapshot();
+        assert_eq!(snap_tri.stars.len(), 3);
+        let d_in = (tri.stars[1].pos - tri.stars[0].pos).length();
+        let d_out = tri.stars[2].pos.length();
+        let tri_lo = tri.config.binary_sep_au * (1.0 - tri.config.binary_ecc) * 0.88;
+        let tri_hi = tri.config.binary_sep_au * (1.0 + tri.config.binary_ecc) * 1.12;
+        assert!(
+            (tri_lo..=tri_hi).contains(&d_in) && (19.0..=33.0).contains(&d_out),
+            "Trinary hierarchy must stay stably separated: d_in={d_in:.3} AU (expected [{tri_lo:.3}, {tri_hi:.3}]), d_out={d_out:.2} AU"
+        );
+        assert!(
+            snap_tri.planet_count >= 1,
+            "Hierarchical Trinary should form >= 1 circumbinary planet, got {}",
+            snap_tri.planet_count
         );
     }
 }

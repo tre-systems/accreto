@@ -20,10 +20,12 @@ struct GpuImpactBurst {
 };
 
 struct SimUniforms {
-    dt_and_star: vec4<f32>,   // x = dt_orb_total, y = dt_myr_total, z = m_star, w = gas_frac
-    disk_and_lum: vec4<f32>,  // x = r_snow, y = r_in, z = r_out, w = star_lum
-    counts: vec4<u32>,        // x = particle_count, y = grav_count, z = substeps, w = frame_index
-    burst_meta: vec4<u32>,    // x = burst_count (0..4), y = real_dt_sec bits, z = r_sublimation_au bits, w = 0
+    dt_and_star: vec4<f32>,      // x = dt_orb_total, y = dt_myr_total, z = m_host, w = gas_frac
+    disk_and_lum: vec4<f32>,     // x = r_snow, y = r_in, z = r_out, w = host_lum
+    counts: vec4<u32>,           // x = particle_count, y = grav_count, z = substeps, w = frame_index
+    burst_meta: vec4<u32>,       // x = burst_count (0..4), y = real_dt_sec bits, z = r_sublimation_au bits, w = is_circumbinary (0/1)
+    stars: array<vec4<f32>, 3>,  // Up to 3 bound stars: xyz = pos (AU), w = mass_solar (0 if inactive)
+    origin_acc_trunc: vec4<f32>, // xyz = disk-host origin inertial acc, w = outer_trunc_au (0 if untruncated)
     bursts: array<GpuImpactBurst, 4>,
 };
 
@@ -68,10 +70,18 @@ fn sample_disk_bin_pre(r: f32, r_in: f32, r_out: f32, ln_r_in: f32, inv_ln_span_
     return mix(disk_bins[i0], disk_bins[i0 + 1u], f);
 }
 
-fn star_acc(pos: vec3<f32>, m_star: f32) -> vec3<f32> {
-    let r2 = dot(pos, pos) + 1.0e-5;
-    let inv_r = inverseSqrt(r2);
-    return (-m_star * inv_r * inv_r * inv_r) * pos;
+fn star_acc(pos: vec3<f32>) -> vec3<f32> {
+    var acc = -sim.origin_acc_trunc.xyz;
+    for (var si = 0u; si < 3u; si = si + 1u) {
+        let st = sim.stars[si];
+        if (st.w > 0.0) {
+            let d = st.xyz - pos;
+            let r2 = dot(d, d) + 1.0e-4;
+            let inv_r = inverseSqrt(r2);
+            acc += (st.w * inv_r * inv_r * inv_r) * d;
+        }
+    }
+    return acc;
 }
 
 @compute @workgroup_size(64, 1, 1)
@@ -106,6 +116,8 @@ fn main(
     let burst_count = min(sim.burst_meta.x, 4u);
     let real_dt = bitcast<f32>(sim.burst_meta.y);
     let r_sub_raw = bitcast<f32>(sim.burst_meta.z);
+    let is_cb = sim.burst_meta.w > 0u;
+    let outer_trunc = sim.origin_acc_trunc.w;
 
     var p = particles[idx];
 
@@ -234,11 +246,11 @@ fn main(
 
     let dt_orb = dt_orb_total / f32(substeps);
     let dt_myr = dt_myr_total / f32(substeps);
-    let r_star_min = max(r_in * 1.1, 0.045);
+    let r_star_min = select(max(r_in * 1.1, 0.045), max(r_in * 0.55, 0.12), is_cb);
     let r_escape = r_out * 1.35;
     let r_in_safe = max(r_in, 0.015);
     let r_out_safe = max(r_out, r_in_safe + 1.0);
-    let r_sub = max(r_sub_raw, r_in_safe * 1.6);
+    let r_sub = select(max(r_sub_raw, r_in_safe * 1.6), max(r_sub_raw, r_in_safe * 1.12), is_cb);
     let ln_r_in = log(r_in_safe);
     let inv_ln_span_127 = 127.0 / max(log(r_out_safe) - ln_r_in, 0.001);
 
@@ -287,11 +299,12 @@ fn main(
                 // Right-handed +Y prograde tangential unit vector: t_hat = (+r_hat.y, -r_hat.x)
                 let t_hat = vec2<f32>(r_hat.y, -r_hat.x);
 
-                // Suppress the inner magnetospheric cavity's negative-eta wall for dust tracers so
-                // grains never stall in an artificial ring near the star; outer planet-carved gaps
-                // keep full negative-eta ALMA dust trapping!
+                // Suppress the single-star inner magnetospheric cavity's negative-eta wall for dust tracers so
+                // grains never stall in an artificial ring near the star; preserve negative-eta ALMA dust
+                // trapping at both planet-carved gaps and Artymowicz-Lubow circumbinary cavities!
                 let eta_raw = bin.z;
-                let eta_local = select(eta_raw, max(eta_raw, 0.0012), r_xz < max(r_in_safe * 2.8, r_sub * 1.15));
+                let suppress_inner_wall = !is_cb && r_xz < max(r_in_safe * 2.8, r_sub * 1.15);
+                let eta_local = select(eta_raw, max(eta_raw, 0.0012), suppress_inner_wall);
                 let v_gas_t = v_k_now * (1.0 - eta_local);
                 let v_gas = vec3<f32>(t_hat.x * v_gas_t, 0.0, t_hat.y * v_gas_t);
 
@@ -315,23 +328,23 @@ fn main(
             }
         }
 
-        // 1c. Strang-split planet kick + RK4 central-star orbital advance!
-        // Eliminates the semi-implicit Euler O((Omega*dt)^2) outward chord-pump that previously
-        // created an artificial numerical attractor ring around the host star at 1x-10x speed!
+        // 1c. Strang-split planet kick + RK4 multi-star orbital advance!
+        // Eliminates the semi-implicit Euler O((Omega*dt)^2) outward chord-pump AND accurately
+        // carves eccentric circumbinary cavities and outer companion tidal streams!
         vel += acc_pert * (0.5 * dt_orb);
-        let k_sub = clamp(u32(ceil(omega_now * dt_orb / 0.38)), 1u, 6u);
+        let k_sub = clamp(u32(ceil(omega_now * dt_orb / 0.34)), 1u, 6u);
         let h = dt_orb / f32(k_sub);
         for (var k = 0u; k < k_sub; k = k + 1u) {
-            let a1 = star_acc(pos, m_star);
+            let a1 = star_acc(pos);
             let p2 = pos + vel * (0.5 * h);
             let v2 = vel + a1 * (0.5 * h);
-            let a2 = star_acc(p2, m_star);
+            let a2 = star_acc(p2);
             let p3 = pos + v2 * (0.5 * h);
             let v3 = vel + a2 * (0.5 * h);
-            let a3 = star_acc(p3, m_star);
+            let a3 = star_acc(p3);
             let p4 = pos + v3 * h;
             let v4 = vel + a3 * h;
-            let a4 = star_acc(p4, m_star);
+            let a4 = star_acc(p4);
             pos += (vel + 2.0 * v2 + 2.0 * v3 + v4) * (h * 0.16666667);
             vel += (a1 + 2.0 * a2 + 2.0 * a3 + a4) * (h * 0.16666667);
         }
@@ -359,12 +372,22 @@ fn main(
 
     // 3. Respawn captured / sublimated / fallen / escaped dust particles (fast-math-safe NaN guard + ALMA gap avoidance!)
     let r_new = length(pos);
-    // Feathered silicate sublimation sink: dust crossing inside the 1450 K zone vaporizes organically
-    // across [0.68, 1.24] * r_sub instead of piling up in a sharp bright inner ring!
+    var hit_any_star = false;
+    for (var si = 0u; si < 3u; si = si + 1u) {
+        let st = sim.stars[si];
+        if (st.w > 0.0) {
+            let ds = pos - st.xyz;
+            if (dot(ds, ds) < 0.045 * 0.045) {
+                hit_any_star = true;
+            }
+        }
+    }
+    // Feathered silicate sublimation / circumbinary cavity sink: dust crossing inside vaporizes
+    // organically across [0.68, 1.24] * r_sub instead of piling up in a sharp artificial ring!
     let r_sub_thresh = r_sub * (0.68 + 0.56 * seed);
     let sublimated = gas > 0.02 && comp < 1.5 && r_new < r_sub_thresh;
     let finite_in_bounds = r_new >= r_star_min && r_new <= r_escape && abs(pos.y) <= r_escape;
-    let lost = captured || sublimated || !finite_in_bounds;
+    let lost = captured || hit_any_star || sublimated || !finite_in_bounds;
     if (lost) {
         let h1 = hash11(seed * 91.7 + f32(sim.counts.w) * 0.0173 + f32(idx) * 0.00013);
         let h2 = hash11(seed * 47.3 + f32(sim.counts.w) * 0.0291 + f32(idx) * 0.00029);
@@ -376,9 +399,10 @@ fn main(
 
         var spawn_r: f32;
         var ecc_belt = 0.02;
+        let r_max_bound = select(min(r_out * 0.68, 28.0), min(outer_trunc * 1.04, r_out * 0.80), outer_trunc > 0.0);
         if (gas > 0.05) {
-            let r_lo = max(r_sub * 1.08, r_in_safe * 2.2);
-            let r_hi = min(r_out * 0.68, 28.0);
+            let r_lo = select(max(r_sub * 1.08, r_in_safe * 2.2), max(r_sub * 1.10, r_in_safe * 1.48), is_cb);
+            let r_hi = max(r_max_bound, r_lo * 2.2);
             let r_log = exp(mix(log(r_lo), log(r_hi), h2));
             let r_pow = mix(r_lo, r_hi, pow(h2, 1.35));
             spawn_r = mix(r_log, r_pow, 0.5);
@@ -387,9 +411,11 @@ fn main(
             if (sbin.w < 0.35) {
                 spawn_r = clamp(spawn_r * mix(1.16, 1.34, h4), r_lo, r_hi);
             }
-        } else if (h3 < 0.35) {
-            // Post-gas Asteroid Belt analog: soft Gaussian radial spread + realistic 0.03-0.14 eccentricity!
-            spawn_r = max(r_snow * (0.98 + 0.38 * gauss_r), r_star_min * 2.2);
+        } else if (h3 < 0.35 || outer_trunc > 0.0) {
+            // Post-gas Asteroid Belt analog (or truncated circumstellar/circumbinary belt!)
+            let r_belt_lo = select(r_star_min * 2.2, r_in_safe * 1.45, is_cb);
+            let r_belt_hi = select(r_out * 0.86, max(outer_trunc * 1.04, r_belt_lo * 1.8), outer_trunc > 0.0);
+            spawn_r = clamp(r_snow * (0.98 + 0.38 * gauss_r), r_belt_lo, r_belt_hi);
             ecc_belt = 0.03 + 0.11 * h4;
         } else {
             // Post-gas Kuiper Belt analog: broad scattered outer disk!
