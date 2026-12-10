@@ -2785,6 +2785,9 @@ async function boot() {
     const playPauseBtn = document.getElementById('play-pause-btn');
     const speedSlider = document.getElementById('speed-slider');
     const speedReadout = document.getElementById('speed-readout');
+    const clockPlayBtn = document.getElementById('clock-play-btn');
+    const clockSpeedSlider = document.getElementById('clock-speed-slider');
+    const clockSpeedReadout = document.getElementById('clock-speed-readout');
     const viewSelect = document.getElementById('view-select');
     const applyReseedBtn = document.getElementById('apply-reseed-btn');
     const applyReseedWrap = document.getElementById('apply-reseed-wrap');
@@ -2889,9 +2892,16 @@ async function boot() {
     const syncPlayPauseUi = () => {
       if (!app) return;
       const paused = app.is_paused();
-      playPauseBtn.textContent = paused ? '▶' : '⏸';
+      const icon = paused ? '▶' : '⏸';
+      const label = paused ? 'Resume simulation' : 'Pause simulation';
+      playPauseBtn.textContent = icon;
       playPauseBtn.setAttribute('aria-pressed', String(paused));
-      playPauseBtn.setAttribute('aria-label', paused ? 'Resume simulation' : 'Pause simulation');
+      playPauseBtn.setAttribute('aria-label', label);
+      if (clockPlayBtn) {
+        clockPlayBtn.textContent = icon;
+        clockPlayBtn.setAttribute('aria-pressed', String(paused));
+        clockPlayBtn.setAttribute('aria-label', label);
+      }
     };
 
     const syncAutopilotUi = () => {
@@ -2964,12 +2974,25 @@ async function boot() {
     particlesSlider.value = String(liveCount);
     setSliderText(particlesSlider, particlesReadout, `${Math.round(liveCount / 1000)}k`);
 
-    // Sync initial speed slider & Rust engine to serene 0.30x default!
+    // Sync initial speed sliders (drawer + top-right clock pill) & Rust engine to 0.30x default!
     let savedSpeedBeforeMoons = null;
+    const syncClockSpeedTrack = (rawVal) => {
+      if (!clockSpeedSlider) return;
+      clockSpeedSlider.style.setProperty('--attr-min', clockSpeedSlider.min || '0');
+      clockSpeedSlider.style.setProperty('--attr-max', clockSpeedSlider.max || '100');
+      clockSpeedSlider.style.setProperty('--control-value', String(rawVal));
+    };
     const setSpeedUi = (spd) => {
       app.set_speed(spd);
-      speedSlider.value = String(speedToSlider(spd));
-      setSliderText(speedSlider, speedReadout, formatSpeed(spd));
+      const raw = String(speedToSlider(spd));
+      const formatted = formatSpeed(spd);
+      speedSlider.value = raw;
+      setSliderText(speedSlider, speedReadout, formatted);
+      if (clockSpeedSlider) {
+        clockSpeedSlider.value = raw;
+        syncClockSpeedTrack(raw);
+        setSliderText(clockSpeedSlider, clockSpeedReadout, formatted);
+      }
     };
     setSpeedUi(DEFAULT_SPEED);
 
@@ -3012,21 +3035,24 @@ async function boot() {
     restartBtn.addEventListener('click', () => triggerRestart('New seed started'));
     applyReseedBtn?.addEventListener('click', () => triggerApplyKeepSeed());
 
-    // Playback & Speed
-    playPauseBtn.addEventListener('click', () => {
+    // Playback & Speed (synced across drawer & top-right clock control)
+    const togglePlayback = () => {
       const paused = app.toggle_paused();
       syncPlayPauseUi();
       markTelemetryDirty();
       toast(paused ? 'Paused' : 'Playing');
-    });
+    };
+    playPauseBtn.addEventListener('click', togglePlayback);
+    clockPlayBtn?.addEventListener('click', togglePlayback);
 
-    speedSlider.addEventListener('input', () => {
+    const onSpeedInput = (sourceSlider) => {
       savedSpeedBeforeMoons = null;
-      const spd = sliderToSpeed(speedSlider.value);
-      app.set_speed(spd);
-      setSliderText(speedSlider, speedReadout, formatSpeed(spd));
+      const spd = sliderToSpeed(sourceSlider.value);
+      setSpeedUi(spd);
       markTelemetryDirty();
-    });
+    };
+    speedSlider.addEventListener('input', () => onSpeedInput(speedSlider));
+    clockSpeedSlider?.addEventListener('input', () => onSpeedInput(clockSpeedSlider));
 
     inspMoons3dBtn?.addEventListener('click', () => {
       if (halted || !app) return;
