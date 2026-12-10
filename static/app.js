@@ -186,6 +186,120 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   let showSolarRef = false;
   let exportingPoster = false;
   let lastTooltipKey = '';
+  let smoothLogMin = null;
+  let smoothLogMax = null;
+  let lastBoundsKey = '';
+  let lastBoundsAge = -1;
+
+  const PRIMARY_AU_TICKS = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100];
+  const EXTENDED_AU_TICKS = [
+    0.01, 0.015, 0.02, 0.03, 0.05, 0.07, 0.1, 0.15, 0.2, 0.3, 0.5, 0.7,
+    1, 1.5, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100,
+  ];
+
+  // Dynamically fit the log-AU axis to the actual system contents so there is no dead empty
+  // gap next to the star when inner planets sit at 0.3+ AU, while still shrinking smoothly for
+  // Hot Jupiters or TRAPPIST-1 chains and expanding smoothly for wide scattered outer giants.
+  const computeLineupAxisBounds = (tel, includeSolarRef) => {
+    const mStar = tel.star_mass_solar || 1.0;
+    const isUltraCool = mStar < 0.2;
+    const isMdwarf = !isUltraCool && mStar < 0.6;
+
+    const floorMin = isUltraCool ? 0.01 : isMdwarf ? 0.015 : 0.022;
+    const ceilMax = isUltraCool ? 12.0 : isMdwarf ? 45.0 : 120.0;
+    const defaultMin = isUltraCool ? 0.015 : isMdwarf ? 0.05 : 0.16;
+    const defaultMax = isUltraCool ? 2.5 : isMdwarf ? 12.0 : 34.0;
+
+    const allChart = tel.chart_bodies || [];
+    const isUnboundRogue = (b) =>
+      tel.rogue_active && tel.rogue_id === b.id && (b.eccentricity || 0) >= 0.95;
+    const majors = allChart.filter((b) => b.mass_me >= 0.12 && !isUnboundRogue(b));
+    const protos = allChart.filter(
+      (b) => b.mass_me >= 0.02 && b.mass_me < 0.12 && !isUnboundRogue(b),
+    );
+    const belts = tel.belts || [];
+
+    let minA = Infinity;
+    let maxA = 0;
+    const tracked = majors.length > 0 ? majors : protos;
+    for (const b of tracked) {
+      const a = b.semi_major_axis_au;
+      if (a > 0 && Number.isFinite(a)) {
+        if (a < minA) minA = a;
+        if (a > maxA) maxA = a;
+      }
+    }
+    if (majors.length > 0) {
+      for (const p of protos) {
+        const a = p.semi_major_axis_au;
+        if (a > 0 && Number.isFinite(a) && a < minA) minA = a;
+      }
+    }
+    for (const belt of belts) {
+      if (belt.inner_au > 0 && belt.inner_au < minA) minA = belt.inner_au;
+      if (belt.outer_au > maxA) maxA = belt.outer_au;
+    }
+
+    if (tel.hz_inner_au > 0 && tel.hz_outer_au > tel.hz_inner_au) {
+      if (!Number.isFinite(minA) || tel.hz_inner_au < minA) {
+        minA = Math.min(minA, tel.hz_inner_au);
+      }
+      if (maxA === 0 || tel.hz_outer_au > maxA) {
+        maxA = Math.max(maxA, tel.hz_outer_au);
+      }
+    }
+
+    if (includeSolarRef) {
+      minA = Math.min(minA, 0.387);
+      maxA = Math.max(maxA, 30.07);
+    }
+
+    let aMin;
+    let aMax;
+    if (!Number.isFinite(minA) || maxA <= 0) {
+      aMin = defaultMin;
+      aMax = defaultMax;
+    } else {
+      aMin = Math.max(floorMin, minA * 0.66);
+      aMax = Math.min(ceilMax, maxA * 1.38);
+      // During early gas epochs with < 2 planets, frame the broader formation disk smoothly
+      if (majors.length < 2 && (tel.gas_fraction || 0) > 0.25) {
+        aMin = Math.min(aMin, defaultMin);
+        aMax = Math.max(aMax, defaultMax);
+      }
+      const minSpanDec = 1.05;
+      const span = Math.log10(aMax) - Math.log10(aMin);
+      if (span < minSpanDec) {
+        const padDec = (minSpanDec - span) * 0.5;
+        aMin = Math.max(floorMin, aMin / Math.pow(10, padDec));
+        aMax = Math.min(ceilMax, aMin * Math.pow(10, minSpanDec));
+      }
+    }
+    return { aMin, aMax };
+  };
+
+  const computeNiceLogTicks = (aMin, aMax, toXFn, minGapPx) => {
+    const lo = aMin * 1.04;
+    const hi = aMax * 0.96;
+    const primary = PRIMARY_AU_TICKS.filter((t) => t >= lo && t <= hi);
+    const pool = primary.length >= 4 ? primary : EXTENDED_AU_TICKS.filter((t) => t >= lo && t <= hi);
+    const rankOf = (t) => {
+      const logT = Math.log10(t);
+      if (Math.abs(logT - Math.round(logT)) < 1e-6) return 0; // 0.01, 0.1, 1, 10, 100
+      if (PRIMARY_AU_TICKS.includes(t)) return 1; // 2, 5 multiples
+      return 2;
+    };
+    const prioritized = [...pool].sort((a, b) => rankOf(a) - rankOf(b) || a - b);
+    const chosen = [];
+    for (const tk of prioritized) {
+      const x = toXFn(tk);
+      if (!chosen.some((c) => Math.abs(c.x - x) < minGapPx)) {
+        chosen.push({ tk, x });
+      }
+    }
+    chosen.sort((a, b) => a.tk - b.tk);
+    return chosen.map((c) => c.tk);
+  };
 
   // Cached CSS metrics via ResizeObserver (avoids layout thrashing inside draw() / pointermove!)
   let cachedW = Math.max(260, Math.round(window.innerWidth - 28));
@@ -837,12 +951,30 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     const cy = Math.round(H * 0.43);
     const axisY = H - (compact ? 13 : 15);
 
-    const isUltraCool = (tel.star_mass_solar || 1.0) < 0.2;
-    const isMdwarf = !isUltraCool && (tel.star_mass_solar || 1.0) < 0.6;
-    const aMin = isUltraCool ? 0.012 : isMdwarf ? 0.022 : 0.035;
-    const aMax = isUltraCool ? 8.0 : isMdwarf ? 24.0 : 48.0;
-    const logMin = Math.log10(aMin);
-    const logMax = Math.log10(aMax);
+    const { aMin: targetMin, aMax: targetMax } = computeLineupAxisBounds(tel, showSolarRef);
+    const tLogMin = Math.log10(targetMin);
+    const tLogMax = Math.log10(targetMax);
+    const boundsKey = `${tel.scenario || ''}:${tel.seed_str || ''}`;
+    const resetBounds =
+      smoothLogMin === null ||
+      boundsKey !== lastBoundsKey ||
+      (tel.age_myr || 0) < lastBoundsAge - 0.05;
+    lastBoundsKey = boundsKey;
+    lastBoundsAge = tel.age_myr || 0;
+    if (resetBounds) {
+      smoothLogMin = tLogMin;
+      smoothLogMax = tLogMax;
+    } else {
+      const ease = 0.14;
+      smoothLogMin += (tLogMin - smoothLogMin) * ease;
+      smoothLogMax += (tLogMax - smoothLogMax) * ease;
+      if (Math.abs(tLogMin - smoothLogMin) < 0.002) smoothLogMin = tLogMin;
+      if (Math.abs(tLogMax - smoothLogMax) < 0.002) smoothLogMax = tLogMax;
+    }
+    const logMin = smoothLogMin;
+    const logMax = smoothLogMax;
+    const aMin = Math.pow(10, logMin);
+    const aMax = Math.pow(10, logMax);
 
     const toX = (a) => {
       const clamped = Math.max(aMin, Math.min(aMax, a));
@@ -1038,22 +1170,21 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     ctx.lineTo(W - padR + 8, axisY);
     ctx.stroke();
 
-    const ticks = isUltraCool
-      ? [0.02, 0.05, 0.1, 0.3, 1, 3]
-      : isMdwarf
-        ? [0.03, 0.1, 0.3, 1, 3, 10]
-        : [0.05, 0.1, 0.3, 1, 3, 10, 30];
+    const ticks = computeNiceLogTicks(aMin, aMax, toX, compact ? 42 : 56);
+    const hasUnitTick = ticks.some((tk) => tk === 1 || tk >= 10);
     ctx.font = '500 8.5px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.fillStyle = 'rgba(199, 210, 254, 0.42)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    for (const tk of ticks) {
+    for (let ti = 0; ti < ticks.length; ti++) {
+      const tk = ticks[ti];
       const tx = toX(tk);
       ctx.beginPath();
       ctx.moveTo(tx, axisY - 2);
       ctx.lineTo(tx, axisY + 2.5);
       ctx.stroke();
-      const lbl = tk === 1 ? '1 AU' : tk >= 10 ? `${tk} AU` : String(tk);
+      const showUnit = tk === 1 || tk >= 10 || (!hasUnitTick && ti === ticks.length - 1);
+      const lbl = showUnit ? `${tk} AU` : String(tk);
       ctx.fillText(lbl, tx, axisY + 3);
     }
 
@@ -1557,6 +1688,9 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
 
   const setSolarRef = (enabled) => {
     showSolarRef = Boolean(enabled);
+    // Snap bounds immediately when toggling reference comparison (works cleanly even when paused)
+    smoothLogMin = null;
+    smoothLogMax = null;
     if (lastTel) draw(lastTel);
   };
 
@@ -1605,10 +1739,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     const plotW = W - padL - padR;
     const cy = 258;
     const axisY = 448;
-    const isUltraCool = (tel.star_mass_solar || 1.0) < 0.2;
-    const isMdwarf = !isUltraCool && (tel.star_mass_solar || 1.0) < 0.6;
-    const aMin = isUltraCool ? 0.012 : isMdwarf ? 0.022 : 0.035;
-    const aMax = isUltraCool ? 8.0 : isMdwarf ? 24.0 : 48.0;
+    const { aMin, aMax } = computeLineupAxisBounds(tel, showSolarRef);
     const logMin = Math.log10(aMin);
     const logMax = Math.log10(aMax);
     const toX = (a) =>
@@ -1752,11 +1883,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     c.moveTo(padL - 12, axisY);
     c.lineTo(W - padR + 12, axisY);
     c.stroke();
-    const ticks = isUltraCool
-      ? [0.02, 0.05, 0.1, 0.3, 1, 3]
-      : isMdwarf
-        ? [0.03, 0.1, 0.3, 1, 3, 10]
-        : [0.05, 0.1, 0.3, 1, 3, 10, 30];
+    const ticks = computeNiceLogTicks(aMin, aMax, toX, 92);
     c.font = '500 12px -apple-system, BlinkMacSystemFont, sans-serif';
     c.fillStyle = 'rgba(199, 210, 254, 0.56)';
     c.textAlign = 'center';
@@ -2985,7 +3112,8 @@ async function boot() {
       markTelemetryDirty();
     };
 
-    // Enable bottom Solar System Lineup strip by default!
+    // Enable top-right epoch clock and bottom Solar System Lineup strip by default!
+    setClockVisible(true);
     setLineupVisible(true);
     window.addEventListener('resize', markTelemetryDirty, { passive: true, signal });
 
