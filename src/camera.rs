@@ -1,7 +1,7 @@
 //! Smooth 3D orbital observatory camera with Galacto-style serene Autopilot drift,
 //! planet follow-cam, preset viewpoints, and exact screen-ray picking.
 
-use crate::physics::Body;
+use crate::physics::Simulation;
 use crate::units::{PlanetScaleMode, adaptive_zoom_scale};
 use glam::{DVec3, Mat4, Vec2, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -401,22 +401,20 @@ impl Camera {
     pub fn pick_body(
         &self,
         ndc: Vec2,
-        bodies: &[Body],
+        sim: &Simulation,
         star_vis_rad: f64,
-        gas_fraction: f64,
         scale_mode: PlanetScaleMode,
-        selected_id: Option<u32>,
     ) -> Option<u32> {
         let vp = self.view_proj_matrix();
         let free_scale = adaptive_zoom_scale(self.eye_position().length() as f64);
         let mut best_id = None;
         let mut best_score = f32::INFINITY;
 
-        for b in bodies {
+        for b in &sim.bodies {
             if !b.alive {
                 continue;
             }
-            let pos = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
+            let pos = b.display_position(sim.display_dt()).as_vec3();
             let clip = vp * Vec4::new(pos.x, pos.y, pos.z, 1.0);
             if clip.w <= 0.002 {
                 continue;
@@ -427,8 +425,8 @@ impl Camera {
             let dy = sy - ndc.y;
             let screen_dist = (dx * dx + dy * dy).sqrt();
 
-            let has_r = b.has_rings(gas_fraction) > 0.05;
-            let is_focused = selected_id == Some(b.id);
+            let has_r = b.has_rings(sim.gas_fraction) > 0.05;
+            let is_focused = sim.selected_body_id == Some(b.id);
             let vis_r = b.display_radius_for_view(
                 star_vis_rad,
                 has_r,
@@ -480,11 +478,9 @@ mod tests {
         assert!(clip.w > 0.0);
         let picked = cam.pick_body(
             Vec2::new(clip.x / clip.w, clip.y / clip.w),
-            &sim.bodies,
+            &sim,
             sim.star_visual_radius(cam.distance as f64),
-            sim.gas_fraction,
             PlanetScaleMode::Adaptive,
-            None,
         );
         assert!(
             picked.is_some(),

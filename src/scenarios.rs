@@ -16,7 +16,7 @@ pub enum StarArchitecture {
     CloseBinary,
     /// Primary star hosting a circumstellar (S-type) disk with a wide bound companion truncating the outer disk (Alpha Cen AB).
     WideBinary,
-    /// Hierarchical triple: tight inner binary pair + circumbinary disk + wide outer third star truncating the outer disk (Kepler-64 / PH1).
+    /// Hierarchical triple: tight inner binary pair + circumbinary disk + wide outer third star truncating the outer disk.
     Trinary,
 }
 
@@ -63,7 +63,7 @@ impl StarArchitecture {
 pub enum ScenarioId {
     /// 1.0 M_sun Solar System analog: snow-line gas giants, timescale-limited outer ice giants, rocky inner worlds.
     SolarAnalog,
-    /// 0.35 M_sun M-dwarf compact super-Earth / sub-Neptune chain with XUV photoevaporation radius valley.
+    /// 0.35 M_sun M-dwarf compact super-Earth / sub-Neptune chain with XUV photoevaporation.
     CompactSuperEarths,
     /// 1.10 M_sun heavy metal-rich nebula: rapid giant formation + Type II inward migration to ~0.06 AU.
     HotJupiter,
@@ -71,15 +71,15 @@ pub enum ScenarioId {
     HeavyMultiGiant,
     /// 0.92 M_sun metal-poor short-lived disk: low pebble flux suppresses runaway gas capture naturally.
     MetalPoorRocky,
-    /// 1.00 M_sun resonant Jupiter-Saturn disk: inward migration followed by emergent shared-gap outward tack.
+    /// 1.00 M_sun disk for exploring migration and potential torque reversals.
     GrandTack,
-    /// 0.12 M_sun ultra-cool M8V dwarf (TRAPPIST-1 analog): tight resonant chain of temperate Earth-sized worlds.
+    /// 0.12 M_sun dwarf with compact orbits inspired by TRAPPIST-1.
     TrappistResonant,
     /// Tight G+M binary pair (0.96 + 0.46 M_sun at 0.36 AU) with an Artymowicz-Lubow circumbinary (P-type) disk.
     Circumbinary,
     /// Alpha Centauri AB-like wide binary (1.05 + 0.78 M_sun at 24 AU) tidally truncating an S-type circumstellar disk.
     WideBinary,
-    /// Kepler-64-like hierarchical triple: tight inner pair (0.95 + 0.42 M_sun) + circumbinary disk + wide 0.62 M_sun Star C at 26 AU.
+    /// Hierarchical triple: tight inner pair (0.95 + 0.42 M_sun) + circumbinary disk + wide 0.62 M_sun Star C at 26 AU.
     HierarchicalTrinary,
 }
 
@@ -122,11 +122,11 @@ impl ScenarioId {
             Self::HotJupiter => "Hot Jupiter Migration",
             Self::HeavyMultiGiant => "Heavy Metal-Rich Disk",
             Self::MetalPoorRocky => "Metal-Poor Terrestrial Disk",
-            Self::GrandTack => "Grand Tack Resonance",
-            Self::TrappistResonant => "TRAPPIST-1 Resonant Chain",
+            Self::GrandTack => "Grand Tack Experiment",
+            Self::TrappistResonant => "TRAPPIST-1 Inspired",
             Self::Circumbinary => "Circumbinary Pair (Kepler-47)",
             Self::WideBinary => "Wide Binary (Alpha Cen AB)",
-            Self::HierarchicalTrinary => "Hierarchical Trinary (Kepler-64)",
+            Self::HierarchicalTrinary => "Hierarchical Triple",
         }
     }
 }
@@ -409,7 +409,7 @@ impl SimConfig {
                     self.outer_star_mass_solar = 0.62;
                 }
                 self.outer_star_mass_solar = self.outer_star_mass_solar.clamp(0.10, 1.20);
-                // Enforce hierarchical separation ratio a_out / a_in >= 25 (Mardling & Aarseth 2001)
+                // Conservative separation heuristic, not a stability test.
                 let min_outer = (self.binary_sep_au * 28.0).max(16.0);
                 if self.outer_star_sep_au < min_outer || self.outer_star_sep_au > 40.0 {
                     self.outer_star_sep_au = 26.0_f64.max(min_outer);

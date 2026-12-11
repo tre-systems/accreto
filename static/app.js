@@ -11,6 +11,7 @@ const DRAG_PICK_THRESHOLD_PX = 8;
 const EPOCH_COLORS = {
   'early-disk': '#ffc97a',
   'pebble-accretion': '#ff9d5c',
+  'disk-clearing': '#93c8df',
   'giant-formation': '#7aa2f7',
   'giant-impact-era': '#ff6b6b',
   'mature-system': '#6ee7b7',
@@ -46,7 +47,7 @@ const INFO = {
   'outer-mass-slider':
     'Outer third star (Star C) mass (0.10–1.20 M☉) patrolling the perimeter of a hierarchical trinary system.',
   'outer-sep-slider':
-    'Outer third star (Star C) semi-major axis (16–40 AU). Enforces hierarchical stability and tidally truncates the outer circumbinary disk.',
+    'Outer third star (Star C) semi-major axis (16–40 AU). The minimum separation is a spacing rule. The outer star can truncate the disk.',
   'disk-mass-slider':
     'Initial protoplanetary gas and solid disk budget relative to the Minimum Mass Solar Nebula (0.3–3.0× MMSN). Click Apply (Same Seed) to restart with the new nebula.',
   'metallicity-slider':
@@ -54,7 +55,7 @@ const INFO = {
   'lifetime-slider':
     'Gas-disk viscous and photoevaporative lifetime (1.5–10.0 Myr). Shorter lifetimes starve gas giants before runaway capture begins.',
   'migration-slider':
-    'Strength of emergent Paardekooper & Kanagawa disk-planet torques (0–2.5×). Drives inward migration, magnetospheric parking, and resonant outward tacks.',
+    'Disk torque strength (0–2.5×). Gas can push planets inward or outward. Compare the same seed with migration set to zero.',
   'particles-slider':
     'Number of GPU-simulated dust and planetesimal tracer particles (20k–100k). Applied on release so dragging stays smooth.',
 };
@@ -192,7 +193,7 @@ function hash01(seed) {
  * Interactive Bottom Log-Scale Solar System Lineup Renderer.
  * Renders the host stellar limb, cosmic backdrop, Habitable Zone, Snow Line,
  * Asteroid/Kuiper belts, photorealistic day/night-lit planets with bands/rings/lava/clouds,
- * emergent moons, and live AU distance labels.
+ * illustrative moons, and live AU distance labels.
  */
 function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   const ctx = canvasEl.getContext('2d');
@@ -1186,7 +1187,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
 
   const updateTooltip = (announce = false) => {
     if (!tooltipEl) return;
-    if (!hoveredTarget) {
+    if (!hoveredTarget || (hoveredTarget.type === 'planet' && hoveredTarget.id === lastTel?.selected_id)) {
       tooltipEl.hidden = true;
       lastTooltipKey = '';
       return;
@@ -2207,7 +2208,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       c.fillStyle = 'rgba(110, 231, 183, 0.82)';
       c.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
       c.textAlign = 'center';
-      c.fillText('HABITABLE ZONE', hcx, 98);
+      c.fillText('MAIN-SEQUENCE HZ', hcx, 98);
     }
     if (tel.snow_line_au > aMin * 1.1 && tel.snow_line_au < aMax * 0.92) {
       const sx = toX(tel.snow_line_au);
@@ -2943,26 +2944,25 @@ function createMassChart(canvasEl, onPickBodyId) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
 
-    const padL = 34;
-    const padR = 10;
+    const padL = 40;
+    const padR = 12;
     const padT = 10;
-    const padB = 22;
+    const padB = 32;
     const pw = W - padL - padR;
     const ph = H - padT - padB;
 
-    const minA = Math.log10(0.035);
-    const maxA = Math.log10(42);
-    const minM = Math.log10(0.015);
-    const maxM = Math.log10(1200);
-
-    const toX = (a) => {
-      const clamped = Math.max(0.035, Math.min(42, a));
-      return padL + ((Math.log10(clamped) - minA) / (maxA - minA)) * pw;
-    };
-    const toY = (m) => {
-      const clamped = Math.max(0.015, Math.min(1200, m));
-      return padT + ph - ((Math.log10(clamped) - minM) / (maxM - minM)) * ph;
-    };
+    // Keep a stable reference range. Expand by decades for outliers so points
+    // never pile up at a false mass or distance. Unbound objects have no orbit.
+    const bodies = (tel.chart_bodies || []).filter(
+      (b) => !b.is_rogue && b.eccentricity < 1 && b.semi_major_axis_au > 0 && b.mass_me > 0,
+    );
+    const distances = bodies.map((b) => b.semi_major_axis_au);
+    const minA = Math.floor(Math.log10(Math.min(0.035, ...distances)));
+    const maxA = Math.ceil(Math.log10(Math.max(42, ...distances)));
+    const minM = -2;
+    const maxM = Math.ceil(Math.log10(Math.max(1200, ...bodies.map((b) => b.mass_me))));
+    const toX = (a) => padL + ((Math.log10(a) - minA) / (maxA - minA)) * pw;
+    const toY = (m) => padT + ph - ((Math.log10(m) - minM) / (maxM - minM)) * ph;
 
     // Habitable Zone translucent emerald band
     if (tel.hz_inner_au > 0 && tel.hz_outer_au > tel.hz_inner_au) {
@@ -2972,39 +2972,42 @@ function createMassChart(canvasEl, onPickBodyId) {
       ctx.fillRect(x0, padT, Math.max(2, x1 - x0), ph);
     }
 
-    // Subtle log gridlines
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.strokeStyle = 'rgba(210, 222, 255, 0.12)';
     ctx.lineWidth = 1;
-    ctx.font = '9px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillStyle = 'rgba(199, 210, 254, 0.52)';
+    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillStyle = 'rgba(212, 224, 255, 0.80)';
+    const tickLabel = (i) => (i >= 3 ? `${10 ** (i - 3)}k` : (10 ** i).toFixed(Math.max(0, -i)));
 
-    const xTicks = [0.1, 1, 10];
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    for (const a of xTicks) {
-      const x = toX(a);
+    for (let i = minA; i <= maxA; i++) {
+      const x = toX(10 ** i);
       ctx.beginPath();
       ctx.moveTo(x, padT);
       ctx.lineTo(x, padT + ph);
       ctx.stroke();
-      ctx.fillText(a < 1 ? `${a}` : `${a} AU`, x, padT + ph + 4);
+      ctx.fillText(tickLabel(i), x, padT + ph + 4);
     }
+    ctx.fillText('Semi-major axis (AU)', padL + pw / 2, H - 14);
+    ctx.save();
+    ctx.translate(1, padT + ph / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText('Mass (M⊕)', 0, 0);
+    ctx.restore();
 
-    const yTicks = [0.1, 1, 10, 100, 1000];
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    for (const m of yTicks) {
-      const y = toY(m);
+    for (let i = minM; i <= maxM; i++) {
+      const y = toY(10 ** i);
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(padL + pw, y);
       ctx.stroke();
-      const lbl = m === 1000 ? '1k' : m < 1 ? '0.1' : String(m);
-      ctx.fillText(lbl, padL - 5, y);
+      ctx.fillText(tickLabel(i), padL - 5, y);
     }
 
     // Water snow line vertical dashed marker
-    if (tel.snow_line_au > 0.04 && tel.snow_line_au < 40) {
+    if (tel.snow_line_au >= 10 ** minA && tel.snow_line_au <= 10 ** maxA) {
       const sx = toX(tel.snow_line_au);
       ctx.save();
       ctx.strokeStyle = 'rgba(142, 200, 255, 0.72)';
@@ -3019,7 +3022,6 @@ function createMassChart(canvasEl, onPickBodyId) {
 
     // Plot bodies
     plottedPoints = [];
-    const bodies = tel.chart_bodies || [];
     for (const b of bodies) {
       const x = toX(b.semi_major_axis_au);
       const y = toY(b.mass_me);
@@ -3338,6 +3340,13 @@ async function boot() {
       if (slider) slider.setAttribute('aria-valuetext', text);
     };
 
+    const syncOuterOrbit = (inner, outer) => {
+      const min = Math.max(16, 28 * inner);
+      outerSepSlider.min = min.toFixed(2);
+      outerSepSlider.value = Math.max(min, outer).toFixed(2);
+      setSliderText(outerSepSlider, outerSepReadout, `${Number(outerSepSlider.value).toFixed(2)} AU`);
+    };
+
     const syncMultiStarControls = (cfg) => {
       const arch = cfg.star_architecture || 'single';
       const isMulti = arch !== 'single';
@@ -3376,8 +3385,8 @@ async function boot() {
         }
       }
       if (isMulti && binaryEccSlider) {
-        const ecc = cfg.binary_ecc || 0.1;
-        binaryEccSlider.max = isWide ? '0.40' : '0.35';
+        const ecc = cfg.binary_ecc ?? 0.1;
+        binaryEccSlider.max = isWide ? '0.40' : isTrinary ? '0.35' : '0.38';
         binaryEccSlider.value = ecc.toFixed(2);
         setSliderText(binaryEccSlider, binaryEccReadout, ecc.toFixed(2));
       }
@@ -3387,9 +3396,7 @@ async function boot() {
         setSliderText(outerMassSlider, outerMassReadout, `${mc.toFixed(2)} M☉`);
       }
       if (isTrinary && outerSepSlider) {
-        const osep = cfg.outer_star_sep_au || 26.0;
-        outerSepSlider.value = osep.toFixed(1);
-        setSliderText(outerSepSlider, outerSepReadout, `${osep.toFixed(1)} AU`);
+        syncOuterOrbit(cfg.binary_sep_au, cfg.outer_star_sep_au);
       }
     };
 
@@ -3565,7 +3572,7 @@ async function boot() {
     const triggerRestart = (label = 'New seed started') => {
       restoreFollowSpeed();
       app.restart();
-      setPhysicsDirty(false);
+      syncConfigSliders(app.config_json());
       syncAutopilotUi();
       markTelemetryDirty();
       toast(label);
@@ -3581,6 +3588,10 @@ async function boot() {
     };
 
     restartBtn.addEventListener('click', () => triggerRestart('New seed started'));
+    document.getElementById('discard-config').addEventListener('click', () => {
+      syncConfigSliders(app.discard_config());
+      starArchSelect.focus({ preventScroll: true });
+    });
     applyReseedBtn?.addEventListener('click', () => triggerApplyKeepSeed());
 
     // Playback & Speed (synced across drawer & top-right clock control)
@@ -3667,7 +3678,6 @@ async function boot() {
       app.set_star_mass(v);
       setSliderText(starMassSlider, starMassReadout, `${v.toFixed(2)} M☉`);
       setPhysicsDirty(true);
-      markTelemetryDirty();
     });
 
     compMassSlider?.addEventListener('input', () => {
@@ -3680,6 +3690,7 @@ async function boot() {
     binarySepSlider?.addEventListener('input', () => {
       const v = parseFloat(binarySepSlider.value);
       app.set_binary_sep(v);
+      if (starArchSelect.value === 'trinary') syncOuterOrbit(v, Number(outerSepSlider.value));
       const isWide = starArchSelect?.value === 'wide-binary';
       setSliderText(binarySepSlider, binarySepReadout, `${v.toFixed(isWide ? 1 : 2)} AU`);
       setPhysicsDirty(true);
@@ -3702,7 +3713,7 @@ async function boot() {
     outerSepSlider?.addEventListener('input', () => {
       const v = parseFloat(outerSepSlider.value);
       app.set_outer_star_sep(v);
-      setSliderText(outerSepSlider, outerSepReadout, `${v.toFixed(1)} AU`);
+      setSliderText(outerSepSlider, outerSepReadout, `${v.toFixed(2)} AU`);
       setPhysicsDirty(true);
     });
 
@@ -3723,12 +3734,14 @@ async function boot() {
     lifetimeSlider.addEventListener('input', () => {
       const v = parseFloat(lifetimeSlider.value);
       app.set_disk_lifetime(v);
+      setPhysicsDirty(true);
       setSliderText(lifetimeSlider, lifetimeReadout, `${v.toFixed(1)} Myr`);
     });
 
     migrationSlider.addEventListener('input', () => {
       const v = parseFloat(migrationSlider.value);
       app.set_migration_strength(v);
+      setPhysicsDirty(true);
       setSliderText(migrationSlider, migrationReadout, `${v.toFixed(2)}×`);
     });
 
@@ -3752,7 +3765,7 @@ async function boot() {
     const setChartVisible = (show) => {
       toggleChart.checked = show;
       chartCard.hidden = !show;
-      if (show && window.innerWidth < 640 && !inspectorCard.hidden) {
+      if (show && window.innerWidth <= 640 && !inspectorCard.hidden) {
         restoreFollowSpeed();
         app.clear_selection();
         inspectorCard.hidden = true;
@@ -3761,6 +3774,7 @@ async function boot() {
     };
 
     const setClockVisible = (show) => {
+      if (!show) document.getElementById('epoch-guide').hidePopover();
       toggleClock.checked = show;
       epochStamp.hidden = !show;
       document.body.classList.toggle('clock-open', show);
@@ -3785,11 +3799,15 @@ async function boot() {
       markTelemetryDirty();
     };
 
-    // Enable orbits, top-right epoch clock, bottom-right mass plot, and bottom Solar System Lineup strip by default!
+    // Leave the centre of narrow screens clear for the simulation.
     toggleOrbits.checked = true;
     app.set_show_orbits(true);
     setClockVisible(true);
-    setChartVisible(true);
+    const compactScreen = window.matchMedia('(max-width: 640px)');
+    setChartVisible(!compactScreen.matches);
+    compactScreen.addEventListener('change', () => {
+      if (compactScreen.matches) setChartVisible(false);
+    }, { signal });
     setLineupVisible(true);
     window.addEventListener('resize', markTelemetryDirty, { passive: true, signal });
 
@@ -3903,53 +3921,27 @@ async function boot() {
       try {
         const cur = JSON.parse(app.config_json());
         const base = scenarioBaseCfg || cur;
-        if (cur.star_architecture && cur.star_architecture !== base.star_architecture) {
-          u.searchParams.set('arch', cur.star_architecture);
+        // Preserve exact values, including companion masses derived from a primary.
+        // Rounding to the slider readout can change a replay of the same seed.
+        const params = {
+          arch: 'star_architecture',
+          m: 'star_mass_solar',
+          d: 'disk_mass_mmsn',
+          z: 'metallicity',
+          lt: 'disk_lifetime_myr',
+          mig: 'migration_strength',
+        };
+        if (cur.star_architecture !== 'single') {
+          params.mb = 'companion_mass_solar';
+          params.sep = 'binary_sep_au';
+          params.be = 'binary_ecc';
         }
-        if (Math.abs(cur.star_mass_solar - base.star_mass_solar) > 0.005) {
-          u.searchParams.set('m', cur.star_mass_solar.toFixed(2));
+        if (cur.star_architecture === 'trinary') {
+          params.mc = 'outer_star_mass_solar';
+          params.osep = 'outer_star_sep_au';
         }
-        if (
-          cur.star_architecture !== 'single' &&
-          Math.abs((cur.companion_mass_solar || 0) - (base.companion_mass_solar || 0)) > 0.005
-        ) {
-          u.searchParams.set('mb', cur.companion_mass_solar.toFixed(2));
-        }
-        if (
-          cur.star_architecture !== 'single' &&
-          Math.abs((cur.binary_sep_au || 0) - (base.binary_sep_au || 0)) > 0.005
-        ) {
-          u.searchParams.set('sep', cur.binary_sep_au.toFixed(cur.star_architecture === 'wide-binary' ? 1 : 2));
-        }
-        if (
-          cur.star_architecture !== 'single' &&
-          Math.abs((cur.binary_ecc || 0) - (base.binary_ecc || 0)) > 0.005
-        ) {
-          u.searchParams.set('be', cur.binary_ecc.toFixed(2));
-        }
-        if (
-          cur.star_architecture === 'trinary' &&
-          Math.abs((cur.outer_star_mass_solar || 0) - (base.outer_star_mass_solar || 0)) > 0.005
-        ) {
-          u.searchParams.set('mc', cur.outer_star_mass_solar.toFixed(2));
-        }
-        if (
-          cur.star_architecture === 'trinary' &&
-          Math.abs((cur.outer_star_sep_au || 0) - (base.outer_star_sep_au || 0)) > 0.05
-        ) {
-          u.searchParams.set('osep', cur.outer_star_sep_au.toFixed(1));
-        }
-        if (Math.abs(cur.disk_mass_mmsn - base.disk_mass_mmsn) > 0.005) {
-          u.searchParams.set('d', cur.disk_mass_mmsn.toFixed(2));
-        }
-        if (Math.abs(cur.metallicity - base.metallicity) > 0.005) {
-          u.searchParams.set('z', cur.metallicity.toFixed(2));
-        }
-        if (Math.abs(cur.disk_lifetime_myr - base.disk_lifetime_myr) > 0.05) {
-          u.searchParams.set('lt', cur.disk_lifetime_myr.toFixed(1));
-        }
-        if (Math.abs(cur.migration_strength - base.migration_strength) > 0.005) {
-          u.searchParams.set('mig', cur.migration_strength.toFixed(2));
+        for (const [key, field] of Object.entries(params)) {
+          if (cur[field] !== base[field]) u.searchParams.set(key, String(cur[field]));
         }
       } catch {
         // fallback to scenario + seed only
@@ -4112,6 +4104,7 @@ async function boot() {
         const tag = activeEl?.tagName;
         const isTextControl = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
 
+        if (document.querySelector('.science-note:popover-open')) return;
         if (e.key === 'Escape') {
           if (infoCtrl.isOpen()) {
             e.preventDefault();
@@ -4211,7 +4204,7 @@ async function boot() {
         } else if (key === 'h') {
           toggleHz.checked = !toggleHz.checked;
           app.set_show_habitable_zone(toggleHz.checked);
-          toast(toggleHz.checked ? 'Habitable zone shown' : 'Habitable zone hidden');
+          toast(toggleHz.checked ? 'Main-sequence HZ shown' : 'Main-sequence HZ hidden');
         } else if (key === 'o') {
           toggleOrbits.checked = !toggleOrbits.checked;
           app.set_show_orbits(toggleOrbits.checked);
@@ -4275,6 +4268,22 @@ async function boot() {
     const inspMoonsWrap = document.getElementById('insp-moons-wrap');
     const inspMoonsList = document.getElementById('insp-moons-list');
 
+    const stageTitle = document.getElementById('stage-title');
+    const stageSummary = document.getElementById('stage-summary');
+    const stageAge = document.getElementById('stage-age');
+    const stageOrbits = document.getElementById('stage-orbits');
+    const stageGas = document.getElementById('stage-gas');
+    const stageSnow = document.getElementById('stage-snow');
+    const expandInspector = document.getElementById('insp-expand');
+    const setInspectorExpanded = (expanded) => {
+      expandInspector.setAttribute('aria-expanded', String(expanded));
+      expandInspector.textContent = expanded ? 'Less' : 'Details';
+      inspectorCard.scrollTop = 0;
+    };
+    expandInspector.addEventListener('click', () => {
+      setInspectorExpanded(expandInspector.getAttribute('aria-expanded') !== 'true');
+    });
+
     let lastInspectedId = null;
     let lastInspectedImpacts = 0;
 
@@ -4308,6 +4317,14 @@ async function boot() {
         stampEpoch.textContent = `Epoch ${tel.epoch_label}`;
         stampAge.textContent = formatAge(tel.age_myr);
         stampGas.textContent = `${gasPct} gas`;
+        if (stageTitle.textContent !== tel.epoch_label) {
+          stageTitle.textContent = tel.epoch_label;
+          stageSummary.textContent = tel.epoch_summary;
+        }
+        stageAge.textContent = formatAge(tel.age_myr);
+        stageOrbits.textContent = `${tel.orbital_years.toFixed(1)} yr`;
+        stageGas.textContent = gasPct;
+        stageSnow.textContent = formatAuLabel(tel.snow_line_au);
       }
 
       if (!chartCard.hidden) {
@@ -4354,11 +4371,11 @@ async function boot() {
 
       const sel = tel.selected_body;
       if (sel) {
-        if (window.innerWidth < 640 && !chartCard.hidden) {
+        if (window.innerWidth <= 640 && !chartCard.hidden) {
           setChartVisible(false);
         }
         // Subtle continuity feedback if the followed world merged or took a live impact
-        if (lastInspectedId !== null && lastInspectedId !== sel.id && !inspectorCard.hidden) {
+        if (tel.selection_merger?.[0] === lastInspectedId && tel.selection_merger[1] === sel.id && !inspectorCard.hidden) {
           toast(`Merged into ${sel.label}`);
           triggerEmberFlash(inspImpacts, inspTemp);
         } else if (lastInspectedId === sel.id && sel.impact_count > lastInspectedImpacts) {
@@ -4367,9 +4384,12 @@ async function boot() {
         lastInspectedId = sel.id;
         lastInspectedImpacts = sel.impact_count;
 
+        if (inspectorCard.hidden) setInspectorExpanded(false);
         inspectorCard.hidden = false;
         inspName.textContent = sel.label;
-        inspKind.textContent = sel.kind_label;
+        inspKind.textContent = compactScreen.matches
+          ? `${sel.kind_label} · ${formatMass(sel.mass_me, sel.mass_mj)} · ${formatAuLabel(sel.semi_major_axis_au)}`
+          : sel.kind_label;
         inspHzBadge.hidden = !sel.in_habitable_zone;
         if (inspScaleBadge) {
           const mult = tel.selected_visual_scale;

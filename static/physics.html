@@ -49,10 +49,10 @@
       <p class="eyebrow">Technical Reference</p>
       <h1>The physics of solar system formation</h1>
       <p class="lede">
-        Accreto couples double-precision Newtonian gravity to a 1D evolving disk of gas and pebbles
-        so planetary systems grow from sub-Lunar planetesimals in real time. This document details
-        the equations the simulator solves, the calibrated scaling laws it relies on, and where a
-        60&nbsp;FPS browser model departs from full 3D radiation-hydrodynamics.
+        Why do some planetary systems grow gas giants while others stay small and rocky?
+        Watch what happens when the supply of solid material changes. This guide explains
+        how Accreto calculates orbits, how it estimates growth and where the pictures take
+        artistic licence.
       </p>
       <nav class="toc" aria-label="Article sections">
         <a href="#s01">01 Gravity</a>
@@ -72,6 +72,25 @@
 
     <main>
       <!-- 01 -->
+      <div class="note key" id="experiment">
+        <span class="tag">Try it · Can a core grow before the gas runs out?</span>
+        <p>
+          Open two solar disks with the same seed and different initial supplies of solids.
+          The <a href="/?scenario=solar-analog&amp;seed=20260101&amp;z=0.50" target="_blank" rel="noopener">half solar metallicity run ↗</a>
+          and <a href="/?scenario=solar-analog&amp;seed=20260101&amp;z=1.50" target="_blank" rel="noopener">1.5 times solar metallicity run ↗</a>
+          use identical settings for the star, gas disk and migration.
+        </p>
+        <p>
+          Predict which disk grows a giant first. Pause each near 5&nbsp;Myr and select the
+          most massive planet. Compare its mass, its hydrogen and helium fraction, and the gas
+          remaining in the disk. Try a second seed in both runs to see whether the pattern holds.
+        </p>
+        <p>
+          One Myr is a million years. One AU is roughly the distance from Earth to the Sun.
+          M⊕ and R⊕ measure mass and radius relative to Earth. On the mass plot, one grid
+          interval means a factor of ten along either axis.
+        </p>
+      </div>
       <section id="s01">
         <h2><span class="num">01</span>Newtonian gravity and stellar reflex</h2>
         <p>
@@ -116,10 +135,9 @@
       <section id="s02">
         <h2><span class="num">02</span>Adaptive Verlet integration and dual clocks</h2>
         <p>
-          Planetary systems take 5 to 15&nbsp;Myr to assemble and settle, while a close-in planet at
-          0.05&nbsp;AU orbits in four days. Integrating literal 1:1 orbital revolutions for 10&nbsp;Myr
-          is far too slow for interactive rendering, while taking 0.1&nbsp;Myr explicit steps would
-          immediately destabilize inner orbits.
+          A planet at 0.05&nbsp;AU around a solar-mass star orbits in about four days.
+          Its gas disk can last millions of years, and collisions can continue for much longer.
+          Resolving every orbit over that span would be too slow for interactive use.
         </p>
         <p>
           Accreto separates orbital motion from secular disk evolution using two coupled clocks that
@@ -137,16 +155,18 @@
           </li>
         </ul>
         <p>
-          Gravity advances with a symplectic kick–drift–kick Velocity Verlet integrator
-          <a href="#r1">[1]</a>. Each frame subdivides the orbital step so the innermost active body
-          (≥&nbsp;0.006&nbsp;<var>M</var><sub>⊕</sub> when <var>N</var>&nbsp;&gt;&nbsp;24) satisfies
-          Δ<var>t</var>&nbsp;≤&nbsp;<var>P</var><sub>min</sub>&nbsp;/&nbsp;18
-          (Ω<sub>K</sub>Δ<var>t</var>&nbsp;≤&nbsp;0.35), and tight inner stellar binaries
-          additionally enforce Δ<var>t</var>&nbsp;≤&nbsp;<var>P</var><sub>bin</sub>&nbsp;/&nbsp;40.
-          Steps are capped at 240 substeps per frame with proportional time-step throttling if a
-          very tight orbit or high playback speed would otherwise exceed that budget. After
-          collisions or large gas-accretion steps modify body masses, accelerations are recomputed
-          before the next kick.
+          Every disk update spans 1,850 years of growth and 0.026 years of orbital motion.
+          Gravity advances in smaller kick–drift–kick Velocity Verlet steps
+          <a href="#r1">[1]</a>. At the start of each interval, the code estimates an orbital
+          period from the innermost active radius and aims for at least 18 steps per orbit,
+          or 40 for a close binary. With more than 24 bodies, it ignores bodies below
+          0.006&nbsp;M⊕ for this estimate. Finite timestep floors limit resolution.
+        </p>
+        <p>
+          Frame rate and playback speed determine how many steps run, leaving the physical
+          sequence independent of the display. The renderer interpolates motion between steps.
+          Both clocks slow together if a frame needs more than 240 steps. Select the clock in
+          the simulator to compare disk age with the much shorter orbital time.
         </p>
         <div class="note key">
           <span class="tag">Numerical verification</span>
@@ -168,7 +188,7 @@
             circularization inside 1.25&nbsp;<var>r</var><sub>mag</sub>), and 1D pebble advection
             uses CFL-limited substeps (CFL&nbsp;≤&nbsp;0.4, up to 16 substeps). Even with these
             bounds, planets complete far fewer revolutions per Myr than in nature, so resonant
-            capture and secular chaos operate on a compressed dynamical baseline.
+            capture, encounter frequencies and long-term stability cannot be inferred reliably.
           </p>
         </div>
       </section>
@@ -226,14 +246,33 @@
           snow line, ice condensation raises the initial solid-to-gas ratio by a factor of 1.73
           (1.35 vs. 0.78 relative to base metallicity) and shifts accreted solid composition from
           iron-enriched inner silicates (31% to 62% Fe between 980 and 1450&nbsp;K) through dry
-          chondritic rock (31% Fe, 68.95% Si, 0.05% H<sub>2</sub>O) to ice-rich outer cores
-          (48–60% H<sub>2</sub>O and volatiles). The liquid-water Habitable Zone follows the
-          Kopparapu et al. (2014) main-sequence runaway-greenhouse and maximum-greenhouse limits
-          <a href="#r7">[7]</a>.
+          chondritic rock (31% Fe, 68.95% silicates, 0.05% H<sub>2</sub>O) to ice-rich outer cores
+          (48–60% H<sub>2</sub>O and volatiles). The inspector groups water and other ices as <em>Volatiles</em>.
         </p>
+        <div class="note key">
+          <span class="tag">Why can a planet in the green band be hot?</span>
+          <p>
+            The green band uses the main-sequence luminosity of the host star or stars and
+            the runaway and maximum greenhouse limits for an Earth-mass planet
+            <a href="#r7">[7]</a>. Young stars can be brighter
+            <a href="https://arxiv.org/abs/1412.1764" target="_blank" rel="noopener">during contraction</a>.
+            The snow line follows the evolving disk temperature, so it can move through the band.
+          </p>
+          <p>
+            A solid planet receives the HZ badge when its semi-major axis lies in this band.
+            Its model temperature uses the disk temperature near that distance, with contributions
+            from companion light and excess heat from growth and collisions. Accreto does not
+            calculate surface climate, liquid oceans or habitability.
+          </p>
+        </div>
 
         <!-- Diagram 1: Exact DiskGrid Midplane Temperature & 4 Condensation Fronts -->
         <figure class="diagram">
+          <details class="figure-zoom">
+            <summary><span class="zoom-in">Enlarge diagram</span><span class="zoom-out">Fit to width</span></summary>
+            <span>Scroll sideways to explore the figure.</span>
+          </details>
+          <div class="figure-scroll" tabindex="0" role="region" aria-label="Diagram">
           <svg viewBox="0 0 760 310" role="img" aria-labelledby="d1-title d1-desc">
             <title id="d1-title">Radial Midplane Temperature and Condensation Fronts</title>
             <desc id="d1-desc">Log-log plot of exact DiskGrid midplane temperature from 20 to 5000 K versus radius from 0.05 to 50 AU for a 1 solar mass disk at 0 Myr (water snow line at 2.93 AU) and 8 Myr (1.49 AU), and a 0.35 solar mass M-dwarf disk at 0 Myr (1.01 AU), alongside silicate, water, CO2, and CO condensation fronts and the 1 solar mass Kopparapu habitable zone.</desc>
@@ -326,6 +365,7 @@
               <text x="27" y="32">0.35 M☉ M-dwarf (t = 0 Myr)</text>
             </g>
           </svg>
+          </div>
           <figcaption>
             <strong>Figure 1 — Exact <code>DiskGrid</code> midplane temperature profiles.</strong>
             In the 1.0&nbsp;M☉ <em>Solar Analog</em> disk, viscous heating places the initial 170&nbsp;K
@@ -342,11 +382,10 @@
       <section id="s04">
         <h2><span class="num">04</span>Pebble drift and pressure-bump dust traps</h2>
         <p>
-          Every preset begins at <var>t</var>&nbsp;=&nbsp;0.00&nbsp;Myr with zero planets. Depending
-          on disk mass and metallicity, <strong>97.4% to 99.96%</strong> of total solid mass starts
-          in <code>DiskGrid</code> as drifting dust and pebbles (97.4% in TRAPPIST-1 and 98.7% in
-          Metal-Poor up to 99.96% in Heavy Multi-Giant), alongside 141 sub-Lunar planetesimal seeds
-          below 0.011&nbsp;<var>M</var><sub>⊕</sub>: 126 belt planetesimals
+          Every preset begins with zero planets. The model draws up to 141 sub-lunar seeds
+          from local bins in the disk. Each seed receives only the solid mass those bins
+          supply. Adding all seed masses to the remaining disk solids recovers the initial
+          solid budget. The sampling recipe includes 126 belt planetesimals
           (&lt;&nbsp;0.0024&nbsp;<var>M</var><sub>⊕</sub>), 10 inner silicate seeds placed in a
           narrow inner ring after Izidoro et al. (2022) <a href="#r8">[8]</a> (shifted closer to
           1.45&nbsp;<var>r</var><sub>mag</sub> for ultra-cool stars below
@@ -408,6 +447,11 @@
 
         <!-- Diagram 2: Flared Disk Cross-Section + Live Pressure Gradient Trap -->
         <figure class="diagram">
+          <details class="figure-zoom">
+            <summary><span class="zoom-in">Enlarge diagram</span><span class="zoom-out">Fit to width</span></summary>
+            <span>Scroll sideways to explore the figure.</span>
+          </details>
+          <div class="figure-scroll" tabindex="0" role="region" aria-label="Diagram">
           <svg viewBox="0 0 760 290" role="img" aria-labelledby="d2-title d2-desc">
             <title id="d2-title">Flared Protoplanetary Disk and Kanagawa Gap Pebble Trap</title>
             <desc id="d2-desc">Top schematic cross-section shows a flared disk with central star, magnetospheric cavity, water snow line, and a massive planet carving a gap with an outer pressure-bump dust ring. Bottom schematic shows the pressure gradient eta flipping negative at the outer gap edge to halt inward-drifting pebbles.</desc>
@@ -486,6 +530,7 @@
             <text x="488" y="281" text-anchor="middle" fill="#ffd68a" font-size="10" font-weight="600">η &lt; 0: outward tailwind traps pebbles</text>
             <text x="240" y="210" text-anchor="middle" fill="#9aa6c8" font-size="10">η &gt; 0: headwind drives pebbles inward</text>
           </svg>
+          </div>
           <figcaption>
             <strong>Figure 2 — Pebble drift and pressure-bump trapping.</strong> Because
             <code>DiskGrid</code> evaluates <var>η</var>(<var>r</var>) by finite-differencing the
@@ -544,6 +589,11 @@
 
         <!-- Diagram 3: Core Accretion Tracks & Exact Kanagawa Gap Depth -->
         <figure class="diagram">
+          <details class="figure-zoom">
+            <summary><span class="zoom-in">Enlarge diagram</span><span class="zoom-out">Fit to width</span></summary>
+            <span>Scroll sideways to explore the figure.</span>
+          </details>
+          <div class="figure-scroll" tabindex="0" role="region" aria-label="Diagram">
           <svg viewBox="0 0 760 290" role="img" aria-labelledby="d3-title d3-desc">
             <title id="d3-title">Core Accretion Growth Tracks and Kanagawa Gap Depth</title>
             <desc id="d3-desc">Two-panel chart: left panel shows illustrative core-accretion mass tracks on a base-10 log scale from 0.1 to 1000 Earth masses over 0 to 6 Myr for a snow-line gas giant, an outer ice giant, and a rocky or metal-poor planet; right panel plots exact Kanagawa gap minimum surface density ratio versus planet mass at H/r = 0.05 for Solar Analog (alpha_gap = 1.4e-3) and Hot Jupiter (alpha_gap = 4.375e-3) disks, floored at 0.03.</desc>
@@ -629,6 +679,7 @@
               <text x="601" y="274" text-anchor="middle" fill="#c7d2fe" font-size="11">Planet Mass (log scale)</text>
             </g>
           </svg>
+          </div>
           <figcaption>
             <strong>Figure 3 — Core accretion and Kanagawa gap depth.</strong> Left: illustrative
             mass evolution on a base-10 log scale; a snow-line core exceeds 10.2&nbsp;M⊕ early and
@@ -652,10 +703,17 @@
           <a href="#r24">[24]</a>), transitioning via the local gap depth into viscous Type&nbsp;II
           migration once a giant opens a gap (Kanagawa et al. 2018 <a href="#r25">[25]</a>). Gas
           drag simultaneously damps eccentricities and inclinations (Tanaka &amp; Ward 2004
-          <a href="#r26">[26]</a>). For compact inner systems
-          (<var>r</var>&nbsp;&lt;&nbsp;0.65&nbsp;(<var>M</var><sub>★</sub>/<var>M</var><sub>☉</sub>)<sup>1/2</sup>&nbsp;AU),
-          an explicit resonant brake reduces inward migration near 4:3 and 3:2 period ratios to
-          preserve compact resonant chains analogous to TRAPPIST-1 <a href="#r27">[27]</a>.
+          <a href="#r26">[26]</a>). For compact systems the code estimates period ratios
+          from instantaneous distances. It suppresses inward drift below 1.38 and reduces
+          it near 1.50. That spacing rule encourages compact groups like those in the
+          TRAPPIST-1 preset <a href="#r27">[27]</a>.
+        </p>
+        <p>
+          A period ratio near 3:2 means that the inner planet completes about three orbits
+          while its neighbour completes two. To establish resonance, astronomers also track
+          whether a combination of orbital angles oscillates within bounds
+          (<a href="https://www.aanda.org/articles/aa/pdf/2022/02/aa42377-21.pdf#page=3" target="_blank" rel="noopener">libration</a>).
+          Accreto does not test those angles.
         </p>
         <p>
           All ten presets evaluate the same migration routine with no scenario-ID branches.
@@ -663,7 +721,7 @@
           (<var>M</var><sub>★</sub>, companion hierarchy, disk mass, metallicity, lifetime,
           <var>α</var><sub>visc</sub>) and the torque multiplier
           <code>migration_strength</code> (0.50× to 2.20×). The net radial torque direction comes
-          from comparing the live gas-gap averages in the inner and outer resonant annuli:
+          from comparing the live gas-gap averages in the inner and outer annuli.
         </p>
         <div class="eq">
           <var>Γ</var><sub>asym</sub> = −3.6&nbsp;<var>g</var><sub>out</sub> + 2.3&nbsp;<var>w</var><sub>in</sub>&nbsp;<var>g</var><sub>in</sub>
@@ -679,7 +737,7 @@
           eccentricity inside 1.25&nbsp;<var>r</var><sub>mag</sub> (applying a gentle outward
           restoring torque only when <var>e</var>&nbsp;&lt;&nbsp;0.12 so eccentric planets are not
           slingshotted onto unbound orbits at periapsis). Depending on disk parameters, this same
-          torque balance produces two distinct outcomes:
+          torque balance can produce different outcomes.
         </p>
         <ul>
           <li>
@@ -691,14 +749,12 @@
             and circularizes its orbit.
           </li>
           <li>
-            <strong>Outward Grand Tack:</strong> In a lower-viscosity disk
-            (<var>α</var><sub>visc</sub>&nbsp;=&nbsp;3.2×10<sup>−4</sup>,
-            <code>migration_strength</code>&nbsp;=&nbsp;0.72), an inner giant opens a deep gap and
-            migrates inward until a second giant grows outside it. When their gaps overlap,
-            <var>g</var><sub>out</sub> drops below ~0.64&nbsp;<var>w</var><sub>in</sub><var>g</var><sub>in</sub>
-            and flips <var>Γ</var><sub>asym</sub> positive, reversing migration outward as in
-            Masset &amp; Snellgrove (2001), Pierens &amp; Raymond (2011), and Walsh et al. (2011)
-            <a href="#r29">[29]</a><a href="#r30">[30]</a><a href="#r31">[31]</a>.
+            <strong>Grand Tack experiment.</strong> A deep gap outside a giant can weaken
+            the inward torque enough for the disk to push the planet outward. In the
+            Grand Tack hypothesis, interactions between Jupiter, Saturn and the gas disk
+            play a central role <a href="#r29">[29]</a><a href="#r30">[30]</a><a href="#r31">[31]</a>.
+            This preset explores the direction of the disk force. It cannot demonstrate the
+            proposed history of Jupiter and Saturn.
           </li>
         </ul>
       </section>
@@ -737,6 +793,11 @@
 
         <!-- Diagram 4: Exact DiskGrid Gas Dispersal & Five Epochs -->
         <figure class="diagram">
+          <details class="figure-zoom">
+            <summary><span class="zoom-in">Enlarge diagram</span><span class="zoom-out">Fit to width</span></summary>
+            <span>Scroll sideways to explore the figure.</span>
+          </details>
+          <div class="figure-scroll" tabindex="0" role="region" aria-label="Diagram">
           <svg viewBox="0 0 760 276" role="img" aria-labelledby="d4-title d4-desc">
             <title id="d4-title">DiskGrid Gas Dispersal Curve and Five Formation Epochs</title>
             <desc id="d4-desc">Exact Solar Analog DiskGrid gas fraction from 0 to 10 Myr (with tau_disk = 4.8 Myr) followed by an axis break to 32 to 50+ Myr. Photoevaporative clearing turns on near 4.6 Myr when 47% of gas remains, peeling below a pure exponential drain and crossing the 6% Epoch IV threshold around 9.5 Myr without planetary withdrawals (or 8 to 9 Myr with giant-planet gas accretion). Epoch V begins beyond 32 Myr once major impacts cease for at least 7.5 Myr.</desc>
@@ -817,13 +878,17 @@
               <text x="397" y="263" text-anchor="middle" fill="#c7d2fe" font-size="11">Elapsed Simulation Age (Solar Analog · <tspan font-style="italic">τ</tspan><tspan dy="2.5" font-size="8">disk</tspan><tspan dy="-2.5"> = 4.8 Myr)</tspan></text>
             </g>
           </svg>
+          </div>
           <figcaption>
-            <strong>Figure 4 — Exact <code>DiskGrid</code> gas dispersal and formation epochs.</strong>
+            <strong>Figure 4 — Gas dispersal in a reference disk.</strong>
             In the <em>Solar Analog</em> preset (<var>τ</var><sub>disk</sub>&nbsp;=&nbsp;4.8&nbsp;Myr),
             the photoevaporation switch reaches 50% at 4.56&nbsp;Myr while ~47% of the gas remains
             and peels the curve below the background exponential drain. Without planetary accretion
             withdrawals, total disk gas crosses the 6% Epoch&nbsp;IV boundary at 9.56&nbsp;Myr
             (gas-giant accretion typically pulls that crossing earlier to ~8.0–9.0&nbsp;Myr).
+            After the early disk stage, a native gas or ice giant triggers the giant growth
+            label while more than 6% of the gas remains. Without a giant, Epoch&nbsp;III
+            is called <em>Disk Clearing</em> between 24% and 6% gas.
             Epoch&nbsp;V begins once gas is ≤&nbsp;6%, age is ≥&nbsp;32&nbsp;Myr, and at least
             7.5&nbsp;Myr have passed since the last major impact.
           </figcaption>
@@ -879,12 +944,14 @@
         </ul>
         <p>
           Growing giant planets (&ge;&nbsp;14&nbsp;<var>M</var><sub>⊕</sub> outside
-          0.30&nbsp;<var>M</var><sub>★</sub><sup>1/2</sup>&nbsp;AU) condense up to four regular
+          0.30&nbsp;<var>M</var><sub>★</sub><sup>1/2</sup>&nbsp;AU) can receive up to four illustrative
           circumplanetary moons scaled to 10<sup>−4</sup>&nbsp;<var>M</var><sub>p</sub> (Canup
           &amp; Ward 2006 <a href="#r39">[39]</a>). If migration carries a giant inward, moons are
           pruned whenever their orbit exceeds the prograde Hill stability limit
           <var>a</var><sub>m</sub>&nbsp;≤&nbsp;0.48&nbsp;<var>R</var><sub>H</sub>(<var>q</var><sub>peri</sub>)
-          (Domingos et al. 2006 <a href="#r40">[40]</a>).
+          (Domingos et al. 2006 <a href="#r40">[40]</a>). Rules assign satellite properties
+          after qualifying impacts or growth. Moons are not integrated as independent gravitating
+          bodies. Their displayed sizes, spacing and motion are adjusted for visibility.
         </p>
         <p>
           Physical radii follow a smooth composite mass–radius relation combining an analytic
@@ -895,8 +962,9 @@
           2.5&nbsp;<var>M</var><sub>♃</sub> plus thermal inflation above 1,000&nbsp;K
           <a href="#r43">[43]</a>. After gas clears, saturated pre-main-sequence stellar XUV flux
           drives energy-limited atmospheric escape across all masses (Owen &amp; Wu 2017
-          <a href="#r44">[44]</a>), reproducing the observed Kepler radius valley near
-          1.7–2.0&nbsp;<var>R</var><sub>⊕</sub> (Fulton et al. 2017 <a href="#r45">[45]</a>):
+          <a href="#r44">[44]</a>). The observed scarcity of planets around 1.5–2.0&nbsp;R⊕
+          <a href="#r45">[45]</a> motivates this model. The benchmark below tests how many
+          simulated planets land in that region.
         </p>
         <div class="eq">
           <var>Ṁ</var><sub>XUV</sub> ∝
@@ -910,7 +978,7 @@
         <h2><span class="num">09</span>Multi-star hierarchies (binary and trinary systems)</h2>
         <p>
           Roughly half of Sun-like stars form in binary or higher-order multiple systems. Alongside
-          single-star disks, Accreto models three dynamically stable hierarchical architectures:
+          single-star disks, Accreto models three hierarchical architectures.
         </p>
         <ul>
           <li>
@@ -926,14 +994,13 @@
             <var>a</var><sub>bin</sub>&nbsp;=&nbsp;24&nbsp;AU, <var>e</var>&nbsp;=&nbsp;0.20).
           </li>
           <li>
-            <strong>Hierarchical Trinary (<em>Kepler-64</em> analog):</strong> A close inner pair
+            <strong>Hierarchical triple.</strong> A close inner pair
             (0.95&nbsp;+&nbsp;0.42&nbsp;<var>M</var><sub>☉</sub> at 0.42&nbsp;AU,
             <var>e</var>&nbsp;=&nbsp;0.10) hosts a circumbinary disk truncated on the outside by a
             third star (0.62&nbsp;<var>M</var><sub>☉</sub> at 26&nbsp;AU,
-            <var>e</var>&nbsp;=&nbsp;0.16). Custom configurations enforce the Mardling &amp;
-            Aarseth (2001) hierarchical stability margin
-            <var>a</var><sub>out</sub>&nbsp;&ge;&nbsp;28&nbsp;<var>a</var><sub>in</sub>
-            <a href="#r47">[47]</a> so the triple does not undergo immediate three-body disruption.
+            <var>e</var>&nbsp;=&nbsp;0.16). Custom triples require an outer separation at least 28 times
+            the inner separation. This fixed spacing rule does not evaluate the full stability
+            criterion of Mardling &amp; Aarseth <a href="#r47">[47]</a> or guarantee stability.
           </li>
         </ul>
         <p>
@@ -980,7 +1047,7 @@
           (Pierens &amp; Nelson 2013 <a href="#r51">[51]</a>). Radiative heating sums bolometric
           luminosity from the central star(s) plus time-varying irradiation from any outer companion
           (∝&nbsp;<var>L</var><sub>out</sub>&nbsp;/&nbsp;|<var>r</var><sub>p</sub>&nbsp;−&nbsp;<var>r</var><sub>out</sub>|²),
-          and the liquid-water Habitable Zone follows the spectrally weighted multi-star flux
+          and the main-sequence HZ uses the spectrally weighted multi-star flux
           balance of Haghighipour &amp; Kaltenegger (2013) <a href="#r52">[52]</a>:
         </p>
         <div class="eq">
@@ -1060,6 +1127,11 @@
 
         <!-- Diagram 5: Hybrid Pipeline + Log-AU Scale Ruler -->
         <figure class="diagram">
+          <details class="figure-zoom">
+            <summary><span class="zoom-in">Enlarge diagram</span><span class="zoom-out">Fit to width</span></summary>
+            <span>Scroll sideways to explore the figure.</span>
+          </details>
+          <div class="figure-scroll" tabindex="0" role="region" aria-label="Diagram">
           <svg viewBox="0 0 760 278" role="img" aria-labelledby="d5-title d5-desc">
             <title id="d5-title">Hybrid CPU/WebGPU Pipeline and Spatial Scale Ruler</title>
             <desc id="d5-desc">Top diagram shows data flow from CPU double-precision Rust/WASM N-body and 1D DiskGrid to GPU single-precision compute tracers and HDR volumetric, raycast planet, bloom, and AgX render passes. Bottom logarithmic AU ruler compares physical radii of Earth (4.26e-5 AU) and Jupiter (4.78e-4 AU) against Adaptive display radii, Earth's 1 AU orbit, and the 52 AU outer disk grid.</desc>
@@ -1073,7 +1145,7 @@
             <text x="116" y="70" text-anchor="middle" fill="#c7d2fe" font-size="10">128-bin DiskGrid (Thomas PDE)</text>
             <text x="116" y="86" text-anchor="middle" fill="#c7d2fe" font-size="10">Adaptive Verlet + Indirect Term</text>
             <text x="116" y="102" text-anchor="middle" fill="#c7d2fe" font-size="10">Accretion · Migration · Impacts</text>
-            <text x="116" y="117" text-anchor="middle" fill="#79d6ff" font-size="9.5">141 sub-Lunar seeds (0 pl at t=0)</text>
+            <text x="116" y="117" text-anchor="middle" fill="#79d6ff" font-size="9.5">Up to 141 seeds (0 planets at t=0)</text>
 
             <!-- Arrow 1->2 -->
             <line x1="216" y1="79" x2="274" y2="79" stroke="#79d6ff" stroke-width="1.6"/>
@@ -1153,16 +1225,16 @@
             <circle cx="719.6" cy="216" r="4" fill="#b794ff"/>
             <text x="706" y="198" text-anchor="end" fill="#b794ff" font-size="10">Outer grid (52 AU)</text>
           </svg>
+          </div>
           <figcaption>
             <strong>Figure 5 — Architecture and spatial scale compression.</strong> A true-scale Earth
-            (4.26×10<sup>−5</sup>&nbsp;AU) subtends less than a thousandth of a pixel across a
-            30&nbsp;AU view. In default <em>Adaptive</em> mode, planets use smooth logarithmic base
+            (4.26×10<sup>−5</sup>&nbsp;AU) spans about 0.003 pixels in a 2,000-pixel-wide view of 30&nbsp;AU. In default <em>Adaptive</em> mode, planets use smooth logarithmic base
             radii (0.053&nbsp;AU for Earth, 0.157&nbsp;AU for Jupiter, capped at 0.66× the display
             star radius) that scale sublinearly with camera distance as <var>d</var><sup>0.80</sup>
             and transition to perspective close-ups on selection. An opt-in <em>True Scale</em> mode
-            renders exact 1:1 physical radii assisted by starlit photometric glints at system distances.
-            The physics engine always uses physical radii for gravity, XUV escape, and Hill-bounded
-            collision checks.
+            uses physical radii with glints at system distances. Close-ups can still enlarge
+            bodies. The inspector shows the scale factor. The gravity calculation uses mass,
+            and collision detection uses enlarged radii limited by the Hill sphere.
           </figcaption>
         </figure>
       </section>
@@ -1174,7 +1246,7 @@
           All ten presets (seven single-star disks — <em>Solar System Analog</em>,
           <em>Compact Super-Earths</em>, <em>Hot Jupiter Migration</em>,
           <em>Heavy Metal-Rich Disk</em>, <em>Metal-Poor Terrestrial</em>,
-          <em>Grand Tack Resonance</em>, and <em>TRAPPIST-1 Resonant Chain</em> — plus three
+          <em>Grand Tack Experiment</em>, and <em>TRAPPIST-1 Inspired</em> — plus three
           multi-star hierarchies: <em>Circumbinary Pair</em>, <em>Wide Binary</em>, and
           <em>Hierarchical Trinary</em>) execute the same physics code, differing only in stellar
           hierarchy and masses, initial disk mass, metallicity, disk lifetime, viscosity, migration
@@ -1185,9 +1257,14 @@
 
         <!-- Diagram 6: Seven Single-Star Preset Outcome Map & Radius Valley -->
         <figure class="diagram">
+          <details class="figure-zoom">
+            <summary><span class="zoom-in">Enlarge diagram</span><span class="zoom-out">Fit to width</span></summary>
+            <span>Scroll sideways to explore the figure.</span>
+          </details>
+          <div class="figure-scroll" tabindex="0" role="region" aria-label="Diagram">
           <svg viewBox="0 0 760 300" role="img" aria-labelledby="d6-title d6-desc">
             <title id="d6-title">Typical Emergent Architectures Across the Seven Single-Star Presets and XUV Radius Valley</title>
-            <desc id="d6-desc">Left log-log summary diagram shows typical final planet mass versus semi-major axis regions for the seven single-star presets: Solar Analog, Hot Jupiter, Compact Super-Earths, TRAPPIST-1 Resonant Chain, Metal-Poor Terrestrial, Heavy Multi-Giant, and Grand Tack migration path. Right schematic plots planet radius versus orbital distance showing the Owen-Wu photoevaporation boundary separating stripped rocky super-Earths from intact sub-Neptunes.</desc>
+            <desc id="d6-desc">Left log-log summary diagram shows illustrative planet mass versus semi-major axis regions for the seven single-star presets: Solar Analog, Hot Jupiter, Compact Super-Earths, TRAPPIST-1 Inspired, Metal-Poor Terrestrial, Heavy Multi-Giant, and Grand Tack migration path. Right schematic plots planet radius versus orbital distance showing the Owen-Wu photoevaporation boundary separating stripped rocky super-Earths from intact sub-Neptunes.</desc>
 
             <!-- Left Panel: Mass vs Semi-Major Axis -->
             <text x="54" y="18" fill="#c7d2fe" font-size="11" font-weight="700" letter-spacing="0.06em">TYPICAL ARCHITECTURES (7 SINGLE-STAR PRESETS)</text>
@@ -1217,7 +1294,7 @@
             <circle cx="186" cy="150" r="3.6" fill="#67d6ff"/>
             <text x="152" y="125" text-anchor="middle" fill="#67d6ff" font-size="9.3" font-weight="600">M-Dwarf Chain</text>
 
-            <!-- TRAPPIST-1 Ultra-Cool Dwarf Resonant Chain -->
+            <!-- TRAPPIST-1 inspired compact system -->
             <ellipse cx="110" cy="198" rx="42" ry="14" fill="rgba(110,231,183,0.14)" stroke="#6ee7b7" stroke-dasharray="3 2"/>
             <circle cx="80" cy="201" r="2.7" fill="#e8a468"/>
             <circle cx="95" cy="197" r="3.1" fill="#6ee7b7"/>
@@ -1305,13 +1382,12 @@
               <text x="632" y="282" text-anchor="middle" fill="#c7d2fe" font-size="11">Orbital Distance <tspan font-style="italic">a</tspan></text>
             </g>
           </svg>
+          </div>
           <figcaption>
             <strong>Figure 6 — Schematic single-star architecture map and XUV radius valley.</strong>
-            Left: representative final mass–distance regions produced by the seven single-star
-            presets (quantitative ensemble statistics are listed below; multi-star hierarchies are
-            covered in Section&nbsp;<a href="#s09">09</a>). Right: Owen–Wu XUV photoevaporation
-            separates close-in stripped rocky super-Earths from intact sub-Neptunes across
-            ~1.7–2.0&nbsp;R⊕.
+            The left panel illustrates possible outcomes. The arrow is a proposed migration
+            path. The right panel sketches the observed radius gap and one explanation for it.
+            Both panels are schematic. The table below gives measured simulation outputs.
           </figcaption>
         </figure>
 
@@ -1328,12 +1404,12 @@
               <tr>
                 <td><strong><em>N</em>-body gravity &amp; reflex</strong></td>
                 <td><span class="badge badge-real">Direct</span></td>
-                <td>Double-precision Velocity Verlet for 1–3 bound stars, planets, and flyby stars with exact disk-host <var>a</var><sub>origin</sub> reflex, adaptive Δ<var>t</var>&nbsp;≤&nbsp;min(<var>P</var><sub>min</sub>/18,&nbsp;<var>P</var><sub>bin</sub>/40) (up to 240 substeps), and minor-body gravity partitioning below 0.012&nbsp;M⊕ when <var>N</var>&nbsp;&gt;&nbsp;24.</td>
+                <td>Double-precision Velocity Verlet for 1–3 bound stars, planets, and flyby stars with exact disk-host <var>a</var><sub>origin</sub> reflex, adaptive Δ<var>t</var> targeting min(<var>P</var><sub>min</sub>/18,&nbsp;<var>P</var><sub>bin</sub>/40) (up to 240 substeps), and minor-body gravity partitioning below 0.012&nbsp;M⊕ when <var>N</var>&nbsp;&gt;&nbsp;24.</td>
               </tr>
               <tr>
                 <td><strong>Multi-star disk &amp; HZ</strong></td>
                 <td><span class="badge badge-param">Calibrated</span></td>
-                <td>Holman–Wiegert P/S-type stability radii, Artymowicz–Lubow / Pichardo axisymmetric inner cavity and outer tidal truncation tapers on <code>DiskGrid</code> (producing an emergent <var>η</var>&nbsp;&lt;&nbsp;0 cavity trap), Mardling–Aarseth hierarchical bounds, and Haghighipour–Kaltenegger spectrally weighted HZ.</td>
+                <td>Holman–Wiegert P/S-type stability radii, Artymowicz–Lubow / Pichardo axisymmetric inner cavity and outer tidal truncation tapers on <code>DiskGrid</code> (producing an emergent <var>η</var>&nbsp;&lt;&nbsp;0 cavity trap), a fixed 28:1 triple separation rule, and Haghighipour–Kaltenegger spectrally weighted HZ.</td>
               </tr>
               <tr>
                 <td><strong>1D gas &amp; pebble transport</strong></td>
@@ -1348,12 +1424,12 @@
               <tr>
                 <td><strong>Core &amp; gas accretion</strong></td>
                 <td><span class="badge badge-param">Calibrated</span></td>
-                <td>141 sub-Lunar seeds (&lt;&nbsp;0.011&nbsp;M⊕; 97.4%–99.96% solids in <code>DiskGrid</code>; inner ring shifted for <var>M</var><sub>★</sub>&nbsp;&lt;&nbsp;0.20&nbsp;M☉); Bondi-to-Hill pebble capture (0.014× global drift calibration, 0.14× dry sticking), Bitsch <var>M</var><sub>iso</sub>, Lee–Chiang hydrostatic cap (25%), radially ramped <var>M</var><sub>crit</sub> (10.2 → 22.5&nbsp;M⊕), Ikoma KH cooling, and Tanigawa–Tanaka / viscous runaway.</td>
+                <td>Up to 141 sub-lunar seeds below 0.011&nbsp;M⊕ drawn from <code>DiskGrid</code> (inner ring shifted for <var>M</var><sub>★</sub>&nbsp;&lt;&nbsp;0.20&nbsp;M☉); Bondi-to-Hill pebble capture (0.014× global drift calibration, 0.14× dry sticking), Bitsch <var>M</var><sub>iso</sub>, Lee–Chiang hydrostatic cap (25%), radially ramped <var>M</var><sub>crit</sub> (10.2 → 22.5&nbsp;M⊕), Ikoma KH cooling, and Tanigawa–Tanaka / viscous runaway.</td>
               </tr>
               <tr>
                 <td><strong>Migration &amp; resonances</strong></td>
                 <td><span class="badge badge-param">Calibrated</span></td>
-                <td>Paardekooper Type&nbsp;I to Kanagawa Type&nbsp;II transition, live 3:2 Lindblad asymmetry with Pierens–Raymond viscosity weighting, per-preset <code>migration_strength</code> (0.50×–2.20×), explicit 4:3/3:2 compact-chain braking, and cavity torque taper near <var>r</var><sub>mag</sub>.</td>
+                <td>Paardekooper Type&nbsp;I to Kanagawa Type&nbsp;II transition, gap-weighted torque asymmetry with Pierens–Raymond viscosity weighting, per-preset <code>migration_strength</code> (0.50×–2.20×), compact-system spacing brake, and cavity torque taper near <var>r</var><sub>mag</sub>.</td>
               </tr>
               <tr>
                 <td><strong>Impacts, moons &amp; XUV</strong></td>
@@ -1374,67 +1450,62 @@
           </table>
         </div>
 
-        <h3>Ensemble benchmark summary (102 headless single-star runs)</h3>
+        <h3 id="benchmark">What the benchmark measures</h3>
         <p>
-          To test whether these coupled equations reproduce broad exoplanet population trends, a
-          102-run headless <code>f64</code> single-star benchmark (42 seven-preset 40&nbsp;Myr runs,
-          60 randomized 45&nbsp;Myr FGK and M-dwarf systems, plus 100&nbsp;Myr conservation checks)
-          was compared against observational surveys (multi-star hierarchies are verified separately
-          by the release conservation and formation tests in Section&nbsp;<a href="#s09">09</a>):
+          <code>cargo run --release --example population_benchmark</code> runs six seeds for
+          each of seven single-star presets to 40&nbsp;Myr. A separate sample of 40 FGK-like stars
+          (0.70–1.35&nbsp;M☉) and 20 M dwarfs (0.20–0.55&nbsp;M☉) runs to 45&nbsp;Myr.
+          The sample varies disk mass, metallicity, lifetime and viscosity using fixed random
+          seed 42202609. The benchmark counts bodies at or above 0.12&nbsp;M⊕ as planets. There is no telescope detection filter.
         </p>
         <div class="table-wrap">
           <table class="audit-table">
-            <thead>
-              <tr>
-                <th>Metric</th>
-                <th>Accreto v0.6.0 (102 runs)</th>
-                <th>Observational reference</th>
-              </tr>
-            </thead>
+            <thead><tr><th>Question</th><th>Result for these seeds</th></tr></thead>
             <tbody>
               <tr>
-                <td><strong>Formation timeline (Solar Analog)</strong></td>
-                <td>0 planets at <var>t</var>&nbsp;=&nbsp;0; first snow-line core at ~0.26&nbsp;Myr; first inner rocky embryo at ~1.57&nbsp;Myr</td>
-                <td>Snow-line cores &lt;&nbsp;1&nbsp;Myr <a href="#r18">[18]</a>; terrestrial embryos ~1–3&nbsp;Myr</td>
+                <td>Which systems host a gas giant?</td>
+                <td>23 of 40 FGK systems and 0 of 20 M-dwarf systems have at least one planet
+                  with mass ≥30&nbsp;M⊕ and gas fraction ≥30%. Across increasing metallicity
+                  bins (boundaries at 0.71 and 1.41 times solar), the FGK counts are 0/7,
+                  11/18 and 12/15.</td>
               </tr>
               <tr>
-                <td><strong>FGK giant orbital distribution (<var>N</var>&nbsp;=&nbsp;62)</strong></td>
-                <td>12.9% Hot Jupiter, 11.3% Warm Jupiter, <strong>62.9% at 1–10&nbsp;AU</strong>, 12.9% &gt;&nbsp;10&nbsp;AU (median 1.15&nbsp;<var>M</var><sub>♃</sub>, <var>e</var>&nbsp;=&nbsp;0.24)</td>
-                <td>California Legacy Survey peak at 1–10&nbsp;AU (~65–75% of giants; Fulton et al. 2021 <a href="#r46">[46]</a>)</td>
+                <td>Does the disk torque reverse?</td>
+                <td>3 of 6 Grand Tack runs meet the proxy. For one body of at least 30&nbsp;M⊕,
+                  the signed disk kicks must suggest at least 0.5&nbsp;AU inward, then at least
+                  0.5&nbsp;AU outward while more than 5% of the gas remains. This circular-orbit
+                  estimate excludes later scattering and cannot establish resonant migration.</td>
               </tr>
               <tr>
-                <td><strong>Preset architectures</strong></td>
-                <td>100% Hot Jupiter parking (~0.07&nbsp;AU, <var>e</var>&nbsp;=&nbsp;0.030); 67% Grand Tack reversals (+0.79&nbsp;AU median); 0% giants in Metal-Poor &amp; M-dwarf disks</td>
-                <td>Close-in cavity pileup; giant suppression around low-metallicity and M-dwarf hosts</td>
+                <td>Is there a radius gap?</td>
+                <td>Among 88 planets with periods below 100 days and radii from 0.5 to 6&nbsp;R⊕,
+                  the 1.3–1.6, 1.6–2.0 and 2.0–2.5&nbsp;R⊕ bins contain 3, 3 and 6 planets.
+                  These sparse counts do not establish the observed gap <a href="#r45">[45]</a>.</td>
               </tr>
               <tr>
-                <td><strong>TRAPPIST-1 preset (0.12&nbsp;<var>M</var><sub>☉</sub>)</strong></td>
-                <td>Compact coplanar rocky chains at 0.03–0.14&nbsp;AU (<var>e</var>&nbsp;=&nbsp;0.034, <var>i</var>&nbsp;=&nbsp;0.29°, period ratio 1.47, 100% HZ rocky)</td>
-                <td>Coplanar near-resonant temperate terrestrial chain <a href="#r27">[27]</a></td>
-              </tr>
-              <tr>
-                <td><strong>Fulton valley &amp; bulk composition</strong></td>
-                <td>100% rocky below 2.0&nbsp;<var>R</var><sub>⊕</sub>; 61%–100% H<sub>2</sub>/He above; median inner rocky density 5.25&nbsp;g/cm³; 0.05% → 56.0% H<sub>2</sub>O across snow line</td>
-                <td>Radius valley near 1.7–2.0&nbsp;<var>R</var><sub>⊕</sub> <a href="#r45">[45]</a>; Earth-like 5.5&nbsp;g/cm³ &amp; dry inner / wet outer dichotomy</td>
-              </tr>
-              <tr>
-                <td><strong>Post-gas conservation (25 → 100&nbsp;Myr)</strong></td>
-                <td>Relative energy drift <var>dE</var>&nbsp;=&nbsp;2.43×10<sup>−4</sup>; |<var>L</var>| preserved to 4+ significant digits</td>
-                <td>Exact conservation in isolated <em>N</em>-body dynamics</td>
+                <td>Does playback change the result?</td>
+                <td>At 25&nbsp;Myr, Solar System Analog seed 20260101 yields the same 11 planet
+                  records and 19 impacts at 0.30×, 1× and 4× in the native benchmark.
+                  This tests repeatability within one build. GPU dust and visual effects
+                  can vary between frames.</td>
               </tr>
             </tbody>
           </table>
         </div>
         <div class="note honesty">
-          <span class="tag">Known limitations</span>
+          <span class="tag">Reading the numbers</span>
           <p>
-            Four material simplifications remain visible in the benchmark: gas hydrodynamics is 1D
-            and axisymmetric (no self-consistent 3D spiral wakes or radiative transfer); the 71,154×
-            dual-clock ratio compresses orbital revolution counts; the randomized FGK ensemble samples
-            heavier disks on average so giant-planet occurrence (55%) sits well above the real ~14–18%
-            FGK rate; and outer 10–25&nbsp;AU ice-giant cores frequently stall at
-            4–14&nbsp;<var>M</var><sub>⊕</sub> rather than consistently reaching Neptune's
-            17&nbsp;<var>M</var><sub>⊕</sub>.
+            A host fraction counts each system once, even if it has several giants.
+            The California Legacy Survey reports planets per 100 stars in specific orbital
+            ranges <a href="#r46">[46]</a>. Comparing those measures requires matching mass
+            and orbit cuts, stellar samples and detection sensitivity.
+          </p>
+          <p>
+            At a displayed age of 100&nbsp;Myr, only about 1,405 orbital years elapse.
+            In the solar run the total mechanical energy differs by 1.45% from its value
+            at 25&nbsp;Myr. Impacts, mass loss and modelled stirring can all affect this
+            comparison. The isolated gravity test in <a href="#s02">Section 2</a> measures
+            numerical conservation separately.
           </p>
         </div>
       </section>

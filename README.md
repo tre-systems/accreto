@@ -11,15 +11,24 @@ Live at **[accreto.tre.systems](https://accreto.tre.systems/)** · Companion sci
 
 ## What Accreto Simulates
 
-Accreto evolves young single, binary, and trinary star systems from dust and millimeter pebbles to fully formed planetary systems in real time — using one unified physics engine across ten presets (seven single-star disks including an ultra-cool `0.12 M☉` **TRAPPIST-1 Resonant Chain**, plus **Circumbinary**, **Wide Binary**, and **Hierarchical Trinary** star systems):
+Accreto explores how the supply of solids, the lifetime of a gas disk and encounters between young planets can shape a planetary system. Ten presets cover seven single-star disks, a close binary, a wide binary and a hierarchical triple.
 
-- **Exact Multi-Star & Planetary *N*-Body Gravity (`f64`):** Symplectic Velocity Verlet for 1–3 bound stars, planets, and passing field stars in the disk-host coordinate frame with exact indirect reflex (−*a*<sub>origin</sub>), minor-body gravity partitioning (`< 0.012 M⊕`), right-handed `+Y` prograde coordinates, and adaptive substepping (Δ*t* ≤ min(*P*<sub>min</sub>/18, *P*<sub>bin</sub>/40), up to 240 substeps).
-- **Conservative 128-Bin 1D `DiskGrid`:** Coupled implicit Thomas-tridiagonal viscous gas diffusion (Lynden-Bell & Pringle), Owen–Clarke–Ercolano inside-out photoevaporation, optical-depth-blended Chiang–Goldreich + Alcalá-scaled viscous thermodynamics, Artymowicz–Lubow / Pichardo circumbinary tidal cavities and wide-companion outer truncation, Holman–Wiegert P/S-type stability radii, Mardling–Aarseth hierarchical bounds, Lambrechts–Johansen pebble production front, silicate sublimation, flyby tidal truncation, four live condensation fronts (silicates, H₂O snow line, CO₂, CO), and Kopparapu / Haghighipour–Kaltenegger spectrally weighted habitable zones across `0.10–2.00 M☉`.
-- **Birnstiel Pebble Drift & Automatic Kanagawa Traps:** Finite-difference midplane pressure gradient η(*r*) with fragmentation/drift Stokes numbers — gap-opening giants and circumbinary tidal cavity rims automatically flip η < 0 to trap pebbles in bright ALMA dust rings.
-- **Zero Pre-Formed Planets & Bondi-to-Hill Core Accretion:** Every scenario starts at `t = 0.00 Myr` with zero planets (`141` Ceres-to-sub-Lunar `< 0.011 M⊕` streaming-instability planetesimals and `97.4%–99.96%` of solid mass inside `DiskGrid`); Bondi-to-Hill 3D/2D pebble capture up to Bitsch *M*<sub>iso</sub> plus Lissauer-isolated inner oligarchic growth organically builds snow-line icy cores, inner rocky embryos, Ikoma Kelvin–Helmholtz contraction (`10.2 M⊕`, τ<sub>KH</sub> ∝ *M*<sub>core</sub><sup>−2.8</sup>), Tanigawa–Tanaka gap-limited runaway gas capture, and emergent Lindblad migration, 4:3/3:2 resonant braking, and magnetospheric/circumbinary cavity parking.
-- **Giant Impacts, Moons, Belts & XUV Radius Valley:** Four-regime Hill-bounded Leinhardt–Stewart collisions (accretion, oblique Moon-forming synestia forging rocky moons, hit-and-run mantle stripping, and continuous erosive shatter) with H₂/silicate heat capacity, Canup–Ward circumplanetary giant moons pruned by per-moon Domingos Hill stability, Asteroid & Kuiper Belt clustering, energy-neutral Chambers–Wetherill post-gas stirring, continuous Zeng + Lopez–Fortney + Fortney degeneracy radii, and continuous Owen–Wu PMS-saturated XUV photoevaporation.
-- **WebGPU HDR Rendering (zero `unsafe`):** 20,000–100,000 (default `60,032` desktop / `28,032` tablet, 64-aligned) SIMD-coherent compute-shader dust tracers with workgroup-cached top-32 massive planet + 1–3 bound star (with exact −*a*<sub>origin</sub> reflex) + passing-star gravity, Ω<sub>K</sub>/St Stokes drag, gap- and cavity-aware respawns, and multi-impact Keplerian-sheared ejecta; opportunistic `Rg11b10ufloat` HDR pipeline with pre-baked Milky Way LUT, half-resolution stratified Beer–Lambert volumetric gas scattering (28–40 tight flared-envelope steps) with an edge-on HH 30 dark equatorial dust lane; frustum-culled raycast worlds with **multi-star illumination** (up to 3 luminous stars per fragment for multi-star crescents, spectral tints, twin GGX ocean glints, separate Cassini ring shadows, and moon eclipses), **distance-adaptive semantic zoom** (plus opt-in **1:1 True Scale**), continuous **glint-to-sphere emergence**, tangent-space relief, opposition-surged icy rings, transient ridged **molten post-impact synestia rings**, 360°-occluded anti-stellar **XUV cometary tails**, **3D Keplerian orbiting moons** (gated to paused or `< 0.18×`, with a 1-click `View 3D Moons (0.10×)` button in the Inspector), 5-pass Karis/tent progressive bloom, **AgX Punchy** filmic tone mapping, and a rolling-EMA dynamic resolution governor for smooth tablet/iPad performance.
-- **Discovery, Sandbox & Sharing:** Full-bleed cosmos at serene `0.30×` orbital pace (`0.05×–10×`) with a top-right live epoch clock and synced speed/play-pause pill; locked-scale bottom logarithmic planetary lineup showing twin circumbinary limbs, tidal cavities, outer companion stars, live expanding collision shockwave flashes, toggleable **Solar System Reference** (`V`), and one-click `1600×540` **System Portrait PNG** export; on-demand scrollable Planet Inspector with bulk density and **emergent formation origin biographies**; shareable `?scenario=&seed=` (plus custom multi-star & disk parameter) URLs; interactive **Rogue Planet Intruder** (`~1.2 M♃`) and **Passing Star Flyby** (`0.45–0.75 M☉` M/K-dwarf) sandbox triggers; pointer-reveal `⚙` settings drawer with custom **Star System** hierarchy controls (`Single`, `Close Binary`, `Wide Binary`, `Hierarchical Trinary`) inside collapsible `Nebula & Star`; and click-to-inspect close-up follow-cam down to `0.028 AU`.
+### Try an experiment
+
+Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&z=0.50) with [1.5 times solar metallicity](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&z=1.50). Both use the same seed. Which disk builds a core large enough to capture gas first?
+
+- Select the epoch clock for the current stage, remaining gas, snow line and elapsed orbital time.
+- Select a planet in the bottom lineup, scene or mass plot to follow it. The inspector gives its composition, growth history and display scale. Press Esc to release it.
+- Open **Nebula & Star** to edit initial conditions. **Apply (Same Seed)** rebuilds the system. **Cancel** discards pending changes. Shared links describe the applied starting conditions. They omit later flybys and other interventions.
+- Toggle the Solar System reference with **V** or export a 1600 × 540 portrait from the lineup.
+
+### How to read the model
+
+- **Orbits and growth use two clocks.** Each 1,850-year disk update corresponds to 0.026 years of orbital motion. The engine subdivides that interval with velocity Verlet steps, independent of display refresh. At high speeds the 240-step frame budget can slow both clocks. The model cannot establish long-term orbital stability.
+- **Solids come from a 128-bin radial disk.** Up to 141 sub-lunar seeds draw mass from nearby bins. Pebble capture, gas accretion, gap formation, migration, impacts and atmospheric escape use simplified prescriptions. The tens of thousands of visible GPU dust tracers carry no additional mass.
+- **The green band is a main-sequence reference.** A young planet in this band can still be hot. The temperature estimate includes disk and growth heating. The simulator does not calculate a surface climate or ocean coverage.
+- **The pictures use illustrative scales.** Adaptive mode enlarges planets. True Scale uses physical radii in the system view. Close-ups can magnify bodies. Moon properties follow growth and collision rules, and their orbits are illustrative.
+- **Presets are experiments.** The compact system uses a spacing rule near selected period ratios. The Grand Tack diagnostic measures reversals in disk torque. Neither establishes resonance. The [benchmark](https://accreto.tre.systems/physics#benchmark) reports outcomes for specific seeds and sampling assumptions.
 
 ## Architecture
 
@@ -35,10 +44,10 @@ Accreto evolves young single, binary, and trinary star systems from dust and mil
 Prerequisites: Rust (`rustup target add wasm32-unknown-unknown`), `wasm-pack`, Node.js 22+.
 
 ```bash
-# Run all 48 physics, multi-star conservation/formation, DiskGrid, moons/belts, rogue/flyby, TRAPPIST-1, camera, renderer, and strict core-WebGPU WGSL/smoothstep tests
+# Run physics, camera, renderer and WGSL regression tests
 npm test
 
-# Run the full 102-run 40-100 Myr observational population-synthesis benchmark (~75s release)
+# Run 42 preset and 60 population simulations plus speed and deep-time checks
 cargo run --release --example population_benchmark
 
 # Type-check wasm32 target, run strict Clippy, and run JS syntax + static hygiene checks

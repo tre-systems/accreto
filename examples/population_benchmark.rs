@@ -1,16 +1,12 @@
-//! Headless multi-seed, long-duration population-synthesis & observational benchmark for Accreto.
+//! Headless multi-seed model diagnostics for Accreto.
 //!
-//! Runs ensembles of 40–100 Myr simulations across all 7 scenarios (42 runs), an unbiased 60-star
-//! randomized exoplanet population (40 FGK + 20 M-dwarf = 102 total runs), and speed-invariance / deep-time checks,
-//! then compares emergent statistics quantitatively against real Solar System and exoplanet
-//! observations (Kepler/CKS Fulton Radius Valley, Weiss Peas-in-a-Pod, Fischer & Valenti
-//! giant-metallicity correlation, Fulton et al. CLS giant-orbit distribution, Dressing &
-//! Charbonneau M-dwarfs, Walsh Grand Tack, and Laskar AMD / Chambers S_c).
+//! The randomized sample uses chosen priors. It includes no survey selection effects.
+//! Fractions of simulated systems are not measured occurrence rates.
 //!
 //! Run with:
 //!     cargo run --release --example population_benchmark
 
-use accreto::physics::{Body, BodyKind, Simulation};
+use accreto::physics::{Body, BodyKind, MYR_PER_SEC, Simulation};
 use accreto::scenarios::{ScenarioId, SimConfig};
 use accreto::units::{EARTH_MASS_IN_SOLAR, EARTH_MASSES_PER_JUPITER, hill_radius_au};
 use rand::rngs::StdRng;
@@ -18,7 +14,7 @@ use rand::{RngExt, SeedableRng};
 use std::f64::consts::PI;
 use std::time::Instant;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(dead_code)]
 struct BodyRecord {
     kind: BodyKind,
@@ -96,19 +92,20 @@ fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
     let mut sim = Simulation::new(cfg.clone());
     let mut post_gas_start_impacts: Option<u32> = None;
 
-    // Track per-body minimum semi-major axis once it becomes a giant (>= 30 M_e)
-    let mut giant_min_a: std::collections::HashMap<u32, (f64, f64)> =
-        std::collections::HashMap::new();
+    let mut remaining_myr = target_myr;
+    let mut max_outward_tack = 0.0_f64;
     let mut min_giant_a_au = f64::INFINITY;
     let mut age_at_min_giant_a_myr = 0.0;
 
     let max_iters = 250_000_usize;
     let mut steps_called = 0usize;
     for _ in 0..max_iters {
-        if sim.age_myr >= target_myr {
+        if remaining_myr < 1e-9 {
             break;
         }
-        sim.step(0.05, speed_mult);
+        // Stop at the same physical substep for every playback speed.
+        let dt = (remaining_myr / (MYR_PER_SEC * speed_mult)).min(0.05);
+        remaining_myr -= sim.step(dt, speed_mult).1;
         steps_called += 1;
 
         if post_gas_start_impacts.is_none() && sim.gas_fraction < 0.05 {
@@ -122,20 +119,11 @@ fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
                     min_giant_a_au = a;
                     age_at_min_giant_a_myr = sim.age_myr;
                 }
-                giant_min_a
-                    .entry(b.id)
-                    .and_modify(|e| {
-                        if a < e.0 {
-                            e.0 = a;
-                            e.1 = sim.age_myr;
-                        }
-                    })
-                    .or_insert((a, sim.age_myr));
+                max_outward_tack = max_outward_tack.max(b.migration.reversal_au);
             }
         }
     }
-
-    let mut max_outward_tack = 0.0_f64;
+    assert!(remaining_myr < 1e-9, "benchmark ended short of target");
     let mut final_innermost_giant_a: Option<f64> = None;
     for b in &sim.bodies {
         if b.alive && b.total_mass_me() >= 30.0 {
@@ -144,9 +132,6 @@ fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
                 Some(prev) => prev.min(a),
                 None => a,
             });
-            if let Some(&(min_a, _)) = giant_min_a.get(&b.id) {
-                max_outward_tack = max_outward_tack.max(a - min_a);
-            }
         }
     }
 
@@ -661,7 +646,7 @@ fn print_scenario_report(label: &str, runs: &[RunSummary]) {
             .filter(|r| r.max_giant_outward_tack_au >= 0.5)
             .count();
         println!(
-            "  GiantMig   : med min_a={:.2} AU (at {:.1} Myr) | outward_tack med={:.2} AU [p90={:.2}], reversed>=0.5AU={:.0}%",
+            "  GiantMig   : med min_a={:.2} AU (at {:.1} Myr) | disk torque reversal proxy med={:.2} AU [p90={:.2}], candidates>=0.5AU={:.0}%",
             median(min_as),
             median(tack_runs.iter().map(|r| r.age_at_min_giant_a_myr).collect()),
             median(tacks.clone()),
@@ -710,7 +695,7 @@ fn main() {
     let t0 = Instant::now();
     let probe_mode = std::env::args().any(|a| a == "--probe");
     let timeline_only = std::env::args().any(|a| a == "--timeline");
-    println!("ACCRETO v0.6.0 — LONG-DURATION POPULATION SYNTHESIS & OBSERVATIONAL BENCHMARK");
+    println!("ACCRETO — MODEL POPULATION DIAGNOSTICS");
     println!(
         "Mode: {} | Running parallel native f64 release simulations...\n",
         if timeline_only {
@@ -833,7 +818,7 @@ fn main() {
     }
 
     // =========================================================================
-    // EXPERIMENT 2: Unbiased Exoplanet Population Synthesis (FGK + M-Dwarf)
+    // EXPERIMENT 2: Synthetic Exoplanet Population Synthesis (FGK + M-Dwarf)
     // =========================================================================
     let mut rng = StdRng::seed_from_u64(42_202_609);
     let n_fgk = if probe_mode { 8_usize } else { 40_usize };
@@ -882,15 +867,12 @@ fn main() {
 
     println!("================================================================================");
     println!(
-        "EXPERIMENT 2: UNBIASED EXOPLANET POPULATION SYNTHESIS (FGK N={n_fgk}, M-DWARF N={n_mdw}, {exp2_myr:.0} Myr)"
+        "EXPERIMENT 2: SYNTHETIC EXOPLANET POPULATION SYNTHESIS (FGK N={n_fgk}, M-DWARF N={n_mdw}, {exp2_myr:.0} Myr)"
     );
 
     // 2A. Giant planet occurrence vs Metallicity (Fischer & Valenti 2005; Johnson et al. 2010)
     println!(
         "\n  [2A] Giant Planet Occurrence vs Metallicity (FGK stars, M >= 30 Me & gas >= 30%):"
-    );
-    println!(
-        "       Real Obs (Fischer & Valenti 2005 / CLS): low ~2-3%, solar ~8-14%, high ~25-35%"
     );
     for (bin_label, lo, hi) in [
         ("Metal-poor ([Fe/H] < -0.15, Z < 0.71)", 0.0, 0.71),
@@ -969,12 +951,12 @@ fn main() {
         .count();
     println!("\n  [2B] FGK vs M-Dwarf Stellar-Mass Trend:");
     println!(
-        "       FGK (N={n_fgk:2})    : Any GasGiant={:.1}% (obs ~14-18%) | Inner 1-4 Re (<1 AU)={:.1}% (obs ~35-55%)",
+        "       FGK (N={n_fgk:2})    : Any GasGiant={:.1}% | Inner 1-4 Re (<1 AU)={:.1}%",
         100.0 * fgk_gg as f64 / fgk.len() as f64,
         100.0 * fgk_se_sn as f64 / fgk.len() as f64
     );
     println!(
-        "       M-Dwarf (N={n_mdw:2}): Any GasGiant={:.1}% (obs ~1-3%)   | Inner 1-4 Re (<0.5 AU)={:.1}% (obs ~60-90%)",
+        "       M-Dwarf (N={n_mdw:2}): Any GasGiant={:.1}%   | Inner 1-4 Re (<0.5 AU)={:.1}%",
         100.0 * mdw_gg as f64 / mdw.len() as f64,
         100.0 * mdw_se_sn as f64 / mdw.len() as f64
     );
@@ -1003,7 +985,7 @@ fn main() {
             }
         }
         println!(
-            "       {z_lbl}: {:.2} pl/star | tot_M={:6.2} Me/star | med M={:6.2} Me [p90={:6.2}] | med H2O={:4.1}%",
+            "       {z_lbl}: {:.2} pl/star | tot_M={:6.2} Me/star | med M={:6.2} Me [p90={:6.2}] | med volatiles={:4.1}%",
             cnt as f64 / fgk.len() as f64,
             tot_m / fgk.len() as f64,
             median(ms.clone()),
@@ -1041,9 +1023,6 @@ fn main() {
             all_fgk_giants.len()
         );
         println!(
-            "       Real Obs (CLS): HJ ~5-8%, WJ ~15%, 1-10 AU Cold Peak ~65-75%, >10 AU ~10-15%; med e ~ 0.20"
-        );
-        println!(
             "       Accreto       : <0.12AU={:.1}%, 0.12-1AU={:.1}%, 1-5AU={:.1}%, 5-10AU={:.1}%, >10AU={:.1}%",
             100.0 * b_hj as f64 / g_n,
             100.0 * b_wj as f64 / g_n,
@@ -1064,10 +1043,7 @@ fn main() {
 
     // 2D. Kepler / CKS Fulton Radius Valley (P < 100 d -> a < 0.42 * M_star^(1/3))
     println!(
-        "\n  [2D] Close-in Planet Radius Distribution (P < 100 d, R = 0.5..5.0 Re) — Fulton Radius Valley:"
-    );
-    println!(
-        "       Real Obs (Fulton 2017 / CKS): Super-Earth peak ~1.3 Re, VALLEY ~1.6-1.9 Re, Sub-Neptune peak ~2.4 Re"
+        "\n  [2D] Close-in Planet Radius Distribution (P < 100 d, R = 0.5..6.0 Re) — model sample:"
     );
     let close_in: Vec<&BodyRecord> = res_exp2
         .iter()
@@ -1075,7 +1051,7 @@ fn main() {
             let a_100d = (100.0_f64 / 365.25).powf(2.0 / 3.0) * r.star_mass.cbrt();
             r.planets
                 .iter()
-                .filter(move |p| p.a_au <= a_100d && p.radius_re <= 6.0)
+                .filter(move |p| p.a_au < a_100d && (0.5..6.0).contains(&p.radius_re))
         })
         .collect();
     let bins = [
@@ -1103,11 +1079,11 @@ fn main() {
             .count();
         let bar = "#".repeat((cnt * 40 / close_in.len().max(1)).min(40));
         let tag = if (lo - 1.6).abs() < 0.01 {
-            " <-- FULTON VALLEY"
+            " (observed gap region)"
         } else {
             ""
         };
-        println!("       [{lo:.1}-{hi:.1} Re]: {cnt:3} (rocky={stripped:3}) {bar}{tag}");
+        println!("       [{lo:.1}-{hi:.1} Re]: {cnt:3} (gas<0.5%={stripped:3}) {bar}{tag}");
     }
 
     // Also inspect wider inner zone (a < 1.0 AU) radius histogram
@@ -1150,13 +1126,13 @@ fn main() {
     }
     println!("\n  [2E] Bulk Density & Compositional Gradient (FGK):");
     println!(
-        "       Rocky (<1.8 AU, gas<1%): med rho={:.2} g/cm^3 [p10={:.2}, p90={:.2}] (obs Earth=5.51, Mars=3.93, Merc=5.43)",
+        "       Gas-poor (<1.8 AU, gas<1%): med rho={:.2} g/cm^3 [p10={:.2}, p90={:.2}]",
         median(inner_dens.clone()),
         percentile(inner_dens.clone(), 0.1),
         percentile(inner_dens, 0.9)
     );
     println!(
-        "       Water fraction: Inner (<1.8 AU) med={:.2}% [p90={:.1}%] (obs Earth ~0.02-0.1%) | Outer (>4 AU) med={:.1}%",
+        "       Volatile fraction: Inner (<1.8 AU) med={:.2}% [p90={:.1}%] | Outer (>4 AU) med={:.1}%",
         median(inner_h2o_fgk.clone()),
         percentile(inner_h2o_fgk, 0.9),
         median(outer_h2o_fgk)
@@ -1171,20 +1147,19 @@ fn main() {
         let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
         let checkpoints = [2.0, 5.0, 10.0, 25.0, 50.0, 100.0];
         let mut next_cp = 0usize;
-        let mut prev_e = 0.0_f64;
+        let mut reference_energy = None;
         while next_cp < checkpoints.len() {
             sim.step(0.05, 2.0);
             if sim.age_myr >= checkpoints[next_cp] {
                 let snap = sim.snapshot();
                 let (e_tot, l_vec) = sim.total_energy_and_ang_mom();
-                let rel_de = if prev_e.abs() > 1e-12 {
-                    ((e_tot - prev_e) / prev_e.abs()).abs()
-                } else {
-                    0.0
-                };
-                if snap.gas_fraction < 0.001 {
-                    prev_e = e_tot;
+                if checkpoints[next_cp] == 25.0 {
+                    reference_energy = Some(e_tot);
                 }
+                let rel_de = reference_energy.map_or_else(
+                    || "—".to_owned(),
+                    |e| format!("{:.2e}", ((e_tot - e) / e.abs()).abs()),
+                );
                 let inner_rocky_m: f64 = snap
                     .chart_bodies
                     .iter()
@@ -1203,7 +1178,7 @@ fn main() {
                     .map(|b| b.total_mass_me())
                     .sum();
                 println!(
-                    "  t={:5.1} Myr ({:5.0} orb_yr) | gas={:5.1}% | planets={:2} (GG={}, IG={}, SN={}, R={:2}) embryos={:3} | impacts={:3} | inner_M={:5.2} Me | M_bodies={:6.1} Me | |L|={:.4e} dE={:.2e}",
+                    "  t={:5.1} Myr ({:5.0} orb_yr) | gas={:5.1}% | planets={:2} (GG={}, IG={}, SN={}, R={:2}) embryos={:3} | impacts={:3} | inner_M={:5.2} Me | M_bodies={:6.1} Me | |L|={:.4e} |dE/E25|={}",
                     snap.age_myr,
                     snap.orbital_years,
                     snap.gas_fraction * 100.0,
@@ -1232,6 +1207,11 @@ fn main() {
         (base_cfg, 25.0, 4.00),
     ];
     let speed_res = run_parallel("Speed", speed_jobs);
+    for pair in speed_res.windows(2) {
+        assert_eq!(pair[0].age_myr, pair[1].age_myr);
+        assert_eq!(pair[0].planets, pair[1].planets);
+        assert_eq!(pair[0].total_impacts, pair[1].total_impacts);
+    }
     println!("\n  Speed-Invariance Check (SolarAnalog seed=20260101 to 25 Myr):");
     for (sp, r) in [0.30, 1.00, 4.00].iter().zip(speed_res.iter()) {
         let gg = r

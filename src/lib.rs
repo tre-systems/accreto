@@ -34,6 +34,7 @@ use wasm_bindgen::prelude::*;
 pub struct AccretoApp {
     graphics: Graphics,
     sim: Simulation,
+    draft: SimConfig,
     camera: Camera,
     renderer: Renderer,
     visual: VisualSettings,
@@ -65,6 +66,7 @@ impl AccretoApp {
 
         Ok(Self {
             graphics,
+            draft: sim.config.clone(),
             sim,
             camera,
             renderer,
@@ -135,7 +137,7 @@ impl AccretoApp {
             } else {
                 (disp_r * 3.8).clamp(0.028, 1.5)
             };
-            (Some(b.pos), min_d)
+            (Some(b.display_position(self.sim.display_dt())), min_d)
         } else {
             let m_sqrt = (self.sim.host_mass_solar() as f32).sqrt();
             let cb_min = if self.sim.config.star_architecture.is_circumbinary() {
@@ -216,8 +218,9 @@ impl AccretoApp {
     }
 
     /// Return a JSON snapshot of current epoch, stellar parameters, counts, selected body, and Mass-Distance chart data.
-    pub fn telemetry_json(&self) -> String {
+    pub fn telemetry_json(&mut self) -> String {
         let mut snap = self.sim.snapshot();
+        self.sim.selection_merger = None;
         snap.planet_scale_mode = self.visual.scale_mode;
         if let Some(id) = self.sim.selected_body_id
             && let Some(b) = self.sim.body_by_id(id)
@@ -277,6 +280,7 @@ impl AccretoApp {
             .ok_or_else(|| AppError::Config(format!("Unknown scenario: {scenario_id}")))?;
         let cfg = SimConfig::for_scenario(scenario);
         self.sim.reset(cfg);
+        self.draft = self.sim.config.clone();
         self.renderer.reseed_particles(
             &self.graphics.device,
             &self.graphics.queue,
@@ -300,6 +304,7 @@ impl AccretoApp {
             cfg.seed = parsed;
         }
         self.sim.reset(cfg);
+        self.draft = self.sim.config.clone();
         self.renderer.reseed_particles(
             &self.graphics.device,
             &self.graphics.queue,
@@ -340,6 +345,7 @@ impl AccretoApp {
 
     pub fn reset_view(&mut self) {
         self.sim.selected_body_id = None;
+        self.sim.selection_merger = None;
         self.camera.clear_focus();
         self.apply_default_scenario_view();
     }
@@ -364,6 +370,7 @@ impl AccretoApp {
         if launched {
             self.renderer.mark_dirty();
             self.sim.selected_body_id = None;
+            self.sim.selection_merger = None;
             self.camera.clear_focus();
             let pull_dist =
                 (28.0 * (self.sim.config.star_mass_solar as f32).powf(0.5)).clamp(12.0, 32.0);
@@ -376,6 +383,7 @@ impl AccretoApp {
         let mut cfg = self.sim.config.clone();
         cfg.seed = cfg.seed.wrapping_add(137);
         self.sim.reset(cfg);
+        self.draft = self.sim.config.clone();
         self.renderer.reseed_particles(
             &self.graphics.device,
             &self.graphics.queue,
@@ -386,8 +394,9 @@ impl AccretoApp {
     }
 
     pub fn apply_config_keep_seed(&mut self) -> String {
-        let cfg = self.sim.config.clone();
+        let cfg = self.draft.clone();
         self.sim.reset(cfg);
+        self.draft = self.sim.config.clone();
         self.renderer.reseed_particles(
             &self.graphics.device,
             &self.graphics.queue,
@@ -399,59 +408,66 @@ impl AccretoApp {
         self.config_json()
     }
 
-    pub fn set_star_architecture(&mut self, arch_id: &str) -> String {
-        if let Some(arch) = StarArchitecture::from_str_id(arch_id) {
-            self.sim.config.star_architecture = arch;
-            self.sim.config.sanitize_multi_star();
-        }
+    pub fn discard_config(&mut self) -> String {
+        self.draft = self.sim.config.clone();
         self.config_json()
     }
 
+    pub fn set_star_architecture(&mut self, arch_id: &str) -> String {
+        if let Some(arch) = StarArchitecture::from_str_id(arch_id) {
+            self.draft.star_architecture = arch;
+            self.draft.sanitize_multi_star();
+        }
+        serde_json::to_string(&self.draft).unwrap_or_default()
+    }
+
     pub fn set_companion_mass(&mut self, mass_solar: f64) {
-        self.sim.config.companion_mass_solar = mass_solar.clamp(0.10, 1.50);
+        self.draft.companion_mass_solar = mass_solar.clamp(0.10, 1.50);
     }
 
     pub fn set_binary_sep(&mut self, sep_au: f64) {
-        let clamped = match self.sim.config.star_architecture {
+        let clamped = match self.draft.star_architecture {
             StarArchitecture::WideBinary => sep_au.clamp(10.0, 36.0),
             _ => sep_au.clamp(0.15, 0.65),
         };
-        self.sim.config.binary_sep_au = clamped;
+        self.draft.binary_sep_au = clamped;
+        self.set_outer_star_sep(self.draft.outer_star_sep_au);
     }
 
     pub fn set_binary_ecc(&mut self, ecc: f64) {
-        self.sim.config.binary_ecc = ecc.clamp(0.0, 0.40);
+        self.draft.binary_ecc = ecc.clamp(0.0, 0.40);
     }
 
     pub fn set_outer_star_mass(&mut self, mass_solar: f64) {
-        self.sim.config.outer_star_mass_solar = mass_solar.clamp(0.10, 1.20);
+        self.draft.outer_star_mass_solar = mass_solar.clamp(0.10, 1.20);
     }
 
     pub fn set_outer_star_sep(&mut self, sep_au: f64) {
-        let min_sep = (self.sim.config.binary_sep_au * 28.0).max(16.0);
-        self.sim.config.outer_star_sep_au = sep_au.clamp(min_sep, 40.0);
+        if self.draft.star_architecture != StarArchitecture::Trinary {
+            return;
+        }
+        let min_sep = (self.draft.binary_sep_au * 28.0).max(16.0);
+        self.draft.outer_star_sep_au = sep_au.clamp(min_sep, 40.0);
     }
 
     pub fn set_star_mass(&mut self, mass_solar: f64) {
-        self.sim.config.star_mass_solar = mass_solar.clamp(0.10, 2.0);
-        self.sim.refresh_stellar_bounds();
-        self.renderer.mark_dirty();
+        self.draft.star_mass_solar = mass_solar.clamp(0.10, 2.0);
     }
 
     pub fn set_disk_mass(&mut self, mmsn: f64) {
-        self.sim.config.disk_mass_mmsn = mmsn.clamp(0.3, 3.0);
+        self.draft.disk_mass_mmsn = mmsn.clamp(0.3, 3.0);
     }
 
     pub fn set_metallicity(&mut self, z: f64) {
-        self.sim.config.metallicity = z.clamp(0.25, 3.0);
+        self.draft.metallicity = z.clamp(0.25, 3.0);
     }
 
     pub fn set_disk_lifetime(&mut self, myr: f64) {
-        self.sim.config.disk_lifetime_myr = myr.clamp(1.5, 10.0);
+        self.draft.disk_lifetime_myr = myr.clamp(1.5, 10.0);
     }
 
     pub fn set_migration_strength(&mut self, strength: f64) {
-        self.sim.config.migration_strength = strength.clamp(0.0, 2.5);
+        self.draft.migration_strength = strength.clamp(0.0, 2.5);
     }
 
     pub fn set_particle_count(&mut self, count: u32) {
@@ -523,6 +539,7 @@ impl AccretoApp {
     pub fn set_camera_preset(&mut self, preset_id: &str) {
         if let Some(preset) = CameraPreset::from_str_id(preset_id) {
             self.sim.selected_body_id = None;
+            self.sim.selection_merger = None;
             self.camera.clear_focus();
             self.camera
                 .apply_preset_for_star(preset, self.sim.host_mass_solar());
@@ -563,11 +580,9 @@ impl AccretoApp {
         );
         if let Some(id) = self.camera.pick_body(
             Vec2::new(ndc_x, ndc_y),
-            &self.sim.bodies,
+            &self.sim,
             star_r,
-            self.sim.gas_fraction,
             self.visual.scale_mode,
-            self.sim.selected_body_id,
         ) {
             self.select_body(id);
             id
@@ -596,11 +611,12 @@ impl AccretoApp {
     pub fn select_body(&mut self, id: u32) {
         let same_body = self.sim.selected_body_id == Some(id);
         if let Some(b) = self.sim.body_by_id(id) {
-            let pos = b.pos;
+            let pos = b.display_position(self.sim.display_dt());
             let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
                 || b.synestia_ring_strength(self.sim.age_myr, self.sim.host_mass_solar()) > 0.05;
             let is_bound = !b.is_rogue && b.eccentricity < 0.92;
             self.sim.selected_body_id = Some(id);
+            self.sim.selection_merger = None;
             let star_r = self
                 .sim
                 .star_visual_radius_for_mode(pos.length() * 2.5, self.visual.scale_mode);
@@ -624,6 +640,7 @@ impl AccretoApp {
 
     pub fn clear_selection(&mut self) {
         self.sim.selected_body_id = None;
+        self.sim.selection_merger = None;
         self.camera.clear_focus();
     }
 }

@@ -1125,7 +1125,9 @@ impl Renderer {
         } else {
             (sim.disk.r_silicate as f32 * 0.72).clamp(
                 (sim.disk.r_in as f32) * 1.65,
-                (sim.snow_line as f32 * 0.35).max(0.045),
+                (sim.snow_line as f32 * 0.35)
+                    .max(0.045)
+                    .max(sim.disk.r_in as f32 * 1.65),
             )
         };
 
@@ -1143,7 +1145,8 @@ impl Renderer {
                 if b.total_mass_me() < 0.05 && !b.is_rogue {
                     continue;
                 }
-                let r = b.pos.length().max(0.05);
+                let pos = b.display_position(sim.display_dt());
+                let r = pos.length().max(0.05);
                 let rh = hill_radius_au(r, b.total_mass_me(), host_mass) as f32;
                 let ref_r = b.visual_radius() as f32;
                 // Trojan-preserving capture & softening radii (strictly <= 0.20 * R_H, invariant to camera zoom!)
@@ -1151,9 +1154,9 @@ impl Renderer {
                 let soft = (rh * 0.25).max(0.014);
                 grav_bodies[grav_count] = GpuGravBody {
                     pos_mass: [
-                        b.pos.x as f32,
-                        b.pos.y as f32,
-                        b.pos.z as f32,
+                        pos.x as f32,
+                        pos.y as f32,
+                        pos.z as f32,
                         b.total_mass_solar() as f32,
                     ],
                     radii: [r_cap, rh.max(0.015), b.total_mass_me() as f32, soft * soft],
@@ -1207,12 +1210,11 @@ impl Renderer {
 
             let mut gpu_stars = [[0.0_f32; 4]; 3];
             for (si, st) in sim.stars.iter().take(3).enumerate() {
-                gpu_stars[si] = [
-                    st.pos.x as f32,
-                    st.pos.y as f32,
-                    st.pos.z as f32,
-                    st.mass_solar as f32,
-                ];
+                gpu_stars[si] = st
+                    .display_position(sim.display_dt())
+                    .as_vec3()
+                    .extend(st.mass_solar as f32)
+                    .to_array();
             }
 
             let compute_u = SimComputeUniforms {
@@ -1278,7 +1280,11 @@ impl Renderer {
                 sim.gas_fraction
             };
             let st_lum = effective_luminosity(st.mass_solar, sim.age_myr, st_gas) as f32;
-            light_pos_rad[n_lights] = [st.pos.x as f32, st.pos.y as f32, st.pos.z as f32, st_rad];
+            light_pos_rad[n_lights] = st
+                .display_position(sim.display_dt())
+                .as_vec3()
+                .extend(st_rad)
+                .to_array();
             light_col_lum[n_lights] = [st_rgb[0], st_rgb[1], st_rgb[2], st_lum.max(0.002)];
             n_lights += 1;
         }
@@ -1339,7 +1345,7 @@ impl Renderer {
 
         // All active bound stars (1 for Single, 2 for Close/Wide Binary, 3 for Hierarchical Trinary; kind = 9.0)
         for (si, st) in sim.stars.iter().enumerate() {
-            let sp = Vec3::new(st.pos.x as f32, st.pos.y as f32, st.pos.z as f32);
+            let sp = st.display_position(sim.display_dt()).as_vec3();
             let st_rad = sim.star_display_radius_for_mode(si, eye_dist, visual.scale_mode) as f32;
             let st_temp = star_effective_temp_k(st.mass_solar, sim.age_myr);
             let st_rgb = blackbody_rgb(st_temp);
@@ -1410,7 +1416,7 @@ impl Renderer {
         let mut tail_slots_used = 0usize;
         for &idx in self.by_mass_scratch.iter().take(MAX_GPU_BODIES) {
             let b = &sim.bodies[idx];
-            let pos = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
+            let pos = b.display_position(sim.display_dt()).as_vec3();
             let total = b.total_mass_me().max(1e-9);
             let kind = b.classify();
             let ring_s = b.has_rings(sim.gas_fraction);
@@ -1782,7 +1788,7 @@ impl Renderer {
                     }
                     let e_s = (st.eccentricity as f32).clamp(0.0, 0.85);
                     let p_s = a_s * (1.0 - e_s * e_s);
-                    let s_pos = Vec3::new(st.pos.x as f32, st.pos.y as f32, st.pos.z as f32);
+                    let s_pos = st.display_position(sim.display_dt()).as_vec3();
                     let s_vel = Vec3::new(st.vel.x as f32, st.vel.y as f32, st.vel.z as f32);
                     let h = s_pos.cross(s_vel);
                     let plane_n = h.normalize_or_zero();
@@ -1875,7 +1881,14 @@ impl Renderer {
                     BodyKind::MagmaWorld => Vec3::new(1.25, 0.46, 0.22),
                     _ => Vec3::new(0.75, 0.80, 0.90),
                 };
-                let peak_alpha = if is_sel { 0.65 } else { 0.34 };
+                let peak_alpha = if is_sel {
+                    0.65 - 0.48 * camera.scale_blend
+                } else {
+                    0.34 * (1.0 - camera.scale_blend).powi(2)
+                };
+                if peak_alpha < 0.005 {
+                    continue;
+                }
 
                 // Construct orthonormal orbital plane basis from true 3D angular momentum & eccentricity vector
                 let h = b.pos.cross(b.vel);
@@ -1884,7 +1897,7 @@ impl Renderer {
                     continue;
                 }
                 // Local radial direction at planet's live position & exact 3D tangential direction
-                let pos_f = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
+                let pos_f = b.display_position(sim.display_dt()).as_vec3();
                 let nu0 = b.true_anomaly_rad as f32;
                 // Rotate pos_f backwards by nu0 around plane_n to recover exact 3D periapsis axis u_proj!
                 let r_hat0 = pos_f.normalize_or_zero();
@@ -1911,7 +1924,7 @@ impl Renderer {
             && let Some(b) = sim.body_by_id(sel_id)
         {
             let (right, up, _) = camera.basis_vectors();
-            let center = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
+            let center = b.display_position(sim.display_dt()).as_vec3();
             let eye_dist = camera.eye_position().length() as f64;
             let free_zoom_scale = adaptive_zoom_scale(eye_dist);
             let star_vis_rad_f64 = sim.star_visual_radius_for_mode(eye_dist, visual.scale_mode);
@@ -1927,7 +1940,9 @@ impl Renderer {
             ) as f32;
             let ring_mult = if has_r { 3.15 } else { 2.15 };
             let r_ret = (disp_rad * ring_mult).max(0.025);
-            let col = Vec4::new(0.48, 0.88, 1.18, 0.82);
+            // Retire the locator when the body itself fills the view.
+            let locator = ((camera.distance / r_ret - 3.0) / 6.0).clamp(0.0, 1.0);
+            let col = Vec4::new(0.48, 0.88, 1.18, 0.82 * locator);
             let arc_half = 0.25_f32; // ~29° delicate corner arcs so planetary rings breathe cleanly!
             let arc_segs = 8;
             for q in 0..4 {
@@ -2066,7 +2081,9 @@ fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
     } else {
         (sim.disk.r_silicate as f32 * 0.72).clamp(
             (sim.disk.r_in as f32) * 1.65,
-            (sim.snow_line as f32 * 0.35).max(0.045),
+            (sim.snow_line as f32 * 0.35)
+                .max(0.045)
+                .max(sim.disk.r_in as f32 * 1.65),
         )
     };
     let mut r_min = if is_cb && sim.disk.inner_cavity_au > 0.0 {

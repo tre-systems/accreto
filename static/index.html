@@ -86,14 +86,15 @@
 
     <!-- Top-right epoch clock + quick speed control (ON by default; toggled via Clock switch or T) -->
     <aside id="epoch-stamp" class="epoch-stack" aria-label="Simulation age, epoch, and playback speed" hidden>
-      <div class="glass-card epoch-pill">
+      <button type="button" class="glass-card epoch-pill" aria-label="Explore the current formation stage and clocks" popovertarget="epoch-guide" title="Explore this stage of formation">
         <span id="stamp-dot" class="epoch-dot" aria-hidden="true"></span>
         <span id="stamp-epoch">Epoch I · Early Disk</span>
         <span class="stamp-sep" aria-hidden="true">·</span>
         <span id="stamp-age" class="tabular">0.00 Myr</span>
         <span class="stamp-sep" aria-hidden="true">·</span>
         <span id="stamp-gas" class="tabular">100% gas</span>
-      </div>
+        <span class="info-mark" aria-hidden="true">i</span>
+      </button>
       <div class="glass-card clock-speed-pill">
         <button
           id="clock-play-btn"
@@ -160,13 +161,13 @@
               <option value="hot-jupiter">Hot Jupiter Migration</option>
               <option value="heavy-multi-giant">Heavy Metal-Rich Disk</option>
               <option value="metal-poor-rocky">Metal-Poor Terrestrial</option>
-              <option value="grand-tack">Grand Tack Resonance</option>
-              <option value="trappist-resonant">TRAPPIST-1 Resonant Chain</option>
+              <option value="grand-tack">Grand Tack Experiment</option>
+              <option value="trappist-resonant">TRAPPIST-1 Inspired</option>
             </optgroup>
             <optgroup label="Binary &amp; Trinary Systems">
               <option value="circumbinary">Circumbinary (Kepler-47)</option>
               <option value="wide-binary">Wide Binary (Alpha Cen)</option>
-              <option value="hierarchical-trinary">Trinary (Kepler-64)</option>
+              <option value="hierarchical-trinary">Hierarchical Triple</option>
             </optgroup>
           </select>
           <button
@@ -243,6 +244,7 @@
           </summary>
           <div class="details-body">
             <div class="details-actions" id="apply-reseed-wrap" hidden>
+              <button id="discard-config" type="button" class="mini-pill">Cancel</button>
               <button id="apply-reseed-btn" type="button" class="reseed-pill">
                 Apply (Same Seed) ↻
               </button>
@@ -258,12 +260,12 @@
             </div>
             <div class="control">
               <label for="star-mass-slider" id="star-mass-label">Star Mass</label>
-              <input id="star-mass-slider" type="range" min="0.10" max="2.00" step="0.02" value="1.00" />
+              <input id="star-mass-slider" type="range" min="0.10" max="2.00" step="0.01" value="1.00" />
               <span id="star-mass-readout" class="readout">1.00 M☉</span>
             </div>
             <div class="control" id="comp-mass-row" hidden>
               <label for="comp-mass-slider">Star B Mass</label>
-              <input id="comp-mass-slider" type="range" min="0.10" max="1.50" step="0.02" value="0.46" />
+              <input id="comp-mass-slider" type="range" min="0.10" max="1.50" step="0.01" value="0.46" />
               <span id="comp-mass-readout" class="readout">0.46 M☉</span>
             </div>
             <div class="control" id="binary-sep-row" hidden>
@@ -278,22 +280,22 @@
             </div>
             <div class="control" id="outer-mass-row" hidden>
               <label for="outer-mass-slider">Star C Mass</label>
-              <input id="outer-mass-slider" type="range" min="0.10" max="1.20" step="0.02" value="0.62" />
+              <input id="outer-mass-slider" type="range" min="0.10" max="1.20" step="0.01" value="0.62" />
               <span id="outer-mass-readout" class="readout">0.62 M☉</span>
             </div>
             <div class="control" id="outer-sep-row" hidden>
               <label for="outer-sep-slider">Star C Orbit</label>
-              <input id="outer-sep-slider" type="range" min="16.0" max="40.0" step="0.5" value="26.0" />
+              <input id="outer-sep-slider" type="range" min="16.0" max="40.0" step="0.02" value="26.0" />
               <span id="outer-sep-readout" class="readout">26.0 AU</span>
             </div>
             <div class="control">
               <label for="disk-mass-slider">Disk Mass</label>
-              <input id="disk-mass-slider" type="range" min="0.30" max="3.00" step="0.05" value="1.25" />
+              <input id="disk-mass-slider" type="range" min="0.30" max="3.00" step="0.01" value="1.25" />
               <span id="disk-mass-readout" class="readout">1.25×</span>
             </div>
             <div class="control">
               <label for="metallicity-slider">Metallicity</label>
-              <input id="metallicity-slider" type="range" min="0.25" max="3.00" step="0.05" value="1.15" />
+              <input id="metallicity-slider" type="range" min="0.25" max="3.00" step="0.01" value="1.15" />
               <span id="metallicity-readout" class="readout">1.15 Z☉</span>
             </div>
             <div class="control">
@@ -303,7 +305,7 @@
             </div>
             <div class="control">
               <label for="migration-slider">Migration</label>
-              <input id="migration-slider" type="range" min="0.00" max="2.50" step="0.05" value="0.55" />
+              <input id="migration-slider" type="range" min="0.00" max="2.50" step="0.01" value="0.55" />
               <span id="migration-readout" class="readout">0.55×</span>
             </div>
           </div>
@@ -324,7 +326,7 @@
               <input id="toggle-snow" type="checkbox" class="switch" role="switch" />
             </div>
             <div class="control compact">
-              <label for="toggle-hz">Hab. Zone</label>
+              <label for="toggle-hz">Reference HZ</label>
               <input id="toggle-hz" type="checkbox" class="switch" role="switch" />
             </div>
             <div class="control compact">
@@ -444,6 +446,7 @@
           <h2 id="insp-name" class="card-title">Accreto b</h2>
           <p id="insp-kind" class="card-sub">Terrestrial World</p>
         </div>
+        <button type="button" id="insp-expand" class="mini-pill" aria-controls="insp-details" aria-expanded="false">Details</button>
         <button
           id="insp-close"
           type="button"
@@ -455,7 +458,7 @@
         </button>
       </div>
       <div class="insp-badges">
-        <div id="insp-hz-badge" class="hz-badge" hidden>In Habitable Zone</div>
+        <button type="button" id="insp-hz-badge" class="hz-badge" popovertarget="hz-guide" hidden>Main-sequence HZ ⓘ</button>
         <span
           id="insp-scale-badge"
           class="scale-badge tabular"
@@ -463,41 +466,43 @@
           hidden
         ></span>
       </div>
-      <p id="insp-origin" class="insp-origin" hidden></p>
-      <dl class="insp-grid">
-        <div><dt>Orbit</dt><dd id="insp-orbit">—</dd></div>
-        <div><dt>Ecc / Inc</dt><dd id="insp-ecc">—</dd></div>
-        <div><dt>Mass</dt><dd id="insp-mass">—</dd></div>
-        <div><dt>Radius</dt><dd id="insp-radius">—</dd></div>
-        <div><dt>Density</dt><dd id="insp-density">—</dd></div>
-        <div><dt>Born At</dt><dd id="insp-birth">—</dd></div>
-        <div><dt>Temp</dt><dd id="insp-temp">—</dd></div>
-        <div><dt>Impacts</dt><dd id="insp-impacts">0</dd></div>
-      </dl>
-      <div class="comp-wrap">
-        <div class="comp-bar" role="img" aria-label="Interior composition breakdown">
-          <span id="comp-fe" class="seg-fe"></span>
-          <span id="comp-si" class="seg-si"></span>
-          <span id="comp-h2o" class="seg-h2o"></span>
-          <span id="comp-gas" class="seg-gas"></span>
+      <div id="insp-details">
+        <p id="insp-origin" class="insp-origin" hidden></p>
+        <dl class="insp-grid">
+          <div><dt>Orbit</dt><dd id="insp-orbit">—</dd></div>
+          <div><dt>Ecc / Inc</dt><dd id="insp-ecc">—</dd></div>
+          <div><dt>Mass</dt><dd id="insp-mass">—</dd></div>
+          <div><dt>Radius</dt><dd id="insp-radius">—</dd></div>
+          <div><dt>Density</dt><dd id="insp-density">—</dd></div>
+          <div><dt>Born At</dt><dd id="insp-birth">—</dd></div>
+          <div><dt>Model temp</dt><dd id="insp-temp">—</dd></div>
+          <div><dt>Impacts</dt><dd id="insp-impacts">0</dd></div>
+        </dl>
+        <div class="comp-wrap">
+          <div class="comp-bar" role="img" aria-label="Interior composition breakdown">
+            <span id="comp-fe" class="seg-fe"></span>
+            <span id="comp-si" class="seg-si"></span>
+            <span id="comp-h2o" class="seg-h2o"></span>
+            <span id="comp-gas" class="seg-gas"></span>
+          </div>
+          <div class="comp-legend tabular">
+            <span><i class="swatch seg-fe"></i>Fe <b id="comp-fe-lbl">0%</b></span>
+            <span><i class="swatch seg-si"></i>Silicates <b id="comp-si-lbl">0%</b></span>
+            <span><i class="swatch seg-h2o"></i>Volatiles <b id="comp-h2o-lbl">0%</b></span>
+            <span><i class="swatch seg-gas"></i>H/He <b id="comp-gas-lbl">0%</b></span>
+          </div>
         </div>
-        <div class="comp-legend tabular">
-          <span><i class="swatch seg-fe"></i>Fe <b id="comp-fe-lbl">0%</b></span>
-          <span><i class="swatch seg-si"></i>Si <b id="comp-si-lbl">0%</b></span>
-          <span><i class="swatch seg-h2o"></i>H₂O <b id="comp-h2o-lbl">0%</b></span>
-          <span><i class="swatch seg-gas"></i>H/He <b id="comp-gas-lbl">0%</b></span>
+        <div id="insp-moons-wrap" class="insp-moons" hidden>
+          <div class="insp-moons-head">
+            <span class="insp-moons-label">Illustrative moons</span>
+            <button id="insp-moons-3d-btn" type="button" class="mini-pill" hidden>
+              View 3D Moons (0.10×)
+            </button>
+          </div>
+          <span id="insp-moons-list" class="insp-moons-list"></span>
         </div>
+        <p id="insp-hint" class="insp-hint">Following · Esc to release</p>
       </div>
-      <div id="insp-moons-wrap" class="insp-moons" hidden>
-        <div class="insp-moons-head">
-          <span class="insp-moons-label">Moons</span>
-          <button id="insp-moons-3d-btn" type="button" class="mini-pill" hidden>
-            View 3D Moons (0.10×)
-          </button>
-        </div>
-        <span id="insp-moons-list" class="insp-moons-list"></span>
-      </div>
-      <p id="insp-hint" class="insp-hint">Following · Esc to release</p>
     </aside>
 
     <!-- Bottom-Right Mass–Distance Diagnostic Plot (ON by default; toggled via Mass Plot switch or M) -->
@@ -508,7 +513,7 @@
       hidden
     >
       <div class="card-head">
-        <span class="chart-title">Mass vs. Semi-Major Axis</span>
+        <span class="chart-title">Mass vs. orbit · log scale</span>
         <span id="chart-age" class="chart-age tabular">0.0 Myr</span>
         <button
           id="chart-close"
@@ -520,14 +525,37 @@
           ✕
         </button>
       </div>
-      <canvas id="mass-chart" width="276" height="162"></canvas>
+      <canvas id="mass-chart" width="276" height="162" role="img" aria-label="Earth masses versus semi-major axis in AU. Both axes are logarithmic. Use the lineup to select a planet by keyboard."></canvas>
       <div class="chart-legend">
         <span><i class="dot dot-rocky"></i>Rocky</span>
+        <span><i class="dot dot-hot"></i>Molten</span>
+        <span><i class="dot dot-volatile"></i>Volatile-rich</span>
         <span><i class="dot dot-sub"></i>Sub-Nep</span>
         <span><i class="dot dot-ice"></i>Ice Giant</span>
         <span><i class="dot dot-gas"></i>Gas Giant</span>
-        <span><i class="dot dot-snow"></i>Snow Line</span>
+        <span><i class="dot dot-snow"></i>Snow line</span>
+        <button type="button" class="chart-hz" popovertarget="hz-guide" aria-label="Explain the main-sequence habitable zone"><i class="dot dot-hz"></i>HZ ⓘ</button>
       </div>
+    </aside>
+
+    <aside id="epoch-guide" class="glass-popover science-note" popover aria-labelledby="stage-title">
+      <h2 id="stage-title" class="card-title">Formation stage</h2>
+      <p id="stage-summary"></p>
+      <dl class="stage-readings tabular">
+        <div><dt>Disk age</dt><dd id="stage-age"></dd></div>
+        <div><dt>Orbital time</dt><dd id="stage-orbits"></dd></div>
+        <div><dt>Gas remaining</dt><dd id="stage-gas"></dd></div>
+        <div><dt>Water snow line</dt><dd id="stage-snow"></dd></div>
+      </dl>
+      <p>One million years of growth (1 Myr) plays out in about 14 years of orbital motion. This lets you see orbits and planet formation together.</p>
+      <p>The green band marks the main-sequence habitable zone (HZ). Planet sizes are exaggerated in Adaptive mode.</p>
+      <a href="/physics#s02" target="_blank" rel="noopener">How the two clocks work ↗</a>
+    </aside>
+    <aside id="hz-guide" class="glass-popover science-note" popover aria-labelledby="hz-title">
+      <h2 id="hz-title" class="card-title">Main-sequence habitable zone</h2>
+      <p>The green band shows where an Earth-like planet could receive suitable light for liquid water once its host stars mature. The HZ badge uses the orbit’s semi-major axis.</p>
+      <p>A young star can be brighter. Disk heating, growth and impacts can also raise the model temperature. The simulation does not predict surface water or life.</p>
+      <a href="/physics#s03" target="_blank" rel="noopener">Temperature and the snow line ↗</a>
     </aside>
 
     <!-- Native Top-Layer Keyboard & Gesture Shortcuts Popover -->

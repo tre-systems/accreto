@@ -40,6 +40,7 @@
 
 html {
   scroll-behavior: smooth;
+  scroll-padding-top: calc(68px + env(safe-area-inset-top));
 }
 
 body {
@@ -73,7 +74,7 @@ nav.top {
     max(clamp(16px, 5vw, 40px), env(safe-area-inset-right))
     12px
     max(clamp(16px, 5vw, 40px), env(safe-area-inset-left));
-  background: rgba(5, 6, 13, 0.78);
+  background: rgba(5, 6, 13, 0.97);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
@@ -112,13 +113,11 @@ nav.top a:hover {
 
 @media (max-width: 480px) {
   nav.top {
-    flex-wrap: wrap;
-    gap: 8px 16px;
+    gap: 10px;
+    font-size: 12px;
   }
-  nav.top .spacer {
-    flex-basis: 100%;
-    height: 0;
-  }
+
+  nav.top .brand { gap: 5px; }
 }
 
 header.hero {
@@ -393,6 +392,30 @@ figure.diagram svg {
   display: block;
   width: 100%;
   height: auto;
+}
+
+.figure-scroll {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.figure-zoom {
+  color: var(--ink-dim);
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+.figure-zoom summary {
+  cursor: pointer;
+  color: var(--head);
+  padding-block: 4px;
+}
+
+.figure-zoom[open] summary .zoom-in,
+.figure-zoom:not([open]) summary .zoom-out { display: none; }
+
+.figure-zoom[open] + .figure-scroll svg {
+  min-width: 1064px;
 }
 
 figure.diagram figcaption {
