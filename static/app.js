@@ -3785,8 +3785,11 @@ async function boot() {
       markTelemetryDirty();
     };
 
-    // Enable top-right epoch clock and bottom Solar System Lineup strip by default!
+    // Enable orbits, top-right epoch clock, bottom-right mass plot, and bottom Solar System Lineup strip by default!
+    toggleOrbits.checked = true;
+    app.set_show_orbits(true);
     setClockVisible(true);
+    setChartVisible(true);
     setLineupVisible(true);
     window.addEventListener('resize', markTelemetryDirty, { passive: true, signal });
 

@@ -170,13 +170,12 @@ pub struct VisualSettings {
 
 impl Default for VisualSettings {
     fn default() -> Self {
-        // Galacto zero-clutter default: 100% pure cosmos on boot!
-        // All synthetic overlays are opt-in via the pointer-reveal ⚙ menu or O/S/H hotkeys.
+        // Gas disk and orbital paths are ON by default; Snow Line and Habitable Zone are opt-in via ⚙ or S/H.
         Self {
             show_nebula: true,
             show_snow_line: false,
             show_habitable_zone: false,
-            show_orbits: false,
+            show_orbits: true,
             bloom_strength: 0.38,
             scale_mode: PlanetScaleMode::Adaptive,
             compact_gpu: false,

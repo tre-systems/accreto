@@ -1,4 +1,4 @@
-// 3D scientific observatory overlays (all OFF by default for pure Galacto-grade cosmos):
+// 3D scientific observatory overlays (orbits ON by default; snow line & habitable zone opt-in):
 // tapered 220° orbital wakes, water snow line ring, habitable zone band, and selected reticle.
 
 struct SceneUniforms {

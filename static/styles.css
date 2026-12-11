@@ -921,8 +921,9 @@ body.encounter-active #status-toast {
   right: calc(14px + env(safe-area-inset-right));
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: stretch;
   gap: 6px;
+  max-inline-size: calc(100dvw - 28px - env(safe-area-inset-left) - env(safe-area-inset-right));
   z-index: 150;
 }
 
@@ -931,13 +932,14 @@ body.encounter-active #status-toast {
 }
 
 .epoch-pill {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 7px;
   padding: 7px 12px;
   border-radius: 999px;
   font-size: 12px;
   color: var(--ink-strong);
+  white-space: nowrap;
 }
 
 .stamp-sep {
@@ -945,11 +947,10 @@ body.encounter-active #status-toast {
 }
 
 .clock-speed-pill {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
-  width: 224px;
-  padding: 4px 10px 4px 6px;
+  padding: 4px 12px 4px 6px;
   border-radius: 999px;
   font-size: 12px;
   color: var(--ink-strong);
@@ -1002,8 +1003,8 @@ body.encounter-active #status-toast {
 
   appearance: none;
   -webkit-appearance: none;
-  flex: 1;
-  min-width: 84px;
+  flex: 1 1 0;
+  min-inline-size: 84px;
   block-size: 22px;
   margin: 0;
   padding: 0;
@@ -1642,8 +1643,7 @@ kbd {
   }
 
   .clock-speed-pill {
-    width: 204px;
-    padding: 3px 9px 3px 5px;
+    padding: 3px 10px 3px 5px;
   }
 
   body.clock-open #status-toast {
