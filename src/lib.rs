@@ -782,4 +782,30 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn planets_shader_uses_continuous_weights_without_hard_planet_kind_snaps() {
+        // Ensure planets.wgsl only branches on special entity types (star=9, impact=10, moon=11, tail=12)
+        // and NEVER snaps between planet classes (kind 0..8) with hard `if (kind > ...)` thresholds!
+        let src = include_str!("shaders/planets.wgsl");
+        let fs_body = src
+            .split("@fragment")
+            .nth(1)
+            .expect("planets.wgsl must contain @fragment");
+        for forbidden in [
+            "kind > 7.5",
+            "kind > 6.5",
+            "kind > 5.5",
+            "kind > 4.5",
+            "kind > 3.5",
+            "kind > 2.5",
+            "kind > 1.5",
+            "kind >= 1.5",
+        ] {
+            assert!(
+                !fs_body.contains(forbidden),
+                "planets.wgsl fs_main must not contain discrete planet branch `{forbidden}`"
+            );
+        }
+    }
 }

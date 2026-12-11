@@ -305,20 +305,27 @@ impl Body {
     pub fn synestia_ring_strength(&self, age_myr: f64, star_mass_solar: f64) -> f32 {
         let m = self.total_mass_me();
         let gas_f = self.gas_me / m.max(1e-9);
-        let r_orb = self.semi_major_axis_au.min(self.pos.length());
+        let r_orb = if !self.is_rogue && self.eccentricity < 0.92 && self.semi_major_axis_au > 0.01
+        {
+            self.semi_major_axis_au * (1.0 - self.eccentricity.min(0.85))
+        } else {
+            self.pos.length()
+        };
         let dt_imp = age_myr - self.last_giant_impact_age_myr;
         let r_min_syn = (0.20 * star_mass_solar.max(0.1).sqrt()).max(0.045);
-        if !(0.22..=18.0).contains(&m)
-            || gas_f > 0.08
-            || r_orb < r_min_syn
-            || self.excess_heat_k <= 820.0
-            || !(0.0..2.8).contains(&dt_imp)
-        {
+        if self.excess_heat_k <= 820.0 || !(0.0..2.8).contains(&dt_imp) {
+            return 0.0;
+        }
+        let m_gate = ((m - 0.18) / 0.14).clamp(0.0, 1.0) * ((22.0 - m) / 6.0).clamp(0.0, 1.0);
+        let gas_gate = ((0.12 - gas_f) / 0.06).clamp(0.0, 1.0);
+        let r_gate = ((r_orb - r_min_syn * 0.85) / (r_min_syn * 0.35)).clamp(0.0, 1.0);
+        let gate = m_gate * gas_gate * r_gate;
+        if gate <= 1e-4 {
             return 0.0;
         }
         let heat_t = ((self.excess_heat_k - 820.0) / 1400.0).clamp(0.0, 1.0);
         let age_fade = (1.0 - dt_imp / 2.8).clamp(0.0, 1.0).powf(0.8);
-        (heat_t * age_fade).powf(0.75).clamp(0.0, 1.0) as f32
+        ((heat_t * age_fade).powf(0.75) * gate).clamp(0.0, 1.0) as f32
     }
 
     /// Synthesize a concise, physically accurate formation biography from this planet's tracked history.
@@ -473,17 +480,30 @@ impl Body {
         let m = self.total_mass_me();
         // Scorching close-in giants (< 0.25 AU or T_eq > 460 K, e.g. Hot Jupiters) sublimate ice
         // and rapidly lose rings to Poynting-Robertson drag & stellar tides (Schlichting & Chang 2011).
-        let r_orb = self.semi_major_axis_au.min(self.pos.length());
+        // Use stable Keplerian periapsis so eccentric orbits never flicker rings on/off!
+        let r_orb = if !self.is_rogue && self.eccentricity < 0.92 && self.semi_major_axis_au > 0.01
+        {
+            self.semi_major_axis_au * (1.0 - self.eccentricity.min(0.85))
+        } else {
+            self.pos.length()
+        };
         if r_orb < 0.25 || self.eq_temp_k > 460.0 {
             return 0.0;
         }
         let thermal_keep = (((460.0 - self.eq_temp_k) / 140.0).clamp(0.0, 1.0))
             * (((r_orb - 0.25) / 0.20).clamp(0.0, 1.0));
-        // Smooth C0-continuous ramp across 36-90 M_earth (zero jump at 75 M_earth!)
-        let raw = if gas_fraction > 0.10 && m >= 10.0 {
+        // Smooth C1 crossfade between young circumplanetary accretion sub-disks (Epoch II-III)
+        // and mature icy Cassini ring systems (Epoch IV-V) — zero sudden pop at gas_fraction = 0.10!
+        let g_t = ((gas_fraction - 0.06) / 0.24).clamp(0.0, 1.0);
+        let gas_w = g_t * g_t * (3.0 - 2.0 * g_t);
+
+        let cpd_raw = if m >= 10.0 {
             let cpd_ramp = ((m - 10.0) / 35.0).clamp(0.0, 1.0);
             cpd_ramp * (0.25 + 0.75 * (m / 85.0).clamp(0.0, 1.0))
-        } else if m >= 36.0 {
+        } else {
+            0.0
+        };
+        let icy_raw = if m >= 36.0 {
             let ring_prob = ((self.seed * 17.31).sin() * 0.5 + 0.5).clamp(0.0, 1.0) as f64;
             let mass_ramp = ((m - 36.0) / 34.0).clamp(0.0, 1.0);
             let prob_gate = if ring_prob > 0.45 {
@@ -495,6 +515,7 @@ impl Body {
         } else {
             0.0
         };
+        let raw = cpd_raw * gas_w + icy_raw * (1.0 - gas_w);
         (raw * thermal_keep) as f32
     }
 }
@@ -2567,28 +2588,44 @@ impl Simulation {
                     if new_tot >= 14.0 && r > 0.30 * m_star.sqrt() {
                         Self::maybe_spawn_cpd_moons(&mut self.bodies[idx], t_mid, m_star);
                     }
-                    // Ensure ringed giants have a photogenic axial obliquity so rings & equatorial bands align!
-                    if self.bodies[idx].has_rings(gas_frac) > 0.25
+                    // Gently ease ringed giant axial obliquity via secular spin-orbit torque (no 1-frame snap!)
+                    if self.bodies[idx].has_rings(gas_frac) > 0.15
                         && self.bodies[idx].axial_tilt.abs() < 0.22
                     {
-                        let sgn = if self.bodies[idx].seed > 0.5 {
+                        let sgn = if self.bodies[idx].axial_tilt != 0.0 {
+                            self.bodies[idx].axial_tilt.signum()
+                        } else if self.bodies[idx].seed > 0.5 {
                             1.0
                         } else {
                             -1.0
                         };
-                        self.bodies[idx].axial_tilt = sgn * (0.24 + 0.22 * self.bodies[idx].seed);
+                        let target_tilt = sgn * (0.24 + 0.22 * self.bodies[idx].seed);
+                        let ease = (1.0 - (-dt_myr * 2.2).exp()) as f32;
+                        self.bodies[idx].axial_tilt +=
+                            (target_tilt - self.bodies[idx].axial_tilt) * ease;
                     }
                 }
             }
 
-            // Refresh equilibrium temperature BEFORE Hill-stability moon pruning & XUV evaporation
-            // so Hot Jupiter thermal inflation uses current r_p_au! Include wide outer companion flux when present.
+            // Refresh orbital-averaged equilibrium temperature (thermal inertia damps eccentric swings!)
+            // BEFORE Hill-stability moon pruning & XUV evaporation. Include wide outer companion flux when present.
+            let t_orb_mid = if !is_unbound_or_rogue && self.bodies[idx].semi_major_axis_au > 0.01 {
+                self.disk
+                    .sample_all(
+                        self.bodies[idx]
+                            .semi_major_axis_au
+                            .clamp(self.disk.r_in, self.disk.r_out),
+                    )
+                    .temp_k
+            } else {
+                t_mid
+            };
             let t_eq_body = if let Some((out_pos, l_out)) = outer_star_info {
                 let d_out = (self.bodies[idx].pos - out_pos).length().max(0.12);
                 let t_out = 278.0 * l_out.powf(0.25) / d_out.sqrt();
-                (t_mid.powi(4) + t_out.powi(4)).powf(0.25)
+                (t_orb_mid.powi(4) + t_out.powi(4)).powf(0.25)
             } else {
-                t_mid
+                t_orb_mid
             };
             self.bodies[idx].eq_temp_k = t_eq_body;
 
@@ -5036,6 +5073,43 @@ mod tests {
         assert!(
             (disp_peri - disp_apo).abs() < 1e-12,
             "focused planet display_radius must not pulse across eccentric orbits: peri={disp_peri}, apo={disp_apo}"
+        );
+    }
+
+    #[test]
+    fn ring_strength_transitions_continuously_without_gas_or_orbit_cliffs() {
+        let sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        let mut b = sim.bodies[0].clone();
+        b.alive = true;
+        b.is_rogue = false;
+        b.silicate_me = 15.0;
+        b.water_me = 10.0;
+        b.gas_me = 10.0; // 35 M_earth Ice Giant — previously snapped to 0 at gas_fraction = 0.10!
+        b.semi_major_axis_au = 3.2;
+        b.eccentricity = 0.25;
+        b.eq_temp_k = 140.0;
+        b.pos = DVec3::new(3.2 * 0.75, 0.0, 0.0);
+
+        // 1. Zero jump across gas_fraction = 0.0..=1.0
+        let mut prev = b.has_rings(0.0);
+        for step in 1..=100 {
+            let gf = step as f64 / 100.0;
+            let cur = b.has_rings(gf);
+            assert!(
+                (cur - prev).abs() < 0.04,
+                "has_rings jumped abruptly between gas={:.2} ({prev:.4}) and gas={gf:.2} ({cur:.4})",
+                (step - 1) as f64 / 100.0
+            );
+            prev = cur;
+        }
+
+        // 2. Zero flicker between perihelion and aphelion on an eccentric orbit
+        let r_peri = b.has_rings(0.20);
+        b.pos = DVec3::new(-3.2 * 1.25, 0.0, 0.0);
+        let r_apo = b.has_rings(0.20);
+        assert!(
+            (r_peri - r_apo).abs() < 1e-6,
+            "has_rings must not flicker across perihelion/aphelion: {r_peri} vs {r_apo}"
         );
     }
 }

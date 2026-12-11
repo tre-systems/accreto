@@ -142,7 +142,7 @@ pub struct GpuParticle {
 pub struct GpuPlanet {
     /// xyz = pos (AU), w = visual_radius (AU)
     pub pos_rad: [f32; 4],
-    /// x = iron_frac, y = silicate_frac, z = water_frac, w = gas_frac
+    /// For planets (`kind < 8.5`): x = iron_frac, y = total_mass_me, z = water_frac, w = gas_frac
     pub comp: [f32; 4],
     /// x = temp_k, y = excess_heat_k, z = spin_angle, w = axial_tilt
     pub thermal_spin: [f32; 4],
@@ -1421,9 +1421,10 @@ impl Renderer {
                 0.0
             };
             // Positive ring_s = icy Cassini / PDS 70c rings; negative ring_s = molten post-impact synestia debris ring!
-            let encoded_ring = if ring_s > 0.05 {
+            // Low 0.005 threshold + smooth shader fade eliminates any visible ring pop-in/out.
+            let encoded_ring = if ring_s > 0.005 {
                 ring_s
-            } else if syn_s > 0.05 {
+            } else if syn_s > 0.005 {
                 -syn_s
             } else {
                 0.0
@@ -1446,7 +1447,7 @@ impl Renderer {
                     pos_rad: [pos.x, pos.y, pos.z, disp_rad],
                     comp: [
                         (b.iron_me / total) as f32,
-                        (b.silicate_me / total) as f32,
+                        total as f32,
                         (b.water_me / total) as f32,
                         (b.gas_me / total) as f32,
                     ],

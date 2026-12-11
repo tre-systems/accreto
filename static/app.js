@@ -527,7 +527,8 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     c.restore();
   };
 
-  const drawRingHalf = (c, x, y, rx, ry, tilt, isFront, ringStyle, seed) => {
+  const drawRingHalf = (c, x, y, rx, ry, tilt, isFront, ringStyle, seed, opacity = 1) => {
+    if (opacity <= 0.01) return;
     c.save();
     c.translate(x, y);
     c.rotate(tilt);
@@ -561,7 +562,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         { f: 2.08, w: 1.5, col: 'rgba(210, 194, 168, 0.36)' },
       ];
     }
-    const alphaScale = isFront ? 1.0 : 0.72;
+    const alphaScale = (isFront ? 1.0 : 0.72) * Math.min(1, Math.max(0, opacity));
     const jitter = 0.94 + 0.12 * hash01(seed * 31.3);
     for (const band of bands) {
       c.beginPath();
@@ -574,171 +575,265 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     c.restore();
   };
 
+  const smoothstep01 = (lo, hi, v) => {
+    const t = Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+    return t * t * (3 - 2 * t);
+  };
+
   const drawPlanetSphereOn = (c, x, y, r, b, gasFrac = 0) => {
     const seed = b.seed || 0.3;
     const fract = (v) => v - Math.floor(v);
     const h1 = fract(seed * 13.37 + 0.19);
     const h2 = fract(seed * 37.91 + 0.43);
     const h3 = fract(seed * 73.13 + 0.71);
-    const hasIcyOrCpdRing = (b.has_rings || 0) > 0.16 && r >= 8.5;
-    const hasSynestiaRing = !hasIcyOrCpdRing && (b.synestia_strength || 0) > 0.12 && r >= 6.5;
-    const hasRings = hasIcyOrCpdRing || hasSynestiaRing;
-    const ringStyle = hasSynestiaRing
-      ? 'synestia'
-      : gasFrac > 0.24
-        ? 'cpd'
-        : b.kind === 'ice-giant' || b.kind === 'sub-neptune'
-          ? 'ice'
-          : 'saturn';
-    // Clamped subtle horizontal-friendly tilt (±0.42 rad) so rings stay crisp & unclipped inside strip
+
+    // Continuous C1 physical planet weights synchronized 1:1 with planets.wgsl (zero hard jumps!)
+    const massMe = Math.max(1e-4, b.mass_me || 0.1);
+    const ironF = (b.iron_pct || 0) / 100;
+    const waterF = (b.water_pct || 0) / 100;
+    const gasF = (b.gas_pct || 0) / 100;
+    const tempK = b.temperature_k || 280;
+    const excessK = b.excess_heat_k || 0;
+    const eqTempK = Math.pow(
+      Math.max(Math.pow(Math.max(tempK, 20), 4) - Math.pow(Math.max(excessK, 0), 4), 160000),
+      0.25,
+    );
+
+    const wGasGiant = smoothstep01(0.18, 0.42, gasF) * smoothstep01(20.0, 50.0, massMe);
+    const wIceRaw = Math.max(
+      smoothstep01(0.03, 0.12, gasF) * smoothstep01(5.5, 11.5, massMe),
+      smoothstep01(0.24, 0.38, waterF) *
+        (1 - smoothstep01(185.0, 235.0, eqTempK)) *
+        smoothstep01(6.0, 12.0, massMe),
+    );
+    const wSubRaw = smoothstep01(0.002, 0.022, gasF) * smoothstep01(1.1, 2.5, massMe);
+    const rem1 = 1 - wGasGiant;
+    const wIceGiant = rem1 * wIceRaw;
+    const rem2 = Math.max(0, rem1 - wIceGiant);
+    const wSubNep = rem2 * wSubRaw;
+    const wSolid = Math.max(0, rem2 - wSubNep);
+
+    const wMagma = smoothstep01(1080, 1620, tempK);
+    const notMagma = 1 - wMagma;
+    const wOcean =
+      notMagma *
+      smoothstep01(0.025, 0.09, waterF) *
+      smoothstep01(195, 228, eqTempK) *
+      (1 - smoothstep01(276, 312, eqTempK)) *
+      smoothstep01(0.08, 0.24, massMe);
+    const wIcy =
+      notMagma *
+      (1 - wOcean) *
+      smoothstep01(0.16, 0.32, waterF) *
+      (1 - smoothstep01(200, 250, eqTempK));
+    const wVenus =
+      notMagma *
+      (1 - wOcean) *
+      (1 - wIcy) *
+      smoothstep01(325, 395, eqTempK) *
+      (1 - smoothstep01(690, 820, eqTempK)) *
+      (1 - smoothstep01(0.32, 0.40, ironF)) *
+      smoothstep01(0.20, 0.65, massMe) *
+      (1 - smoothstep01(0.24, 0.36, h1));
+    const wMercury =
+      notMagma *
+      (1 - wOcean) *
+      (1 - wIcy) *
+      (1 - wVenus) *
+      Math.max(
+        smoothstep01(0.32, 0.42, ironF),
+        smoothstep01(390, 470, eqTempK) * (1 - smoothstep01(0.58, 0.70, h1)),
+      );
+    const wDesert = smoothstep01(295, 355, eqTempK);
+    const hotGiant = smoothstep01(720, 1320, tempK);
+
+    // Smooth ring fade-in & crossfade between CPD sub-disk and icy Saturnian rings (zero hard pop!)
+    const icyRingOp = r >= 7.5 ? smoothstep01(0.04, 0.24, b.has_rings || 0) : 0;
+    const synRingOp = icyRingOp <= 0.02 && r >= 6.0 ? smoothstep01(0.04, 0.20, b.synestia_strength || 0) : 0;
+    const ringOp = Math.max(icyRingOp, synRingOp);
+    const hasRings = ringOp > 0.02;
+    const cpdBlend = smoothstep01(0.08, 0.34, gasFrac);
     const ringTilt = Math.max(
       -0.42,
       Math.min(0.42, (b.axial_tilt || 0.25) * 0.45 + (seed > 0.5 ? 0.22 : -0.18)),
     );
     const ringRy = r * 0.27;
+    const drawRingsPass = (isFront) => {
+      if (!hasRings) return;
+      if (synRingOp > 0.02) {
+        drawRingHalf(c, x, y, r, ringRy, ringTilt, isFront, 'synestia', seed, synRingOp);
+      } else {
+        const matureStyle = wIceGiant > 0.5 ? 'ice' : 'saturn';
+        if (cpdBlend < 0.98) {
+          drawRingHalf(c, x, y, r, ringRy, ringTilt, isFront, matureStyle, seed, icyRingOp * (1 - cpdBlend));
+        }
+        if (cpdBlend > 0.02) {
+          drawRingHalf(c, x, y, r, ringRy, ringTilt, isFront, 'cpd', seed, icyRingOp * cpdBlend);
+        }
+      }
+    };
 
-    if (hasRings) {
-      drawRingHalf(c, x, y, r, ringRy, ringTilt, false, ringStyle, seed);
-    }
+    drawRingsPass(false);
 
     c.save();
     c.beginPath();
     c.arc(x, y, r, 0, Math.PI * 2);
     c.clip();
 
-    // 1. Base surface + per-planet procedural aesthetics synchronized 1:1 with planets.wgsl!
-    if (b.kind === 'gas-giant') {
-      const tempK = b.temperature_k || 120;
-      const hotT = Math.max(0, Math.min(1, (tempK - 820) / 780));
-      const g = c.createLinearGradient(x, y - r, x, y + r);
-      let stripeA = '#fff6e4';
-      let stripeB = '#9c5228';
-      let stripeAlpha = 0.24;
-      let ovalColor = null;
-
-      if (hotT > 0.55) {
-        // Scorching Sudarsky IV-V obsidian-indigo alkali clouds + fiery crimson-amber thermal rifts
-        g.addColorStop(0.0, '#100b1d');
-        g.addColorStop(0.24, '#241226');
-        g.addColorStop(0.44, '#c93818');
-        g.addColorStop(0.58, '#180d22');
-        g.addColorStop(0.78, '#962812');
-        g.addColorStop(1.0, '#0d0818');
-        stripeA = '#ff7b28';
-        stripeB = '#12091c';
-        stripeAlpha = 0.30;
-      } else if (hotT > 0.05) {
-        // Warm transitional Class III-IV purple-charcoal cloud deck warming to ember bands
-        g.addColorStop(0.0, '#2a223a');
-        g.addColorStop(0.26, '#5c3c48');
-        g.addColorStop(0.48, '#b86a42');
-        g.addColorStop(0.68, '#3c263c');
-        g.addColorStop(0.86, '#8c4832');
-        g.addColorStop(1.0, '#1e162e');
-        stripeA = '#f0a668';
-        stripeB = '#24162c';
-      } else if (h1 < 0.24) {
-        // 1. Classic Juno Jupiter
-        g.addColorStop(0.0, '#5a6e8a');
-        g.addColorStop(0.18, '#f2e2c8');
-        g.addColorStop(0.32, '#d48652');
-        g.addColorStop(0.47, '#f8eed8');
-        g.addColorStop(0.61, '#be6a3a');
-        g.addColorStop(0.77, '#edd9b8');
-        g.addColorStop(0.90, '#ad7046');
-        g.addColorStop(1.0, '#4f607d');
-        ovalColor = '#cf5a2e';
-      } else if (h1 < 0.46) {
-        // 2. Silky Champagne Saturn
-        g.addColorStop(0.0, '#7c8a88');
-        g.addColorStop(0.20, '#f3e5c0');
-        g.addColorStop(0.42, '#d9c08e');
-        g.addColorStop(0.62, '#f5e8c4');
-        g.addColorStop(0.82, '#c8ae7f');
-        g.addColorStop(1.0, '#727e7d');
-        stripeAlpha = 0.15;
-        stripeB = '#9e8458';
-      } else if (h1 < 0.68) {
-        // 3. Sudarsky Class II Water-Cloud Giant (pearlescent ivory & powder-steel blue!)
-        g.addColorStop(0.0, '#3a4e76');
-        g.addColorStop(0.20, '#e8eef8');
-        g.addColorStop(0.38, '#7a9ec8');
-        g.addColorStop(0.54, '#f2f6fc');
-        g.addColorStop(0.70, '#5478a8');
-        g.addColorStop(0.86, '#dce6f4');
-        g.addColorStop(1.0, '#304268');
-        stripeA = '#f4f8ff';
-        stripeB = '#3b5c8a';
-        ovalColor = h3 > 0.38 ? '#dfc196' : null;
-      } else if (h1 < 0.85) {
-        // 4. Deep Espresso-Bronze Super-Jupiter
-        g.addColorStop(0.0, '#3d3640');
-        g.addColorStop(0.20, '#d8b488');
-        g.addColorStop(0.38, '#6e3e28');
-        g.addColorStop(0.54, '#e6c69c');
-        g.addColorStop(0.72, '#4a281c');
-        g.addColorStop(0.88, '#c69e72');
-        g.addColorStop(1.0, '#342d38');
-        stripeA = '#f2dec0';
-        stripeB = '#3a1f16';
-        ovalColor = '#edd9b8';
+    // 1. Continuous C1 layered planet surface (mirrors planets.wgsl!)
+    const drawRockyBase = (alpha) => {
+      if (alpha <= 0.01) return;
+      c.save();
+      // Base temperate Mars / Slate rock
+      c.globalAlpha = alpha;
+      const gBase = c.createRadialGradient(x - r * 0.32, y - r * 0.24, r * 0.1, x, y, r * 1.12);
+      if (h1 > 0.52) {
+        gBase.addColorStop(0.0, '#b8b8ac');
+        gBase.addColorStop(0.55, '#6e726a');
+        gBase.addColorStop(1.0, '#34383d');
       } else {
-        // 5. Dusty Apricot / Rose-Ochre Giant
-        g.addColorStop(0.0, '#555078');
-        g.addColorStop(0.20, '#f4d8c4');
-        g.addColorStop(0.38, '#c47260');
-        g.addColorStop(0.56, '#f6e0d2');
-        g.addColorStop(0.74, '#9e4f48');
-        g.addColorStop(0.88, '#ecc8b4');
-        g.addColorStop(1.0, '#484368');
-        stripeA = '#fceae0';
-        stripeB = '#803d3a';
-        ovalColor = h2 > 0.35 ? '#e6845c' : null;
+        gBase.addColorStop(0.0, '#e8986c');
+        gBase.addColorStop(0.55, '#b65b35');
+        gBase.addColorStop(1.0, '#642d19');
       }
+      c.fillStyle = gBase;
+      c.fillRect(x - r, y - r, r * 2, r * 2);
+
+      // Smooth warm ochre desert blend
+      if (wDesert > 0.02) {
+        c.globalAlpha = alpha * wDesert;
+        const gDes = c.createRadialGradient(x - r * 0.32, y - r * 0.24, r * 0.1, x, y, r * 1.12);
+        gDes.addColorStop(0.0, '#f0c88c');
+        gDes.addColorStop(0.55, '#c4743c');
+        gDes.addColorStop(1.0, '#68361c');
+        c.fillStyle = gDes;
+        c.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      // Smooth MESSENGER Mercury iron/scorched regolith blend
+      if (wMercury > 0.02) {
+        c.globalAlpha = alpha * wMercury;
+        const gMerc = c.createRadialGradient(x - r * 0.32, y - r * 0.24, r * 0.1, x, y, r * 1.12);
+        if (h2 < 0.35) {
+          gMerc.addColorStop(0.0, '#9694a0');
+          gMerc.addColorStop(0.55, '#54535c');
+          gMerc.addColorStop(1.0, '#27262d');
+        } else if (h2 > 0.68) {
+          gMerc.addColorStop(0.0, '#d8b8a0');
+          gMerc.addColorStop(0.55, '#8e6c56');
+          gMerc.addColorStop(1.0, '#483328');
+        } else {
+          gMerc.addColorStop(0.0, '#d8cfc6');
+          gMerc.addColorStop(0.55, '#928a82');
+          gMerc.addColorStop(1.0, '#4c4743');
+        }
+        c.fillStyle = gMerc;
+        c.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      // Smooth Europa / Pluto glacial ice blend
+      if (wIcy > 0.02) {
+        c.globalAlpha = alpha * wIcy;
+        const gIce = c.createRadialGradient(x - r * 0.32, y - r * 0.24, r * 0.1, x, y, r * 1.12);
+        if (h1 > 0.55) {
+          gIce.addColorStop(0.0, '#f0e4da');
+          gIce.addColorStop(0.55, '#a87e70');
+          gIce.addColorStop(1.0, '#5a302c');
+        } else {
+          gIce.addColorStop(0.0, '#e2f0fc');
+          gIce.addColorStop(0.55, '#8ea9c4');
+          gIce.addColorStop(1.0, '#465d78');
+        }
+        c.fillStyle = gIce;
+        c.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      // Smooth Venusian sulfuric clouds
+      if (wVenus > 0.02) {
+        c.globalAlpha = alpha * wVenus;
+        const gVen = c.createRadialGradient(x - r * 0.32, y - r * 0.24, r * 0.1, x, y, r * 1.12);
+        gVen.addColorStop(0.0, h2 > 0.5 ? '#f5cf88' : '#ffe6ab');
+        gVen.addColorStop(0.55, h2 > 0.5 ? '#c68238' : '#d89f4e');
+        gVen.addColorStop(1.0, '#7c4b1c');
+        c.fillStyle = gVen;
+        c.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      // Subtle crater/basin accents
+      c.globalAlpha = alpha * 0.22;
+      c.fillStyle = wVenus > 0.5 ? '#fff3d1' : wIcy > 0.5 ? '#6d4438' : '#2e1d16';
+      c.beginPath();
+      c.arc(x + (h1 - 0.5) * r * 0.55, y + (h2 - 0.45) * r * 0.55, r * (0.18 + 0.12 * h3), 0, Math.PI * 2);
+      c.arc(x - (h3 - 0.48) * r * 0.52, y - (h1 - 0.48) * r * 0.52, r * (0.14 + 0.10 * h2), 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    };
+
+    const drawOceanLayer = (alpha) => {
+      if (alpha <= 0.01) return;
+      c.save();
+      c.globalAlpha = alpha;
+      const g = c.createRadialGradient(x - r * 0.35, y - r * 0.25, r * 0.1, x, y, r * 1.15);
+      g.addColorStop(0.0, h1 > 0.5 ? '#58c8dc' : '#62b6ff');
+      g.addColorStop(0.5, h2 > 0.5 ? '#1b72b8' : '#1f64c8');
+      g.addColorStop(1.0, '#0d2c6b');
       c.fillStyle = g;
       c.fillRect(x - r, y - r, r * 2, r * 2);
 
-      // Varied atmospheric storm stripes & anticyclonic storm oval
-      c.globalAlpha = stripeAlpha;
-      const nBands = 3 + Math.floor(h2 * 3);
-      for (let k = -nBands; k <= nBands; k++) {
-        const by = y + (k / (nBands + 1.1)) * r;
-        c.fillStyle = k % 2 === 0 ? stripeA : stripeB;
-        c.fillRect(x - r, by - r * 0.055, r * 2, r * 0.10);
+      c.fillStyle = h2 > 0.72 ? '#a86442' : h2 > 0.40 ? '#2e7c6c' : '#4e9c63';
+      c.globalAlpha = alpha * 0.78;
+      const c1x = x + (h1 - 0.55) * r * 0.75;
+      const c1y = y + (h2 - 0.52) * r * 0.65;
+      const c2x = x + (h3 - 0.45) * r * 0.72;
+      const c2y = y + (0.5 - h1) * r * 0.68;
+      const landScale = 0.75 + (1.0 - h1) * 0.45;
+      c.beginPath();
+      c.ellipse(c1x, c1y, r * 0.30 * landScale, r * 0.21 * landScale, h3 * 1.6, 0, Math.PI * 2);
+      c.ellipse(c2x, c2y, r * 0.24 * landScale, r * 0.18 * landScale, -h2 * 1.4, 0, Math.PI * 2);
+      c.fill();
+
+      const iceCapW = 1 - smoothstep01(205, 276, eqTempK);
+      if (iceCapW > 0.02) {
+        c.fillStyle = '#eef8ff';
+        c.globalAlpha = alpha * 0.80 * iceCapW;
+        const capH = r * (0.20 + 0.26 * iceCapW);
+        c.fillRect(x - r, y - r, r * 2, capH);
+        c.fillRect(x - r, y + r - capH, r * 2, capH);
       }
-      if (ovalColor && r >= 12) {
-        c.globalAlpha = 0.64;
-        c.fillStyle = ovalColor;
-        const ovX = x + (h2 - 0.5) * r * 0.42;
-        const ovY = y + (h3 - 0.5) * r * 0.58;
-        c.beginPath();
-        c.ellipse(ovX, ovY, r * 0.22, r * 0.12, -0.06, 0, Math.PI * 2);
-        c.fill();
+
+      c.fillStyle = '#eef8ff';
+      c.globalAlpha = alpha * (0.48 + 0.18 * h3);
+      c.beginPath();
+      c.ellipse(x + (h2 - 0.5) * r * 0.4, y - r * (0.24 + 0.16 * h1), r * 0.42, r * 0.11, 0.15, 0, Math.PI * 2);
+      c.ellipse(x - (h3 - 0.5) * r * 0.35, y + r * (0.04 + 0.18 * h2), r * 0.36, r * 0.10, -0.2, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    };
+
+    const drawMagmaLayer = (alpha, veinOnlyAlpha) => {
+      if (alpha <= 0.01 && veinOnlyAlpha <= 0.01) return;
+      c.save();
+      if (alpha > 0.01) {
+        c.globalAlpha = alpha;
+        const g = c.createRadialGradient(x - r * 0.25, y - r * 0.2, r * 0.1, x, y, r * 1.1);
+        g.addColorStop(0.0, '#6c3a2c');
+        g.addColorStop(0.6, '#341e1b');
+        g.addColorStop(1.0, '#180c0c');
+        c.fillStyle = g;
+        c.fillRect(x - r, y - r, r * 2, r * 2);
       }
-      c.globalAlpha = 1;
-    } else if (b.kind === 'ice-giant') {
-      const g = c.createRadialGradient(x - r * 0.32, y - r * 0.24, r * 0.1, x, y, r * 1.12);
-      if (h1 < 0.36) {
-        g.addColorStop(0.0, '#88bfff');
-        g.addColorStop(0.45, '#467ef0');
-        g.addColorStop(1.0, '#1d3c94');
-      } else if (h1 < 0.70) {
-        g.addColorStop(0.0, '#c6f6f7');
-        g.addColorStop(0.48, '#6ccbd4');
-        g.addColorStop(1.0, '#2e7d91');
-      } else {
-        g.addColorStop(0.0, '#84e8dc');
-        g.addColorStop(0.48, '#2d9692');
-        g.addColorStop(1.0, '#124c58');
-      }
-      c.fillStyle = g;
-      c.fillRect(x - r, y - r, r * 2, r * 2);
-      c.globalAlpha = 0.22;
-      c.fillStyle = '#e6f8ff';
-      c.fillRect(x - r, y - r * (0.14 + 0.18 * h2), r * 2, r * 0.10);
-      c.fillRect(x - r, y + r * (0.16 + 0.16 * h3), r * 2, r * 0.08);
-      c.globalAlpha = 1;
-    } else if (b.kind === 'sub-neptune') {
+      c.globalAlpha = Math.max(alpha, veinOnlyAlpha);
+      c.strokeStyle = '#ff9838';
+      c.lineWidth = Math.max(0.8, r * 0.11);
+      c.beginPath();
+      c.moveTo(x - r * 0.55, y - r * (0.15 + 0.2 * h1));
+      c.quadraticCurveTo(x - r * 0.05, y + r * (0.06 + 0.2 * h2), x + r * 0.48, y - r * 0.18);
+      c.moveTo(x - r * 0.2, y + r * 0.45);
+      c.quadraticCurveTo(x + r * 0.12, y + r * 0.08, x + r * 0.34, y + r * 0.42);
+      c.stroke();
+      c.restore();
+    };
+
+    const drawSubNepLayer = (alpha) => {
+      if (alpha <= 0.01) return;
+      c.save();
+      c.globalAlpha = alpha;
       const g = c.createRadialGradient(x - r * 0.3, y - r * 0.22, r * 0.1, x, y, r * 1.1);
       if (h1 < 0.35) {
         g.addColorStop(0.0, '#a8ecff');
@@ -755,138 +850,186 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       }
       c.fillStyle = g;
       c.fillRect(x - r, y - r, r * 2, r * 2);
-      c.globalAlpha = 0.2;
+      c.globalAlpha = alpha * 0.22;
       c.fillStyle = '#e6f6ff';
       c.fillRect(x - r, y - r * (0.04 + 0.2 * h2), r * 2, r * 0.13);
-      c.globalAlpha = 1;
-    } else if (b.kind === 'ocean-world') {
-      const g = c.createRadialGradient(x - r * 0.35, y - r * 0.25, r * 0.1, x, y, r * 1.15);
-      g.addColorStop(0.0, h1 > 0.5 ? '#58c8dc' : '#62b6ff');
-      g.addColorStop(0.5, h2 > 0.5 ? '#1b72b8' : '#1f64c8');
-      g.addColorStop(1.0, '#0d2c6b');
-      c.fillStyle = g;
-      c.fillRect(x - r, y - r, r * 2, r * 2);
-
-      // Per-planet seed-varied continents & biomes (emerald Earth, pine-teal, russet cool-star flora)
-      c.fillStyle = h2 > 0.72 ? '#a86442' : h2 > 0.40 ? '#2e7c6c' : '#4e9c63';
-      c.globalAlpha = 0.78;
-      const c1x = x + (h1 - 0.55) * r * 0.75;
-      const c1y = y + (h2 - 0.52) * r * 0.65;
-      const c2x = x + (h3 - 0.45) * r * 0.72;
-      const c2y = y + (0.5 - h1) * r * 0.68;
-      const landScale = 0.75 + (1.0 - h1) * 0.45;
-      c.beginPath();
-      c.ellipse(c1x, c1y, r * 0.30 * landScale, r * 0.21 * landScale, h3 * 1.6, 0, Math.PI * 2);
-      c.ellipse(c2x, c2y, r * 0.24 * landScale, r * 0.18 * landScale, -h2 * 1.4, 0, Math.PI * 2);
-      c.fill();
-
-      // Temperature-responsive polar ice cap for cool cryo-oceans (< 272 K)
-      if ((b.temperature_k || 288) < 274) {
-        c.fillStyle = '#eef8ff';
-        c.globalAlpha = 0.78;
-        c.fillRect(x - r, y - r, r * 2, r * 0.36);
-        c.fillRect(x - r, y + r * 0.64, r * 2, r * 0.36);
+      const hotSn = Math.max(smoothstep01(740, 1520, tempK), smoothstep01(420, 1650, excessK));
+      if (hotSn > 0.02) {
+        c.globalAlpha = alpha * hotSn * 0.92;
+        const gh = c.createRadialGradient(x - r * 0.25, y - r * 0.2, r * 0.1, x, y, r * 1.1);
+        gh.addColorStop(0.0, '#5a3224');
+        gh.addColorStop(0.55, '#2c1918');
+        gh.addColorStop(1.0, '#140b0e');
+        c.fillStyle = gh;
+        c.fillRect(x - r, y - r, r * 2, r * 2);
+        c.strokeStyle = '#ff8e30';
+        c.lineWidth = Math.max(0.8, r * 0.10);
+        c.beginPath();
+        c.moveTo(x - r * 0.55, y - r * 0.14);
+        c.quadraticCurveTo(x, y + r * 0.12, x + r * 0.55, y - r * 0.10);
+        c.stroke();
       }
+      c.restore();
+    };
 
-      // Varied swirling white cloud wisps
-      c.fillStyle = '#eef8ff';
-      c.globalAlpha = 0.48 + 0.18 * h3;
-      c.beginPath();
-      c.ellipse(x + (h2 - 0.5) * r * 0.4, y - r * (0.24 + 0.16 * h1), r * 0.42, r * 0.11, 0.15, 0, Math.PI * 2);
-      c.ellipse(x - (h3 - 0.5) * r * 0.35, y + r * (0.04 + 0.18 * h2), r * 0.36, r * 0.10, -0.2, 0, Math.PI * 2);
-      c.fill();
-      c.globalAlpha = 1;
-    } else if (b.kind === 'magma-world' || (b.excess_heat_k || 0) > 600) {
-      const g = c.createRadialGradient(x - r * 0.25, y - r * 0.2, r * 0.1, x, y, r * 1.1);
-      g.addColorStop(0.0, '#6c3a2c');
-      g.addColorStop(0.6, '#341e1b');
-      g.addColorStop(1.0, '#180c0c');
-      c.fillStyle = g;
-      c.fillRect(x - r, y - r, r * 2, r * 2);
-      c.strokeStyle = '#ff9838';
-      c.lineWidth = Math.max(0.8, r * 0.11);
-      c.beginPath();
-      c.moveTo(x - r * 0.55, y - r * (0.15 + 0.2 * h1));
-      c.quadraticCurveTo(x - r * 0.05, y + r * (0.06 + 0.2 * h2), x + r * 0.48, y - r * 0.18);
-      c.moveTo(x - r * 0.2, y + r * 0.45);
-      c.quadraticCurveTo(x + r * 0.12, y + r * 0.08, x + r * 0.34, y + r * 0.42);
-      c.stroke();
-    } else {
-      // 6 Distinct Rocky & Icy Terrestrial Archetypes (synchronized 1:1 with planets.wgsl!)
-      const tempK = b.temperature_k || 280;
-      const isIcy = b.water_pct > 25;
-      const isVenus =
-        !isIcy && b.kind !== 'embryo' && tempK > 355 && tempK < 780 && b.iron_pct < 36 && h1 < 0.30;
-      const isMercury = !isIcy && !isVenus && (b.iron_pct > 36 || (tempK > 420 && h1 < 0.64));
-      const isDesert = !isIcy && !isVenus && !isMercury && tempK > 315;
-      const isSlate = !isIcy && !isVenus && !isMercury && !isDesert && h1 > 0.52;
+    const drawIceGiantLayer = (alpha) => {
+      if (alpha <= 0.01) return;
+      c.save();
+      c.globalAlpha = alpha;
       const g = c.createRadialGradient(x - r * 0.32, y - r * 0.24, r * 0.1, x, y, r * 1.12);
-      if (isIcy) {
-        if (h1 > 0.55) {
-          // Pluto nitrogen-ice & maroon tholin plains
-          g.addColorStop(0.0, '#f0e4da');
-          g.addColorStop(0.55, '#a87e70');
-          g.addColorStop(1.0, '#5a302c');
-        } else {
-          // Europa blue-white glacial ice
-          g.addColorStop(0.0, '#e2f0fc');
-          g.addColorStop(0.55, '#8ea9c4');
-          g.addColorStop(1.0, '#465d78');
-        }
-      } else if (isMercury) {
-        if (h2 < 0.35) {
-          // Dark volcanic charcoal basalt Mercury
-          g.addColorStop(0.0, '#9694a0');
-          g.addColorStop(0.55, '#54535c');
-          g.addColorStop(1.0, '#27262d');
-        } else if (h2 > 0.68) {
-          // Warm bronze-ash scorched rock
-          g.addColorStop(0.0, '#d8b8a0');
-          g.addColorStop(0.55, '#8e6c56');
-          g.addColorStop(1.0, '#483328');
-        } else {
-          // Classic silver-graphite Mercury
-          g.addColorStop(0.0, '#d8cfc6');
-          g.addColorStop(0.55, '#928a82');
-          g.addColorStop(1.0, '#4c4743');
-        }
-      } else if (isVenus) {
-        g.addColorStop(0.0, h2 > 0.5 ? '#f5cf88' : '#ffe6ab');
-        g.addColorStop(0.55, h2 > 0.5 ? '#c68238' : '#d89f4e');
-        g.addColorStop(1.0, '#7c4b1c');
-      } else if (isDesert) {
-        // Dune / Arrakis ochre-sienna canyon desert
-        g.addColorStop(0.0, '#f0c88c');
-        g.addColorStop(0.55, '#c4743c');
-        g.addColorStop(1.0, '#68361c');
-      } else if (isSlate) {
-        // Cool slate-olive volcanic basalt temperate rock
-        g.addColorStop(0.0, '#b8b8ac');
-        g.addColorStop(0.55, '#6e726a');
-        g.addColorStop(1.0, '#34383d');
+      if (h1 < 0.36) {
+        g.addColorStop(0.0, '#88bfff');
+        g.addColorStop(0.45, '#467ef0');
+        g.addColorStop(1.0, '#1d3c94');
+      } else if (h1 < 0.70) {
+        g.addColorStop(0.0, '#c6f6f7');
+        g.addColorStop(0.48, '#6ccbd4');
+        g.addColorStop(1.0, '#2e7d91');
       } else {
-        // Classic rusty Mars
-        g.addColorStop(0.0, '#e8986c');
-        g.addColorStop(0.55, '#b65b35');
-        g.addColorStop(1.0, '#642d19');
+        g.addColorStop(0.0, '#84e8dc');
+        g.addColorStop(0.48, '#2d9692');
+        g.addColorStop(1.0, '#124c58');
       }
       c.fillStyle = g;
       c.fillRect(x - r, y - r, r * 2, r * 2);
-      c.globalAlpha = 0.22;
-      c.fillStyle = isVenus ? '#fff3d1' : isIcy ? '#6d4438' : '#2e1d16';
-      c.beginPath();
-      c.arc(x + (h1 - 0.5) * r * 0.55, y + (h2 - 0.45) * r * 0.55, r * (0.18 + 0.12 * h3), 0, Math.PI * 2);
-      c.arc(x - (h3 - 0.48) * r * 0.52, y - (h1 - 0.48) * r * 0.52, r * (0.14 + 0.10 * h2), 0, Math.PI * 2);
-      c.fill();
-      c.globalAlpha = 1;
+      c.globalAlpha = alpha * 0.24;
+      c.fillStyle = '#e6f8ff';
+      c.fillRect(x - r, y - r * (0.14 + 0.18 * h2), r * 2, r * 0.10);
+      c.fillRect(x - r, y + r * (0.16 + 0.16 * h3), r * 2, r * 0.08);
+      const hotIg = Math.max(smoothstep01(780, 1550, tempK), smoothstep01(420, 1650, excessK) * 0.92);
+      if (hotIg > 0.02) {
+        c.globalAlpha = alpha * hotIg * 0.88;
+        const gh = c.createRadialGradient(x - r * 0.25, y - r * 0.2, r * 0.1, x, y, r * 1.1);
+        gh.addColorStop(0.0, '#523026');
+        gh.addColorStop(0.55, '#26171a');
+        gh.addColorStop(1.0, '#120a0f');
+        c.fillStyle = gh;
+        c.fillRect(x - r, y - r, r * 2, r * 2);
+        c.strokeStyle = '#ff842a';
+        c.lineWidth = Math.max(0.8, r * 0.09);
+        c.beginPath();
+        c.moveTo(x - r * 0.55, y - r * 0.10);
+        c.quadraticCurveTo(x, y + r * 0.14, x + r * 0.55, y - r * 0.08);
+        c.stroke();
+      }
+      c.restore();
+    };
+
+    const drawGasGiantLayer = (alpha) => {
+      if (alpha <= 0.01) return;
+      c.save();
+      c.globalAlpha = alpha;
+      const g = c.createLinearGradient(x, y - r, x, y + r);
+      let stripeA = '#fff6e4';
+      let stripeB = '#9c5228';
+      let stripeAlpha = 0.24;
+      let ovalColor = null;
+
+      if (h1 < 0.24) {
+        g.addColorStop(0.0, '#5a6e8a');
+        g.addColorStop(0.18, '#f2e2c8');
+        g.addColorStop(0.32, '#d48652');
+        g.addColorStop(0.47, '#f8eed8');
+        g.addColorStop(0.61, '#be6a3a');
+        g.addColorStop(0.77, '#edd9b8');
+        g.addColorStop(0.90, '#ad7046');
+        g.addColorStop(1.0, '#4f607d');
+        ovalColor = '#cf5a2e';
+      } else if (h1 < 0.46) {
+        g.addColorStop(0.0, '#7c8a88');
+        g.addColorStop(0.20, '#f3e5c0');
+        g.addColorStop(0.42, '#d9c08e');
+        g.addColorStop(0.62, '#f5e8c4');
+        g.addColorStop(0.82, '#c8ae7f');
+        g.addColorStop(1.0, '#727e7d');
+        stripeAlpha = 0.15;
+        stripeB = '#9e8458';
+      } else if (h1 < 0.68) {
+        g.addColorStop(0.0, '#3a4e76');
+        g.addColorStop(0.20, '#e8eef8');
+        g.addColorStop(0.38, '#7a9ec8');
+        g.addColorStop(0.54, '#f2f6fc');
+        g.addColorStop(0.70, '#5478a8');
+        g.addColorStop(0.86, '#dce6f4');
+        g.addColorStop(1.0, '#304268');
+        stripeA = '#f4f8ff';
+        stripeB = '#3b5c8a';
+        ovalColor = h3 > 0.38 ? '#dfc196' : null;
+      } else if (h1 < 0.85) {
+        g.addColorStop(0.0, '#3d3640');
+        g.addColorStop(0.20, '#d8b488');
+        g.addColorStop(0.38, '#6e3e28');
+        g.addColorStop(0.54, '#e6c69c');
+        g.addColorStop(0.72, '#4a281c');
+        g.addColorStop(0.88, '#c69e72');
+        g.addColorStop(1.0, '#342d38');
+        stripeA = '#f2dec0';
+        stripeB = '#3a1f16';
+        ovalColor = '#edd9b8';
+      } else {
+        g.addColorStop(0.0, '#555078');
+        g.addColorStop(0.20, '#f4d8c4');
+        g.addColorStop(0.38, '#c47260');
+        g.addColorStop(0.56, '#f6e0d2');
+        g.addColorStop(0.74, '#9e4f48');
+        g.addColorStop(0.88, '#ecc8b4');
+        g.addColorStop(1.0, '#484368');
+        stripeA = '#fceae0';
+        stripeB = '#803d3a';
+        ovalColor = h2 > 0.35 ? '#e6845c' : null;
+      }
+      c.fillStyle = g;
+      c.fillRect(x - r, y - r, r * 2, r * 2);
+
+      c.globalAlpha = alpha * stripeAlpha;
+      const nBands = 3 + Math.floor(h2 * 3);
+      for (let k = -nBands; k <= nBands; k++) {
+        const by = y + (k / (nBands + 1.1)) * r;
+        c.fillStyle = k % 2 === 0 ? stripeA : stripeB;
+        c.fillRect(x - r, by - r * 0.055, r * 2, r * 0.10);
+      }
+      if (ovalColor && r >= 12) {
+        c.globalAlpha = alpha * 0.64;
+        c.fillStyle = ovalColor;
+        const ovX = x + (h2 - 0.5) * r * 0.42;
+        const ovY = y + (h3 - 0.5) * r * 0.58;
+        c.beginPath();
+        c.ellipse(ovX, ovY, r * 0.22, r * 0.12, -0.06, 0, Math.PI * 2);
+        c.fill();
+      }
+      // Smooth Hot Jupiter alkali/thermal overlay (zero snap at 820 K!)
+      if (hotGiant > 0.02) {
+        c.globalAlpha = alpha * hotGiant;
+        const gh = c.createLinearGradient(x, y - r, x, y + r);
+        gh.addColorStop(0.0, '#100b1d');
+        gh.addColorStop(0.24, '#241226');
+        gh.addColorStop(0.44, '#c93818');
+        gh.addColorStop(0.58, '#180d22');
+        gh.addColorStop(0.78, '#962812');
+        gh.addColorStop(1.0, '#0d0818');
+        c.fillStyle = gh;
+        c.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      c.restore();
+    };
+
+    // Composite from solid core upward so every evolutionary transition glides seamlessly!
+    if (wSolid > 0.01) {
+      drawRockyBase(1.0);
+      if (wOcean > 0.01) drawOceanLayer(wOcean);
+      const excessVein = smoothstep01(340, 1300, excessK);
+      if (wMagma > 0.01 || excessVein > 0.01) drawMagmaLayer(wMagma, excessVein * 0.85);
     }
+    if (wSubNep > 0.01) drawSubNepLayer(wSolid > 0.01 ? wSubNep / Math.max(wSolid + wSubNep, 1e-4) : 1.0);
+    if (wIceGiant > 0.01) drawIceGiantLayer(wSolid + wSubNep > 0.01 ? wIceGiant / Math.max(1 - wGasGiant, 1e-4) : 1.0);
+    if (wGasGiant > 0.01) drawGasGiantLayer(wGasGiant);
 
     // 2. Ring shadow across globe (Saturn effect!)
     if (hasRings) {
       c.save();
       c.translate(x, y);
       c.rotate(ringTilt);
-      c.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      c.fillStyle = `rgba(0, 0, 0, ${(0.36 * ringOp).toFixed(3)})`;
       c.fillRect(-r * 1.1, r * 0.05, r * 2.2, Math.max(1.8, r * 0.14));
       c.restore();
     }
@@ -907,27 +1050,25 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     c.fillStyle = shadow;
     c.fillRect(x - r, y - r, r * 2, r * 2);
 
-    // 4. Sunlit left Fresnel atmospheric rim glow
-    const rimColor =
-      b.kind === 'ocean-world' || b.kind === 'ice-giant' || b.kind === 'sub-neptune'
-        ? 'rgba(130, 218, 255, 0.55)'
-        : b.kind === 'super-earth'
-          ? 'rgba(116, 206, 255, 0.48)'
-          : b.kind === 'gas-giant'
-            ? 'rgba(255, 232, 185, 0.38)'
-            : 'rgba(255, 216, 168, 0.28)';
-    c.strokeStyle = rimColor;
-    c.lineWidth = Math.max(0.8, r * 0.09);
-    c.beginPath();
-    c.arc(x, y, r - 0.4, Math.PI * 0.58, Math.PI * 1.42);
-    c.stroke();
+    // 4. Sunlit left Fresnel atmospheric rim glow (continuous across physical weights!)
+    const coolRimW = Math.min(1, wOcean + wIceGiant + wSubNep + smoothstep01(1.2, 3.2, massMe) * wSolid * 0.6);
+    const warmRimW = Math.min(1, wGasGiant + wVenus * wSolid);
+    const rimAlpha = Math.max(0, (0.28 + 0.24 * coolRimW + 0.10 * warmRimW) * (1 - wMercury * wSolid));
+    if (rimAlpha > 0.02) {
+      const rR = Math.round(255 * (1 - coolRimW) + 130 * coolRimW);
+      const rG = Math.round(220 * (1 - coolRimW) + 216 * coolRimW);
+      const rB = Math.round(172 * (1 - coolRimW) + 255 * coolRimW);
+      c.strokeStyle = `rgba(${rR}, ${rG}, ${rB}, ${rimAlpha.toFixed(3)})`;
+      c.lineWidth = Math.max(0.8, r * 0.09);
+      c.beginPath();
+      c.arc(x, y, r - 0.4, Math.PI * 0.58, Math.PI * 1.42);
+      c.stroke();
+    }
 
     c.restore();
 
     // 5. Front ring half sweeping in front of sphere
-    if (hasRings) {
-      drawRingHalf(c, x, y, r, ringRy, ringTilt, true, ringStyle, seed);
-    }
+    drawRingsPass(true);
   };
 
   const drawMoonsOn = (c, x, y, r, moons, isHighlighted, scaleMult = 1) => {
