@@ -61,6 +61,8 @@ impl StarArchitecture {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScenarioId {
+    /// A reproducible single-star draw from the population experiment.
+    Discovery,
     /// 1.0 M_sun Solar System analog: snow-line gas giants, timescale-limited outer ice giants, rocky inner worlds.
     SolarAnalog,
     /// 0.35 M_sun M-dwarf compact super-Earth / sub-Neptune chain with XUV photoevaporation.
@@ -86,6 +88,7 @@ pub enum ScenarioId {
 impl ScenarioId {
     pub fn from_str_id(s: &str) -> Option<Self> {
         match s {
+            "discovery" => Some(Self::Discovery),
             "solar-analog" => Some(Self::SolarAnalog),
             "compact-super-earths" => Some(Self::CompactSuperEarths),
             "hot-jupiter" => Some(Self::HotJupiter),
@@ -102,6 +105,7 @@ impl ScenarioId {
 
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::Discovery => "discovery",
             Self::SolarAnalog => "solar-analog",
             Self::CompactSuperEarths => "compact-super-earths",
             Self::HotJupiter => "hot-jupiter",
@@ -117,6 +121,7 @@ impl ScenarioId {
 
     pub fn label(&self) -> &'static str {
         match self {
+            Self::Discovery => "Discovery",
             Self::SolarAnalog => "Solar System Analog",
             Self::CompactSuperEarths => "Compact Super-Earths (M-Dwarf)",
             Self::HotJupiter => "Hot Jupiter Migration",
@@ -171,6 +176,9 @@ pub struct SimConfig {
 impl SimConfig {
     pub fn for_scenario(scenario: ScenarioId) -> Self {
         match scenario {
+            ScenarioId::Discovery => {
+                crate::population::discovery_system(60_000_000, crate::population::DISCOVERY_SCALE)
+            }
             ScenarioId::SolarAnalog => Self {
                 scenario,
                 star_architecture: StarArchitecture::Single,

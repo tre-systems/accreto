@@ -155,6 +155,7 @@
         <div class="control">
           <label for="scenario-select">Scenario</label>
           <select id="scenario-select">
+            <option value="discovery">Discovery · random disk</option>
             <optgroup label="Single-Star Systems">
               <option value="solar-analog" selected>Solar System Analog</option>
               <option value="compact-super-earths">Compact Super-Earths (M-Dwarf)</option>
@@ -179,6 +180,11 @@
           >
             ↻
           </button>
+        </div>
+
+        <div class="lab-launch">
+          <button id="open-discover" type="button" aria-haspopup="dialog">Discover <span>↗</span></button>
+          <button id="open-compare" type="button" aria-haspopup="dialog">Compare <span>↗</span></button>
         </div>
 
         <!-- Playback + Speed -->
@@ -467,7 +473,7 @@
         ></span>
       </div>
       <div id="insp-details">
-        <details id="formation-history">
+        <details id="formation-history" name="planet-view">
           <summary>Formation history</summary>
           <select id="history-events" aria-label="Jump to a formation event"></select>
           <div class="history-key tabular">
@@ -483,6 +489,28 @@
           <p id="history-note"></p>
           <a id="history-pairs" href="/physics#s06" target="_blank" rel="noopener" hidden></a>
           <small>Mass (log), orbit and composition follow the slider. The scene stays at the current age.</small>
+        </details>
+        <details id="light-heat" name="planet-view">
+          <summary>Light &amp; heat</summary>
+          <p>Try an idealised surface here. How does reflecting more light change its temperature?</p>
+          <div class="energy-controls">
+            <label for="albedo">Reflected sunlight <output id="albedo-value" for="albedo"></output></label>
+            <input type="range" id="albedo" min="0" max="95" value="30" />
+            <label for="emissivity">Infrared absorption <output id="emissivity-value" for="emissivity"></output></label>
+            <input type="range" id="emissivity" min="0" max="100" value="77" />
+          </div>
+          <dl class="stage-readings tabular">
+            <div><dt>Starlight now</dt><dd id="flux-now"></dd></div>
+            <div><dt>Absorbed mean</dt><dd id="flux-mean"></dd></div>
+            <div><dt>No atmosphere</dt><dd id="bare-temp"></dd></div>
+            <div><dt>One layer</dt><dd id="layer-temp"></dd></div>
+          </dl>
+          <p id="energy-effect" class="tabular"></p>
+          <small>This experiment uses the current starlight and ignores disk and impact heating. It leaves the simulation unchanged.</small>
+          <div class="balance-footer">
+            <button id="energy-reset" class="mini-pill" type="button">Reset</button>
+            <a href="/physics#balance" target="_blank" rel="noopener">Energy balance ↗</a>
+          </div>
         </details>
         <p id="insp-origin" class="insp-origin" hidden></p>
         <dl class="insp-grid">
@@ -511,12 +539,13 @@
         </div>
         <div id="insp-moons-wrap" class="insp-moons" hidden>
           <div class="insp-moons-head">
-            <span class="insp-moons-label">Illustrative moons</span>
+            <span class="insp-moons-label">Model moons</span>
             <button id="insp-moons-3d-btn" type="button" class="mini-pill" hidden>
               View 3D Moons (0.10×)
             </button>
           </div>
-          <span id="insp-moons-list" class="insp-moons-list"></span>
+          <div id="insp-moons-list" class="insp-moons-list tabular"></div>
+          <a href="/physics#satellites" class="orbit-note" target="_blank" rel="noopener">Planet radii · periods in days · model limits ↗</a>
         </div>
         <p id="insp-hint" class="insp-hint">Following · Esc to release</p>
       </div>
@@ -586,6 +615,52 @@
       <a href="/physics#s03" target="_blank" rel="noopener">Temperature and the snow line ↗</a>
     </aside>
 
+    <aside id="system-lab" class="glass-popover science-note" popover role="dialog" aria-label="Discover and compare planetary systems">
+      <div class="card-head">
+        <div class="lab-tabs" role="group" aria-label="Experiment view">
+          <button id="lab-discover" type="button" aria-pressed="true">Discover</button>
+          <button id="lab-compare" type="button" aria-pressed="false">Compare</button>
+        </div>
+        <button class="close-btn" popovertarget="system-lab" popovertargetaction="hide" aria-label="Close experiments" type="button">✕</button>
+      </div>
+      <div id="lab-caption" class="tabular"></div>
+      <canvas id="lab-map" role="img" aria-label="Planet positions by orbital distance"></canvas>
+      <div class="lab-scale">Distance in AU · log scale · larger dots have more mass · green marks the mature HZ</div>
+      <div id="discover-view">
+        <p id="discover-caption"></p>
+        <div id="discovery-targets"></div>
+        <div class="lab-foot">
+          <button type="button" id="draw-disk" class="event-pill">Draw a new disk</button>
+          <a href="/physics#calibration" target="_blank" rel="noopener">How disks are drawn ↗</a>
+        </div>
+        <small>Starts a new single-star system. Share Seed copies its starting conditions.</small>
+      </div>
+      <div id="compare-view" hidden>
+        <p id="compare-prompt">Pin this moment, then change the amount of heavy elements in the disk. The second run uses the same seed and pauses at the pinned age.</p>
+        <table id="compare-data" class="tabular" hidden>
+          <thead><tr><th>System</th><th>Pinned</th><th>Current</th></tr></thead>
+          <tbody id="compare-rows"></tbody>
+        </table>
+        <div id="trial-controls" hidden>
+          <label for="trial-z">Metallicity</label>
+          <select id="trial-z">
+            <option value="0.5">0.5 × solar</option>
+            <option value="1">1 × solar</option>
+            <option value="1.5">1.5 × solar</option>
+            <option value="same">Repeat original</option>
+          </select>
+          <button type="button" id="run-trial" class="event-pill">Run to age</button>
+        </div>
+        <p id="compare-status" role="status"></p>
+        <div class="lab-foot">
+          <button id="pin-system" class="event-pill" type="button">Pin current system</button>
+          <button id="clear-reference" class="mini-pill" type="button" hidden>Clear</button>
+          <a href="/physics#experiment" target="_blank" rel="noopener">Experiment guide ↗</a>
+        </div>
+        <small id="compare-hint">Pins last until you reload. Replays omit manual encounters.</small>
+      </div>
+    </aside>
+
     <!-- Native Top-Layer Keyboard & Gesture Shortcuts Popover -->
     <div id="shortcuts-popover" popover="auto" class="glass-popover">
       <div class="card-head">
@@ -608,6 +683,7 @@
         <div><dt><kbd>Space</kbd></dt><dd>Play / Pause</dd></div>
         <div><dt><kbd>C</kbd> / <kbd>,</kbd></dt><dd>Toggle controls</dd></div>
         <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Camera viewpoints</dd></div>
+        <div><dt><kbd>D</kbd></dt><dd>Discover &amp; compare</dd></div>
         <div><dt><kbd>A</kbd></dt><dd>Toggle Autopilot</dd></div>
         <div><dt><kbd>O</kbd> / <kbd>S</kbd> / <kbd>H</kbd> / <kbd>G</kbd></dt><dd>Orbits / Snow / HZ / Gas</dd></div>
         <div><dt><kbd>M</kbd> / <kbd>T</kbd> / <kbd>L</kbd> / <kbd>V</kbd></dt><dd>Plot / Clock / Lineup / Solar Ref</dd></div>

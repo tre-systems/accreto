@@ -17,6 +17,8 @@ Accreto explores how the supply of solids, the lifetime of a gas disk and encoun
 
 Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&z=0.50) with [1.5 times solar metallicity](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&z=1.50). Both use the same seed. Which disk builds a core large enough to capture gas first?
 
+- Press **D** or open **Discover** in the controls. Follow the largest planet, the one with the largest orbital shift or the highest volatile fraction. **Draw a new disk** starts a single-star system from the [fitted population](https://accreto.tre.systems/physics#calibration). **Share Seed** preserves the draw.
+- In **Compare**, pin the current system. Choose a metallicity and select **Run to age** to compare two systems at the pinned age within one orbital step. **Repeat original** checks reproducibility. The pin lives in this tab until you clear it or reload. Manual encounters are excluded from replays.
 - Select the epoch clock for the current stage, remaining gas, snow line and elapsed orbital time.
 - Select a planet in the bottom lineup, scene or mass plot to follow it. The inspector gives its composition, growth history and display scale. Press Esc to release it.
 - Open **Nebula & Star** to edit initial conditions. **Apply (Same Seed)** rebuilds the system. **Cancel** discards pending changes. Shared links describe the applied starting conditions. They omit later flybys and other interventions.
@@ -26,8 +28,8 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 
 - **Orbits and growth use two clocks.** Each 1,850-year disk update corresponds to 0.026 years of orbital motion. The engine subdivides that interval with velocity Verlet steps, independent of display refresh. At high speeds the 240-step frame budget can slow both clocks. The model cannot establish long-term orbital stability.
 - **Solids come from a 128-bin radial disk.** Up to 141 sub-lunar seeds draw mass from nearby bins. Pebble capture, gas accretion, gap formation, migration, impacts and atmospheric escape use simplified prescriptions. The tens of thousands of visible GPU dust tracers carry no additional mass.
-- **The green band is a main-sequence reference.** A young planet in this band can still be hot. The temperature estimate includes disk and growth heating. The simulator does not calculate a surface climate or ocean coverage.
-- **The pictures use illustrative scales.** Adaptive mode enlarges planets. True Scale uses physical radii in the system view. Close-ups can magnify bodies. Moon properties follow growth and collision rules, and their orbits are illustrative.
+- **The green band is a main-sequence reference.** A young planet in this band can still be hot. The temperature estimate includes disk and growth heating. **Light & heat** lets you try a hypothetical surface with adjustable albedo and a single atmospheric layer. It omits weather, oceans and internal heat.
+- **The pictures use illustrative scales.** Adaptive mode enlarges planets. True Scale uses physical radii in the system view. Close-ups can magnify bodies. Moons follow circular Kepler periods and simplified tidal drift between Roche and Hill boundaries. In 3D, moon distances are compressed and phase advances at 1/1,000 of the orbital clock rate.
 - **Follow a seed.** Select a planet and open **Formation history** to scrub through mass, orbit, the snow line and composition. Milestones track direct disk gas capture, the gas giant threshold and the last 32 direct encounters. The scene stays at the current age.
 - **Check a possible resonance.** At **Now**, the inspector screens nearby 2:1, 3:2 and 4:3 pairs for oscillating resonant angles over 48–96 outer orbits. These candidates are tentative. The compact spacing rule and Grand Tack torque diagnostic are separate.
 - **Check the model.** Open the epoch indicator for the mass budget and changes in mechanical energy and angular momentum. The [benchmark](https://accreto.tre.systems/physics#benchmark) compares projected giant counts with survey data and shows how timestep choices affect the results. Compact systems remain especially sensitive.
@@ -38,6 +40,7 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 | --- | --- | --- |
 | Astrophysics & 1D Disk | Rust (`src/disk.rs`, `src/physics.rs`, `src/units.rs`) | `f64` N-body Verlet, 128-bin `DiskGrid`, accretion, migration, collisions, XUV |
 | Diagnostics | Rust (`src/history.rs`, `src/resonance.rs`, `src/diagnostics.rs`) | Sampled planet histories, resonant angles and mass accounting |
+| Experiments | Rust (`src/population.rs`, `src/environment.rs`, `src/satellites.rs`) | Discovery populations, radiative balance and model moons |
 | GPU Compute & HDR Render | `wgpu` 29 + WGSL (`src/renderer.rs`, `src/postprocess.rs`, `src/shaders/*.wgsl`) | 20k–100k (60k default) tracers, half-res volumetric disk, raycast worlds, Karis bloom, AgX Punchy |
 | Minimalist HUD & Docs | Vanilla ES modules + HTML/CSS (`static/`) | Pointer-reveal `⚙` glass drawer, bottom lineup + poster, Mass Plot, `/physics` illustrated article |
 | Hosting | Cloudflare Workers Static Assets (`wrangler.jsonc`) | Edge-cached hashed bundles with modulepreload + clean `/physics` routing on `accreto.tre.systems` |
@@ -56,6 +59,9 @@ cargo run --release --example population_benchmark
 # Repeat the same systems with lighter disks and compare three timestep resolutions
 cargo run --release --example population_benchmark -- --sensitivity
 cargo run --release --example convergence
+
+# Fit five disk multipliers on 120 seeds and test the best on 180 independent seeds
+cargo run --release --example population_benchmark -- --calibrate
 
 # Type-check wasm32 target, run strict Clippy, and run JS syntax + static hygiene checks
 npm run check && npm run lint && npm run lint:js

@@ -81,9 +81,17 @@
           use identical settings for the star, gas disk and migration.
         </p>
         <p>
-          Predict which disk grows a giant first. Pause each near 5&nbsp;Myr and select the
-          most massive planet. Compare its mass, its hydrogen and helium fraction, and the gas
-          remaining in the disk. Try a second seed in both runs to see whether the pattern holds.
+          Predict which disk grows a giant first. In the half-solar run, pause near
+          5&nbsp;Myr and open <strong>Compare</strong> in the controls. Pin the system, choose
+          1.5 × solar and select <strong>Run to age</strong>. The replay keeps the seed and
+          other starting inputs fixed. It pauses on the first orbital step to reach the
+          pinned age, within about 620 disk years. Manually triggered encounters are omitted.
+        </p>
+        <p>
+          Compare the planet masses and giant counts. In <strong>Discover</strong>, follow the
+          most massive planet and open <strong>Formation history</strong> to look for its
+          first gas capture. Try <strong>Repeat original</strong> as a control. Change the
+          seed and try again to see whether the pattern holds.
         </p>
         <p>
           One Myr is a million years. One AU is roughly the distance from Earth to the Sun.
@@ -265,9 +273,40 @@
             A solid planet receives the HZ badge when its semi-major axis lies in this band.
             Its model temperature uses the disk temperature near that distance, with contributions
             from companion light and excess heat from growth and collisions. Accreto does not
-            calculate surface climate, liquid oceans or habitability.
+            infer surface climate, oceans or habitability from this badge.
           </p>
         </div>
+        <h3 id="balance">How does an atmosphere change the temperature?</h3>
+        <p>
+          Select a planet, pause and open <strong>Light &amp; heat</strong>. Imagine a
+          surface at this position with a single atmospheric layer. Raise the reflected
+          fraction of incoming light. Then reset and change only the layer’s absorption of
+          outgoing infrared radiation. Which change cools the surface?
+        </p>
+        <p>
+          The experiment adds the unattenuated light from every bound star at the
+          planet’s current position. Each contributes 1,361&nbsp;W/m² times its luminosity
+          in solar units divided by the squared distance in AU. If the sum is <var>S</var>
+          and the Bond albedo is <var>A</var>, the absorbed mean is
+          <var>F</var> = (1 − <var>A</var>)<var>S</var>/4. The factor of four comes from
+          spreading light intercepted by a disk over the area of a sphere.
+        </p>
+        <p>
+          In the <a href="https://courses.ems.psu.edu/meteo469/node/198" target="_blank" rel="noopener">one-layer energy balance model</a>,
+          the surface emits as a blackbody. The layer admits sunlight, absorbs a fraction
+          <var>ε</var> of thermal radiation and radiates equally upward and downward.
+          The surface estimate is [<var>F</var> / (<var>σ</var>(1 − <var>ε</var>/2))]<sup>1/4</sup>,
+          where <var>σ</var> is the Stefan–Boltzmann constant. With one solar constant,
+          <var>A</var> = 0.30 and <var>ε</var> = 0.77, the two readings are about 255 and
+          288&nbsp;K. The first uses <var>ε</var> = 0.
+        </p>
+        <p>
+          This hypothetical surface responds immediately. The sliders are assumptions,
+          even for planets with a thick gas envelope. The experiment omits disk shielding,
+          internal heat, weather, clouds, thermal inertia and feedbacks. The simulator’s
+          own temperature and the green reference band are independent of these settings.
+        </p>
+
 
         <!-- Diagram 1: Exact DiskGrid Midplane Temperature & 4 Condensation Fronts -->
         <figure class="diagram">
@@ -982,16 +1021,43 @@
             and cooled faster above 1,800&nbsp;K.
           </li>
         </ul>
+        <h3 id="satellites">What holds a moon in orbit?</h3>
         <p>
-          Growing giant planets (&ge;&nbsp;14&nbsp;<var>M</var><sub>⊕</sub> outside
-          0.30&nbsp;<var>M</var><sub>★</sub><sup>1/2</sup>&nbsp;AU) can receive up to four illustrative
-          circumplanetary moons scaled to 10<sup>−4</sup>&nbsp;<var>M</var><sub>p</sub> (Canup
-          &amp; Ward 2006 <a href="#r39">[39]</a>). If migration carries a giant inward, moons are
-          pruned whenever their orbit exceeds the prograde Hill stability limit
-          <var>a</var><sub>m</sub>&nbsp;≤&nbsp;0.48&nbsp;<var>R</var><sub>H</sub>(<var>q</var><sub>peri</sub>)
-          (Domingos et al. 2006 <a href="#r40">[40]</a>). Rules assign satellite properties
-          after qualifying impacts or growth. Moons are not integrated as independent gravitating
-          bodies. Their displayed sizes, spacing and motion are adjusted for visibility.
+          Growing planets above 14&nbsp;M⊕ beyond 0.30&nbsp;<var>M</var><sub>★</sub><sup>1/2</sup>&nbsp;AU
+          can acquire up to four model moons from a circumplanetary disk
+          <a href="#r39">[39]</a>. Impacts can also form moons. The inspector lists orbital
+          distances in planet radii and periods in days. The period for a circular orbit is
+          2π√(<var>a</var>³/<var>GM</var>), with planet mass <var>M</var> and physical orbital
+          radius <var>a</var>. Doubling the distance makes the period about 2.83 times longer.
+        </p>
+        <p>
+          Regular moons follow assigned distances in planet radii until disk gas falls to
+          0.5% of the initial supply. After that, and from birth for impact moons, their
+          orbits evolve in physical units. A
+          <a href="https://arxiv.org/abs/astro-ph/0205035" target="_blank" rel="noopener">constant-Q tidal model</a>
+          moves a moon outward when the planet spins faster than the moon orbits and inward
+          when it spins more slowly. Its fractional drift rate has magnitude
+          3(<var>k</var>₂/<var>Q</var>)(<var>m</var>/<var>M</var>)(<var>R</var>/<var>a</var>)⁵<var>n</var>,
+          where <var>m</var> is the estimated moon mass, <var>R</var> the planet radius and
+          <var>n</var> the moon’s mean motion. Each formation step advances
+          <var>a</var><sup>13/2</sup> with fixed host parameters.
+        </p>
+        <p>
+          These examples assume a 10-hour spin and <var>k</var>₂/<var>Q</var> of 10<sup>−5</sup>
+          for planets with at least 5% gas, and 24 hours and 0.003 otherwise.
+          Adopted satellite densities are 3.3&nbsp;g/cm³ for rock and 1.8&nbsp;g/cm³ for ice.
+          The inner cutoff is the larger of physical contact and the
+          <a href="https://academic.oup.com/mnras/article/516/1/39/6653105" target="_blank" rel="noopener">fluid Roche limit</a>,
+          2.44 planet radii times the cube root of the planet-to-moon density ratio.
+          The outer cutoff approximates prograde stability at 0.48 of the Hill radius
+          at planetary periapsis <a href="#r40">[40]</a>.
+        </p>
+        <p>
+          The model omits moon–moon interactions, back-reaction on the planet, stellar
+          braking and tidal heating. Volcanism and haze are illustrative appearance rules.
+          In 3D, sizes are exaggerated and distances compressed. The moon animation runs
+          at one thousandth of the orbital clock rate to keep relative periods visible.
+          Tidal evolution follows the formation clock. Moons add no mass to the system.
         </p>
         <p>
           Physical radii follow a smooth composite mass–radius relation combining an analytic
@@ -1300,7 +1366,9 @@
           multi-star hierarchies: <em>Circumbinary Pair</em>, <em>Wide Binary</em>, and
           <em>Hierarchical Trinary</em>) execute the same physics code, differing only in stellar
           hierarchy and masses, initial disk mass, metallicity, disk lifetime, viscosity, migration
-          torque multiplier, and RNG seed. Figure&nbsp;6 summarizes the single-star preset
+          torque multiplier, and RNG seed. Discovery draws a fresh single-star configuration
+          from the <a href="#calibration">population experiment</a> and uses the same integrator.
+          Figure&nbsp;6 summarizes the single-star preset
           architectures and the table below audits which mechanisms are solved directly versus
           parameterized.
         </p>
@@ -1568,6 +1636,59 @@
           uncertainty intervals. The samples differ in stellar properties, age and selection,
           and the simulation lacks the survey’s observing and recovery process. The comparison
           shows why the disk mass distribution matters. It cannot determine a unique calibration.
+        </p>
+        <h3 id="calibration">How Discovery draws a disk</h3>
+        <p>
+          <a href="/?scenario=discovery&amp;seed=60000000">Open a Discovery seed ↗</a> or
+          choose <strong>Draw a new disk</strong> in the simulator. About two thirds of draws
+          use FGK-like hosts and one third use M dwarfs. The stellar, metallicity, lifetime
+          and viscosity distributions follow the benchmark above. Discovery multiplies
+          the disk mass draw by 0.85 with a lower bound of 0.30. Named presets keep their
+          individual disk masses.
+        </p>
+        <p>
+          Run <code>cargo run --release --example population_benchmark -- --calibrate</code>
+          to compare five disk multipliers on 120 common seeds beginning at 30000000.
+          Each row gives projected planets per 100 stars at 45&nbsp;Myr. The score sums
+          squared fractional differences from the two survey estimates
+          <a href="#r46">[46]</a>. Lower scores indicate closer agreement on these two
+          quantities. This descriptive measure gives each band equal fractional weight.
+        </p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Disk factor</th><th>2–8 AU</th><th>8–32 AU</th><th>Score</th></tr></thead>
+            <tbody>
+              <tr><td>1.00</td><td>20.8</td><td>8.2</td><td>0.230</td></tr>
+              <tr><td><strong>0.85</strong></td><td>13.8</td><td>5.4</td><td>0.154</td></tr>
+              <tr><td>0.70</td><td>10.1</td><td>4.9</td><td>0.279</td></tr>
+              <tr><td>0.55</td><td>7.7</td><td>2.3</td><td>0.758</td></tr>
+              <tr><td>0.40</td><td>3.3</td><td>0.0</td><td>1.591</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The test repeats the baseline and selected multiplier on 180 independent seeds
+          beginning at 60000000. Uncertainties for the simulations are one standard error
+          across systems. The paired change uses the difference for each seed.
+        </p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Independent seeds</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
+            <tbody>
+              <tr><td>Baseline</td><td>30.6 ± 4.7</td><td>14.8 ± 3.8</td></tr>
+              <tr><td>Discovery</td><td>24.3 ± 4.2</td><td>9.4 ± 3.1</td></tr>
+              <tr><td>Paired change</td><td>−6.3 ± 2.6</td><td>−5.4 ± 2.3</td></tr>
+              <tr><td>Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Both bands move closer to the survey. The 2–8 AU estimate still exceeds it by
+          about 72%. Much of the result depends on the host mixture. For example, the
+          selected model gives 35.7 planets per 100 FGK stars in this band and 1.6 per
+          100 M dwarfs. The independent seeds test sensitivity to simulation draws. The
+          observational comparison still uses the same survey and differs in age, selection
+          and host distribution. Treat Discovery as an experiment with a fitted disk prior.
         </p>
         <h3 id="convergence">What changes with smaller timesteps?</h3>
         <p>

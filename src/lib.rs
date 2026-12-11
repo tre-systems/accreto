@@ -7,6 +7,8 @@ pub mod diagnostics;
 #[forbid(unsafe_code)]
 pub mod disk;
 #[forbid(unsafe_code)]
+pub mod environment;
+#[forbid(unsafe_code)]
 pub mod error;
 #[forbid(unsafe_code)]
 pub mod graphics;
@@ -15,11 +17,15 @@ pub mod history;
 #[forbid(unsafe_code)]
 pub mod physics;
 #[forbid(unsafe_code)]
+pub mod population;
+#[forbid(unsafe_code)]
 pub mod postprocess;
 #[forbid(unsafe_code)]
 pub mod renderer;
 #[forbid(unsafe_code)]
 pub mod resonance;
+#[forbid(unsafe_code)]
+pub mod satellites;
 #[forbid(unsafe_code)]
 pub mod scenarios;
 #[forbid(unsafe_code)]
@@ -46,6 +52,8 @@ pub struct AccretoApp {
     visual: VisualSettings,
     speed_mult: f64,
     paused: bool,
+    reference: Option<(SimConfig, f64)>,
+    stop_age: Option<f64>,
     surface_err_streak: u32,
 }
 
@@ -79,6 +87,8 @@ impl AccretoApp {
             visual: VisualSettings::default(),
             speed_mult: 0.3,
             paused: false,
+            reference: None,
+            stop_age: None,
             surface_err_streak: 0,
         })
     }
@@ -112,7 +122,17 @@ impl AccretoApp {
         }
         let dt = dt_sec.clamp(0.0, 0.05);
         let (dt_orb_code, dt_myr) = if !self.paused {
-            self.sim.step(dt, self.speed_mult)
+            let result =
+                self.sim
+                    .step_until(dt, self.speed_mult, self.stop_age.unwrap_or(f64::INFINITY));
+            if self
+                .stop_age
+                .is_some_and(|age| self.sim.age_myr + 1e-10 >= age)
+            {
+                self.stop_age = None;
+                self.paused = true;
+            }
+            result
         } else {
             (0.0, 0.0)
         };
@@ -260,6 +280,14 @@ impl AccretoApp {
         serde_json::to_string(&branch).unwrap_or_else(|_| "null".into())
     }
 
+    pub fn balance_json(&self, albedo: f64, emissivity: f64) -> String {
+        let result = self
+            .sim
+            .selected_body_id
+            .and_then(|id| self.sim.energy_balance(id, albedo, emissivity));
+        serde_json::to_string(&result).unwrap_or_else(|_| "null".into())
+    }
+
     pub fn budget_json(&self) -> String {
         serde_json::to_string(&self.sim.monitor.latest).unwrap_or_default()
     }
@@ -295,20 +323,7 @@ impl AccretoApp {
     // === Scenario & Astrophysics Parameter Controls ===
 
     pub fn set_scenario(&mut self, scenario_id: &str) -> Result<String, JsValue> {
-        let scenario = ScenarioId::from_str_id(scenario_id)
-            .ok_or_else(|| AppError::Config(format!("Unknown scenario: {scenario_id}")))?;
-        let cfg = SimConfig::for_scenario(scenario);
-        self.sim.reset(cfg);
-        self.draft = self.sim.config.clone();
-        self.renderer.reseed_particles(
-            &self.graphics.device,
-            &self.graphics.queue,
-            &self.sim,
-            self.renderer.particle_count(),
-        );
-        self.camera.clear_focus();
-        self.apply_default_scenario_view();
-        Ok(self.config_json())
+        self.load_scenario_with_seed(scenario_id, "")
     }
 
     pub fn load_scenario_with_seed(
@@ -319,20 +334,43 @@ impl AccretoApp {
         let scenario = ScenarioId::from_str_id(scenario_id)
             .ok_or_else(|| AppError::Config(format!("Unknown scenario: {scenario_id}")))?;
         let mut cfg = SimConfig::for_scenario(scenario);
-        if let Ok(parsed) = seed_str.trim().parse::<u64>() {
-            cfg.seed = parsed;
+        if let Ok(seed) = seed_str.trim().parse::<u64>() {
+            if scenario == ScenarioId::Discovery {
+                cfg = population::discovery_system(seed, population::DISCOVERY_SCALE);
+            } else {
+                cfg.seed = seed;
+            }
         }
-        self.sim.reset(cfg);
-        self.draft = self.sim.config.clone();
-        self.renderer.reseed_particles(
-            &self.graphics.device,
-            &self.graphics.queue,
-            &self.sim,
-            self.renderer.particle_count(),
-        );
-        self.camera.clear_focus();
-        self.apply_default_scenario_view();
-        Ok(self.config_json())
+        self.draft = cfg;
+        Ok(self.apply_config_keep_seed())
+    }
+
+    pub fn pin_reference(&mut self) -> String {
+        self.reference = Some((self.sim.config.clone(), self.sim.age_myr));
+        self.telemetry_json()
+    }
+
+    pub fn clear_reference(&mut self) {
+        self.reference = None;
+        self.stop_age = None;
+    }
+
+    pub fn run_comparison(&mut self, metallicity: f64) -> Option<String> {
+        let (cfg, age) = self.reference.clone()?;
+        self.draft = cfg;
+        self.set_metallicity(metallicity);
+        let json = self.apply_config_keep_seed();
+        self.stop_age = Some(age);
+        self.paused = false;
+        Some(json)
+    }
+
+    pub fn cancel_comparison(&mut self) {
+        self.stop_age = None;
+    }
+
+    pub fn matching_age(&self) -> bool {
+        self.stop_age.is_some()
     }
 
     fn apply_default_scenario_view(&mut self) {
@@ -399,8 +437,12 @@ impl AccretoApp {
     }
 
     pub fn restart(&mut self) {
+        self.stop_age = None;
         let mut cfg = self.sim.config.clone();
         cfg.seed = cfg.seed.wrapping_add(137);
+        if cfg.scenario == ScenarioId::Discovery {
+            cfg = population::discovery_system(cfg.seed, population::DISCOVERY_SCALE);
+        }
         self.sim.reset(cfg);
         self.draft = self.sim.config.clone();
         self.renderer.reseed_particles(
@@ -413,6 +455,7 @@ impl AccretoApp {
     }
 
     pub fn apply_config_keep_seed(&mut self) -> String {
+        self.stop_age = None;
         let cfg = self.draft.clone();
         self.sim.reset(cfg);
         self.draft = self.sim.config.clone();
@@ -471,6 +514,10 @@ impl AccretoApp {
 
     pub fn set_star_mass(&mut self, mass_solar: f64) {
         self.draft.star_mass_solar = mass_solar.clamp(0.10, 2.0);
+    }
+
+    pub fn set_viscosity(&mut self, alpha: f64) {
+        self.draft.alpha_visc = alpha.clamp(2e-4, 1.25e-3);
     }
 
     pub fn set_disk_mass(&mut self, mmsn: f64) {

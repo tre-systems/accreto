@@ -17,7 +17,7 @@
 
 use crate::camera::Camera;
 use crate::disk::GRID_BINS;
-use crate::physics::{BodyKind, MAX_GPU_BODIES, MoonComposition, Simulation, StarRole};
+use crate::physics::{BodyKind, MAX_GPU_BODIES, Moon, MoonComposition, Simulation, StarRole};
 use crate::postprocess::{NEBULA_FORMAT, PostProcess};
 use crate::units::{
     PlanetScaleMode, adaptive_zoom_scale, blackbody_rgb, effective_luminosity, hill_radius_au,
@@ -227,7 +227,6 @@ pub struct Renderer {
     overlay_verts: Vec<OverlayVertex>,
     frame_index: u32,
     elapsed_sec: f32,
-    moon_phase_sec: f32,
     ejecta_cursor: u32,
     compute_dirty: bool,
     last_focused_body_id: Option<u32>,
@@ -908,7 +907,6 @@ impl Renderer {
             overlay_verts: Vec::with_capacity(MAX_OVERLAY_VERTS),
             frame_index: 0,
             elapsed_sec: 0.0,
-            moon_phase_sec: 0.0,
             ejecta_cursor: 0,
             compute_dirty: true,
             last_focused_body_id: None,
@@ -999,9 +997,6 @@ impl Renderer {
             // Sync volumetric nebula shear & circumplanetary sub-disks directly to the orbital clock
             // so gas filaments and planets co-rotate identically at 0.05x, 0.30x, and 10x!
             self.elapsed_sec += dt_orb_code / (2.6 * TAU);
-            if moon_vis > 0.005 {
-                self.moon_phase_sec += real_dt_sec * (speed_mult / 0.10).clamp(0.25, 1.8);
-            }
         }
 
         // 1. Gather top massive bodies for GPU gravity & hoisted spiral wakes (zero heap allocs!)
@@ -1500,30 +1495,11 @@ impl Renderer {
                 // Orthonormal basis in host's true equatorial/ring plane: u_eq = +X, v_eq = rotate_x(+Z, tilt_plane)
                 let u_eq = Vec3::X;
                 let v_eq = Vec3::new(0.0, -st, ct);
-                let m_count = b.moons.len().min(4);
-                let base_mult = if has_any_ring { 3.25 } else { 2.05 };
-                let r_inner = (disp_rad * base_mult)
-                    .min(max_moon_r * 0.72)
-                    .max(disp_rad * 1.60);
-                let r_span_ideal = disp_rad * (0.78 * m_count.saturating_sub(1) as f32 + 0.22);
-                let r_outer = (r_inner + r_span_ideal).min(max_moon_r).max(r_inner);
-
-                for (m_idx, moon) in b.moons.iter().take(4).enumerate() {
+                for (moon, m_orb_r) in moon_radii(&b.moons, disp_rad, max_moon_r, has_any_ring) {
                     if moon_slots_used >= 64 {
                         break;
                     }
-                    let frac = if m_count <= 1 {
-                        0.0
-                    } else {
-                        m_idx as f32 / (m_count - 1) as f32
-                    };
-                    let m_orb_r = (r_inner
-                        + (r_outer - r_inner) * frac
-                        + disp_rad * 0.14 * (moon.seed - 0.5))
-                        .clamp(disp_rad * 1.60, max_moon_r.max(disp_rad * 1.60));
-                    // Calm, watchable Keplerian cadence (~18-55s per orbit at 0.10x, never strobing!)
-                    let omega = (0.34 / (1.0 + 0.68 * m_idx as f32)) * (0.88 + 0.24 * moon.seed);
-                    let theta = self.moon_phase_sec * omega + moon.seed * TAU;
+                    let theta = moon.display_phase(sim.moon_interpolation_years());
                     let m_pos = pos + (u_eq * theta.cos() - v_eq * theta.sin()) * m_orb_r;
                     let m_rad = (disp_rad
                         * (0.13 + 0.12 * (moon.radius_re as f32 / 0.42).clamp(0.35, 1.15)))
@@ -2000,23 +1976,7 @@ impl Renderer {
                 let v_eq = Vec3::new(0.0, -tilt_plane.sin(), tilt_plane.cos());
                 let moon_col = Vec4::new(0.62, 0.84, 1.15, 0.22 * moon_vis);
                 let m_segs = 48;
-                let m_count = b.moons.len().min(4);
-                let base_mult = if has_r { 3.25 } else { 2.05 };
-                let r_inner = (disp_rad * base_mult)
-                    .min(max_moon_r * 0.72)
-                    .max(disp_rad * 1.60);
-                let r_span_ideal = disp_rad * (0.78 * m_count.saturating_sub(1) as f32 + 0.22);
-                let r_outer = (r_inner + r_span_ideal).min(max_moon_r).max(r_inner);
-                for (m_idx, moon) in b.moons.iter().take(4).enumerate() {
-                    let frac = if m_count <= 1 {
-                        0.0
-                    } else {
-                        m_idx as f32 / (m_count - 1) as f32
-                    };
-                    let m_orb_r = (r_inner
-                        + (r_outer - r_inner) * frac
-                        + disp_rad * 0.14 * (moon.seed - 0.5))
-                        .clamp(disp_rad * 1.60, max_moon_r.max(disp_rad * 1.60));
+                for (_, m_orb_r) in moon_radii(&b.moons, disp_rad, max_moon_r, has_r) {
                     for s in 0..m_segs {
                         let a0 = (s as f32 / m_segs as f32) * TAU;
                         let a1 = ((s + 1) as f32 / m_segs as f32) * TAU;
@@ -2028,6 +1988,28 @@ impl Renderer {
             }
         }
     }
+}
+
+/// Mesh centres and orbit overlays share a logarithmic display scale.
+fn moon_radii(
+    moons: &[Moon],
+    radius: f32,
+    limit: f32,
+    rings: bool,
+) -> impl Iterator<Item = (&Moon, f32)> {
+    let n = moons.len().min(4);
+    let inner = (radius * if rings { 3.25 } else { 2.05 })
+        .min(limit * 0.72)
+        .max(radius * 1.6);
+    let span = radius * (0.78 * n.saturating_sub(1) as f32 + 0.22);
+    let outer = (inner + span).min(limit).max(inner);
+    let first = moons.first().map_or(1., |m| m.orbit_rp);
+    let last = moons.get(n.saturating_sub(1)).map_or(first, |m| m.orbit_rp);
+    let log_span = (last / first).ln().max(1e-6);
+    moons.iter().take(n).map(move |moon| {
+        let frac = ((moon.orbit_rp / first).ln() / log_span) as f32;
+        (moon, inner + (outer - inner) * frac)
+    })
 }
 
 fn make_compute_bg(

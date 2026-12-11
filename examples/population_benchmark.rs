@@ -7,11 +7,11 @@
 //!     cargo run --release --example population_benchmark
 
 use accreto::physics::{Body, BodyKind, MYR_PER_SEC, Simulation};
+use accreto::population::{discovery_system, sample_system};
 use accreto::scenarios::{ScenarioId, SimConfig};
 use accreto::units::{EARTH_MASS_IN_SOLAR, EARTH_MASSES_PER_JUPITER, hill_radius_au};
+use rand::SeedableRng;
 use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
-use std::f64::consts::PI;
 use std::time::Instant;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -690,13 +690,6 @@ fn print_scenario_report(label: &str, runs: &[RunSummary]) {
     }
 }
 
-/// Box-Muller standard normal draw from StdRng.
-fn rand_normal(rng: &mut StdRng) -> f64 {
-    let u1 = rng.random::<f64>().clamp(1e-12, 1.0 - 1e-12);
-    let u2 = rng.random::<f64>();
-    (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
-}
-
 // Isotropic orientations give a uniform cos(i). Integrate over viewing angle
 // instead of drawing a favourable line of sight for each synthetic system.
 fn projected_giant_weight(mass: f64) -> f64 {
@@ -713,23 +706,31 @@ fn projected_weight_respects_both_mass_limits() {
     assert!(projected_giant_weight(12000.) < 0.14);
 }
 
+fn projected_counts(runs: &[RunSummary], lo: f64, hi: f64) -> Vec<f64> {
+    runs.iter()
+        .map(|system| {
+            system
+                .planets
+                .iter()
+                .filter(|p| (lo..hi).contains(&p.a_au) && p.ecc < 1.)
+                .map(|p| projected_giant_weight(p.mass_me))
+                .sum::<f64>()
+                * 100.
+        })
+        .collect()
+}
+
+fn estimate(counts: &[f64]) -> (f64, f64) {
+    let avg = mean(counts);
+    let n = counts.len() as f64;
+    let se = (counts.iter().map(|v| (v - avg).powi(2)).sum::<f64>() / (n * (n - 1.))).sqrt();
+    (avg, se)
+}
+
 fn report_projected_occurrence(label: &str, runs: &[RunSummary]) {
-    let rates = |lo: f64, hi: f64| {
-        let counts: Vec<f64> = runs
-            .iter()
-            .map(|system| {
-                system
-                    .planets
-                    .iter()
-                    .filter(|p| (lo..hi).contains(&p.a_au) && p.ecc < 1.)
-                    .map(|p| projected_giant_weight(p.mass_me))
-                    .sum()
-            })
-            .collect();
-        let avg = mean(&counts);
-        let n = counts.len() as f64;
-        let se = (counts.iter().map(|v| (v - avg).powi(2)).sum::<f64>() / (n * (n - 1.))).sqrt();
-        format!("{:.1} ± {:.1}", avg * 100., se * 100.)
+    let rates = |lo, hi| {
+        let (avg, se) = estimate(&projected_counts(runs, lo, hi));
+        format!("{avg:.1} ± {se:.1}")
     };
     println!(
         "  Projected {label} N={} | 30–6000 Me sin i | 2–8 AU {} | 8–32 AU {} planets/100 stars (one sample SE)",
@@ -739,7 +740,64 @@ fn report_projected_occurrence(label: &str, runs: &[RunSummary]) {
     );
 }
 
+// California Legacy Survey II (Fulton et al. 2021). Give both orbital
+// bands equal fractional weight. This descriptive score is not a likelihood.
+fn score(runs: &[RunSummary]) -> f64 {
+    [(2., 8., 14.1), (8., 32., 8.9)]
+        .into_iter()
+        .map(|(lo, hi, target)| (mean(&projected_counts(runs, lo, hi)) / target - 1.).powi(2))
+        .sum()
+}
+
+fn calibrate() {
+    let batch = |first, n, scale| {
+        let jobs = (first..first + n)
+            .map(|seed| (discovery_system(seed, scale), 45., 2.))
+            .collect();
+        let runs = run_parallel("Calibration", jobs);
+        report_projected_occurrence(&format!("disk ×{scale:.2}"), &runs);
+        println!("  Fractional squared error {:.4}", score(&runs));
+        runs
+    };
+    // Select one scale on common random numbers before exposing any holdout outcomes.
+    let mut best = (f64::INFINITY, 1.);
+    for scale in [1., 0.85, 0.70, 0.55, 0.40] {
+        let runs = batch(30_000_000, 120_u64, scale);
+        let loss = score(&runs);
+        if loss < best.0 {
+            best = (loss, scale);
+        }
+    }
+    println!(
+        "Selected multiplier {:.2}. Independent seeds follow.",
+        best.1
+    );
+    let baseline = batch(60_000_000, 180, 1.);
+    let fitted = batch(60_000_000, 180, best.1);
+    for (lo, hi) in [(2., 8.), (8., 32.)] {
+        let delta: Vec<_> = projected_counts(&fitted, lo, hi)
+            .into_iter()
+            .zip(projected_counts(&baseline, lo, hi))
+            .map(|(a, b)| a - b)
+            .collect();
+        let (avg, se) = estimate(&delta);
+        println!("Paired change at {lo}–{hi} AU: {avg:.1} ± {se:.1} per 100 stars");
+    }
+    for (label, mdwarf) in [("FGK", false), ("M dwarf", true)] {
+        let subset: Vec<_> = fitted
+            .iter()
+            .filter(|run| (run.star_mass < 0.6) == mdwarf)
+            .cloned()
+            .collect();
+        report_projected_occurrence(label, &subset);
+    }
+}
+
 fn main() {
+    if std::env::args().any(|a| a == "--calibrate") {
+        calibrate();
+        return;
+    }
     let t0 = Instant::now();
     let probe_mode = std::env::args().any(|a| a == "--probe");
     let timeline_only = std::env::args().any(|a| a == "--timeline");
@@ -876,28 +934,7 @@ fn main() {
     let mut jobs_exp2 = Vec::with_capacity(n_pop);
     for i in 0..n_pop {
         let is_mdwarf = i >= n_fgk;
-        let star_mass = if is_mdwarf {
-            (0.20 + 0.35 * rng.random::<f64>()).clamp(0.20, 0.55)
-        } else {
-            (1.0 + 0.16 * rand_normal(&mut rng)).clamp(0.70, 1.35)
-        };
-        let feh = (0.22 * rand_normal(&mut rng)).clamp(-0.60, 0.48);
-        let metallicity = 10.0_f64.powf(feh).clamp(0.25, 3.0);
-        let disk_mmsn = (10.0_f64.powf(0.26 * rand_normal(&mut rng))).clamp(0.35, 3.0);
-        // Mamajek (2009) / Ribas et al. (2015): median disk lifetime ~3.2 Myr, range 1.5-8.5 Myr
-        let disk_lifetime = (3.2 * (0.42 * rand_normal(&mut rng)).exp()).clamp(1.5, 8.5);
-        let alpha_visc = 10.0_f64.powf(-3.65 + 0.65 * rng.random::<f64>());
-        let cfg = SimConfig {
-            scenario: ScenarioId::SolarAnalog,
-            star_mass_solar: star_mass,
-            disk_mass_mmsn: disk_mmsn,
-            metallicity,
-            disk_lifetime_myr: disk_lifetime,
-            migration_strength: 1.0,
-            alpha_visc,
-            seed: 9_000_000 + (i as u64) * 104_729,
-            ..SimConfig::default()
-        };
+        let cfg = sample_system(&mut rng, is_mdwarf, 9_000_000 + (i as u64) * 104_729, 1.);
         jobs_exp2.push((cfg, exp2_myr, 2.0));
     }
 

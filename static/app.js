@@ -2908,6 +2908,276 @@ function setupInfoButtons(panelCtrl) {
   };
 }
 
+function createBalance(app, dirty, signal) {
+  const panel = document.getElementById('light-heat');
+  const albedo = document.getElementById('albedo');
+  const emissivity = document.getElementById('emissivity');
+  panel.addEventListener('toggle', dirty, { signal });
+  panel.addEventListener('input', dirty, { signal });
+  document.getElementById('energy-reset').addEventListener('click', () => {
+    albedo.value = albedo.defaultValue;
+    emissivity.value = emissivity.defaultValue;
+    dirty();
+  }, { signal });
+  const watts = (v) => `${Number(v.toPrecision(3)).toLocaleString('en', { maximumSignificantDigits: 3 })} W/m²`;
+  return (selected) => {
+    if (!selected) panel.open = false;
+    if (!panel.open) return;
+    const b = JSON.parse(app.balance_json(albedo.value / 100, emissivity.value / 100));
+    if (!b) return;
+    for (const slider of [albedo, emissivity]) {
+      document.getElementById(`${slider.id}-value`).textContent = `${slider.value}%`;
+      slider.setAttribute('aria-valuetext', `${slider.value}%`);
+    }
+    document.getElementById('flux-now').textContent = watts(b.incident_w_m2);
+    document.getElementById('flux-mean').textContent = watts(b.absorbed_w_m2);
+    const bare = Math.round(b.equilibrium_k);
+    const layer = Math.round(b.surface_k);
+    document.getElementById('bare-temp').textContent = `${bare} K`;
+    document.getElementById('layer-temp').textContent = `${layer} K`;
+    document.getElementById('energy-effect').textContent = layer > bare
+      ? `The layer raises the estimate by ${layer - bare} K.` : 'Both estimates agree to the nearest kelvin.';
+  };
+}
+
+function drawSystemMap(canvas, systems) {
+  const w = canvas.clientWidth;
+  if (!w) return;
+  const h = 20 + systems.length * 44;
+  const ratio = Math.min(2, window.devicePixelRatio || 1);
+  const width = Math.round(w * ratio);
+  const height = Math.round(h * ratio);
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.style.height = `${h}px`;
+    canvas.width = width;
+    canvas.height = height;
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const all = systems.flatMap(s => s.planets);
+  const lo = Math.min(-1, Math.floor(Math.log10(Math.min(0.1, ...all.map(b => b.semi_major_axis_au)))));
+  const hi = Math.max(2, Math.ceil(Math.log10(Math.max(100, ...all.map(b => b.semi_major_axis_au)))));
+  const x = au => 55 + (w - 74) * (Math.log10(au) - lo) / (hi - lo);
+  ctx.textAlign = 'center';
+  ctx.font = '10px system-ui';
+  for (let e = lo; e <= hi; e++) {
+    const px = x(10 ** e);
+    ctx.fillStyle = '#b1bfd2';
+    ctx.fillText(String(Number((10 ** e).toPrecision(2))), px, h - 4);
+    ctx.fillStyle = '#b8d6ff24';
+    ctx.fillRect(px, 1, 1, h - 20);
+  }
+  ctx.textAlign = 'left';
+  systems.forEach(({ planets, tel, label, color }, i) => {
+    const y = 22 + i * 44;
+    ctx.fillStyle = color;
+    ctx.fillText(label, 1, y + 3);
+    ctx.fillStyle = '#b8d6ff30';
+    ctx.fillRect(47, y, w - 54, 1);
+    const hzLeft = Math.max(46, x(tel.hz_inner_au));
+    ctx.fillStyle = '#6ee7b728';
+    ctx.fillRect(hzLeft, y - 17, Math.max(0, x(tel.hz_outer_au) - hzLeft), 34);
+    for (const b of planets) {
+      const radius = 3 + 2.55 * Math.log10(1 + b.mass_me);
+      const px = x(b.semi_major_axis_au);
+      const globe = ctx.createRadialGradient(px - radius * 0.35, y - radius * 0.35, 0, px, y, radius);
+      globe.addColorStop(0, '#fff');
+      globe.addColorStop(0.45, color);
+      globe.addColorStop(1, '#17243d');
+      ctx.fillStyle = globe;
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.arc(px, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  });
+  canvas.setAttribute('aria-label', systems.map(s =>
+    `${s.label} · ${s.planets.length} planets. ${s.planets.map(b => formatAuLabel(b.semi_major_axis_au)).join(', ')}`
+  ).join('. '));
+}
+
+function createSystemLab(app, actions, signal) {
+  const byId = id => document.getElementById(id);
+  const lab = byId('system-lab');
+  const targets = byId('discovery-targets');
+  const trialZ = byId('trial-z');
+  const trialButton = byId('run-trial');
+  const pinButton = byId('pin-system');
+  const status = byId('compare-status');
+  let comparing = false;
+  let reference = null;
+  let trial = null;
+  let intervention = false;
+  let result = null;
+  const snapshot = (tel, pinned) => {
+    const planets = tel.chart_bodies.filter(b => !b.is_rogue && b.mass_me >= 0.12);
+    return {
+      tel, planets, cfg: JSON.parse(app.config_json()), intervention,
+      label: pinned ? 'Pinned' : 'Current',
+      color: pinned ? '#ffc97a' : '#80e2d9',
+    };
+  };
+  const rows = [
+    ['Seed', s => s.tel.seed_str],
+    ['Age', s => `${s.tel.age_myr.toFixed(3)} Myr`],
+    ['Host mass', s => `${s.tel.host_mass_solar.toFixed(2)} M☉`],
+    ['Initial disk', s => `${s.cfg.disk_mass_mmsn.toFixed(2)}×`],
+    ['Metallicity', s => `${s.cfg.metallicity.toFixed(2)} Z☉`],
+    ['Planets', s => s.planets.length],
+    ['Gas giants', s => s.tel.gas_giant_count],
+    ['Planet mass', s => `${Number(s.planets.reduce((m, p) => m + p.mass_me, 0).toPrecision(4))} M⊕`],
+    ['Impacts', s => s.tel.total_impacts],
+  ];
+  const readouts = rows.map(([title, value]) => {
+    const row = byId('compare-rows').insertRow();
+    const heading = document.createElement('th');
+    heading.scope = 'row';
+    heading.textContent = title;
+    row.append(heading);
+    const a = row.insertCell();
+    const b = row.insertCell();
+    return current => {
+      a.textContent = value(reference);
+      b.textContent = value(current);
+    };
+  });
+  const on = (id, click) => byId(id).addEventListener('click', click, { signal });
+  const targetRules = [
+    ['Largest mass', b => b.mass_me, b => formatMass(b.mass_me, b.mass_mj)],
+    ['Largest orbital shift', b => Math.abs(b.semi_major_axis_au - b.birth_a_au),
+      b => `${formatAuLabel(b.birth_a_au)} → ${formatAuLabel(b.semi_major_axis_au)}`],
+    ['Most volatiles by fraction', b => b.water_pct, b => `${b.water_pct.toFixed(1)}% by mass`],
+  ];
+  const choices = targetRules.map(([label, metric, describe]) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    const title = document.createElement('span');
+    const text = document.createElement('strong');
+    title.textContent = label;
+    button.append(title, text);
+    targets.append(button);
+    button.addEventListener('click', () => {
+      const id = Number(button.dataset.body);
+      if (!JSON.parse(app.telemetry_json()).chart_bodies.some(b => b.id === id)) {
+        actions.dirty();
+        return;
+      }
+      lab.hidePopover();
+      actions.focus(id);
+    }, { signal });
+    return bodies => {
+      const b = bodies.reduce((top, item) => metric(item) > metric(top) ? item : top);
+      button.dataset.body = b.id;
+      text.textContent = `${b.label} · ${describe(b)} ↗`;
+    };
+  });
+
+  function update(tel) {
+    if (!lab.matches(':popover-open')) return;
+    const current = snapshot(tel, false);
+    const paired = comparing && reference;
+    const { planets } = current;
+    byId('lab-caption').textContent = `${tel.scenario_label} · ${formatAge(tel.age_myr)} · ${planets.length} ${planets.length === 1 ? 'planet' : 'planets'}`;
+    drawSystemMap(byId('lab-map'), paired ? [reference, current] : [current]);
+    if (!comparing) {
+      const bodies = planets.length ? planets : tel.chart_bodies.filter(b => !b.is_rogue);
+      byId('discover-caption').textContent = planets.length ? 'Choose a planet to follow' :
+        bodies.length ? 'No planets yet. Follow a growing embryo.' : 'Waiting for the first embryos to grow…';
+      targets.hidden = !bodies.length;
+      if (bodies.length) choices.forEach(show => show(bodies));
+      return;
+    }
+    byId('compare-prompt').hidden = Boolean(reference);
+    byId('compare-data').hidden = !reference;
+    byId('trial-controls').hidden = !reference;
+    byId('clear-reference').hidden = !reference;
+    pinButton.textContent = reference ? 'Replace pin' : 'Pin current system';
+    pinButton.disabled = Boolean(trial) || tel.age_myr <= 0;
+    trialButton.textContent = trial ? 'Stop' : 'Run to age';
+    trialZ.disabled = Boolean(trial);
+    if (!reference) {
+      status.textContent = '';
+      return;
+    }
+    readouts.forEach(show => show(current));
+    const different = Math.abs(reference.tel.age_myr - tel.age_myr) > 0.00062;
+    if (result && (!app.is_paused() || (result.reached && different))) result = null;
+    let message = trial ? `${app.is_paused() ? 'Paused on the way to' : 'Running to'} ${formatAge(reference.tel.age_myr)}…` :
+      result?.label || (different ? 'Ages differ. Run to age starts from the pinned seed.' : 'Ages match within one model step.');
+    if (reference.intervention || current.intervention) message += ' Manual encounters are excluded from replays.';
+    if (status.textContent !== message) status.textContent = message;
+  }
+
+  function show(compare) {
+    comparing = compare;
+    byId('lab-discover').setAttribute('aria-pressed', String(!compare));
+    byId('lab-compare').setAttribute('aria-pressed', String(compare));
+    byId('compare-view').hidden = !compare;
+    byId('discover-view').hidden = compare;
+    if (!lab.matches(':popover-open')) {
+      actions.collapse();
+      lab.showPopover();
+    }
+    update(JSON.parse(app.telemetry_json()));
+  }
+  for (const name of ['open-discover', 'lab-discover']) on(name, () => show(false));
+  for (const name of ['open-compare', 'lab-compare']) on(name, () => show(true));
+  on('draw-disk', () => {
+    lab.hidePopover();
+    actions.draw();
+  });
+  on('pin-system', () => {
+    reference = snapshot(JSON.parse(app.pin_reference()), true);
+    result = null;
+    trialZ.value = reference.cfg.metallicity < 1 ? '1.5' : '0.5';
+    actions.dirty();
+  });
+  function finish(label = '', reached = false) {
+    if (trial && app.speed() === 10) actions.speed(trial.speed);
+    trial = null;
+    result = label ? { label, reached } : null;
+    actions.syncPlay();
+    actions.dirty();
+  }
+  on('clear-reference', () => {
+    reference = null;
+    app.clear_reference();
+    finish();
+  });
+  on('run-trial', () => {
+    if (trial) {
+      app.cancel_comparison();
+      app.set_paused(true);
+      finish('Stopped at the current age.');
+      return;
+    }
+    const z = trialZ.value === 'same' ? reference.cfg.metallicity : Number(trialZ.value);
+    actions.release();
+    const config = app.run_comparison(z);
+    if (!config) return;
+    actions.replay(config, reference.tel.scenario);
+    intervention = false;
+    trial = { speed: app.speed() };
+    actions.speed(10);
+    actions.syncPlay();
+    actions.dirty();
+  });
+  return {
+    open: () => show(Boolean(reference)), update,
+    isOpen: () => lab.matches(':popover-open'),
+    reset() { intervention = false; finish(); },
+    encounter() { intervention = true; },
+    afterFrame() {
+      if (trial && !app.matching_age()) {
+        finish('Reached the pinned age within one model step.', true);
+        if (!lab.matches(':popover-open')) actions.toast('Comparison ready · D to review');
+      }
+    },
+  };
+}
+
 function createFormationHistory(app, dirty, signal) {
   const panel = document.getElementById('formation-history');
   const events = document.getElementById('history-events');
@@ -3649,6 +3919,7 @@ async function boot() {
       const qZ = parseNum('z');
       const qLt = parseNum('lt');
       const qMig = parseNum('mig');
+      const qAlpha = parseNum('alpha');
       const hasCustomPhysics =
         qArch !== null ||
         qM !== null ||
@@ -3660,6 +3931,7 @@ async function boot() {
         qD !== null ||
         qZ !== null ||
         qLt !== null ||
+        qAlpha !== null ||
         qMig !== null;
 
       if (qScenario || qSeed || hasCustomPhysics) {
@@ -3681,6 +3953,7 @@ async function boot() {
           if (qZ !== null) app.set_metallicity(qZ);
           if (qLt !== null) app.set_disk_lifetime(qLt);
           if (qMig !== null) app.set_migration_strength(qMig);
+          if (qAlpha !== null) app.set_viscosity(qAlpha);
           cfgJson = app.apply_config_keep_seed();
         }
         syncConfigSliders(cfgJson);
@@ -3721,11 +3994,47 @@ async function boot() {
     };
     setSpeedUi(DEFAULT_SPEED);
 
+    const drawDisk = () => {
+      const seed = String(crypto.getRandomValues(new Uint32Array(1))[0]);
+      restoreFollowSpeed();
+      const config = app.load_scenario_with_seed('discovery', seed);
+      lab.reset();
+      scenarioSelect.value = 'discovery';
+      captureScenarioBase(config);
+      syncConfigSliders(config);
+      viewSelect.value = 'oblique';
+      syncAutopilotUi();
+      app.set_paused(false);
+      syncPlayPauseUi();
+      panelCtrl.collapse();
+      toast(`New disk · ${scenarioBaseCfg.star_mass_solar.toFixed(2)} M☉ · Seed ${seed}`);
+    };
+
+    const lab = createSystemLab(app, {
+      toast, dirty: markTelemetryDirty, collapse: panelCtrl.collapse, draw: drawDisk,
+      focus: focusBodyById, speed: setSpeedUi, syncPlay: syncPlayPauseUi,
+      release: restoreFollowSpeed,
+      replay: (config, scenario) => {
+        scenarioSelect.value = scenario;
+        // The pinned seed can come from another preset. Include every setting
+        // in subsequent links until another preset establishes a fresh baseline.
+        scenarioBaseCfg = {};
+        syncConfigSliders(config);
+        viewSelect.value = ['compact-super-earths', 'trappist-resonant'].includes(scenario) ? 'inner' : 'oblique';
+        syncAutopilotUi();
+      },
+    }, signal);
+
     // Scenario & Restart
     scenarioSelect.addEventListener('change', () => {
       try {
+        if (scenarioSelect.value === 'discovery') {
+          drawDisk();
+          return;
+        }
         restoreFollowSpeed();
         const cfgJson = app.set_scenario(scenarioSelect.value);
+        lab.reset();
         captureScenarioBase(cfgJson);
         syncConfigSliders(cfgJson);
         viewSelect.value =
@@ -3745,6 +4054,7 @@ async function boot() {
     const triggerRestart = (label = 'New seed started') => {
       restoreFollowSpeed();
       app.restart();
+      lab.reset();
       syncConfigSliders(app.config_json());
       syncAutopilotUi();
       markTelemetryDirty();
@@ -3754,6 +4064,7 @@ async function boot() {
     const triggerApplyKeepSeed = () => {
       restoreFollowSpeed();
       const cfgJson = app.apply_config_keep_seed();
+      lab.reset();
       syncConfigSliders(cfgJson);
       syncAutopilotUi();
       markTelemetryDirty();
@@ -4030,6 +4341,7 @@ async function boot() {
       }
       const rogueId = app.inject_rogue_planet();
       activeRogueId = rogueId;
+      if (rogueId) lab.encounter();
       panelCtrl.collapse();
       syncAutopilotUi();
       markTelemetryDirty();
@@ -4043,7 +4355,10 @@ async function boot() {
         syncPlayPauseUi();
       }
       const launched = app.trigger_star_flyby();
-      if (launched) restoreFollowSpeed();
+      if (launched) {
+        lab.encounter();
+        restoreFollowSpeed();
+      }
       panelCtrl.collapse();
       syncAutopilotUi();
       markTelemetryDirty();
@@ -4087,7 +4402,7 @@ async function boot() {
     shareSeedBtn?.addEventListener('click', async () => {
       if (halted || !app) return;
       const u = new URL(window.location.href);
-      for (const k of ['arch', 'm', 'mb', 'sep', 'be', 'mc', 'osep', 'd', 'z', 'lt', 'mig']) {
+      for (const k of ['arch', 'm', 'mb', 'sep', 'be', 'mc', 'osep', 'd', 'z', 'lt', 'mig', 'alpha']) {
         u.searchParams.delete(k);
       }
       u.searchParams.set('scenario', scenarioSelect.value);
@@ -4104,6 +4419,7 @@ async function boot() {
           z: 'metallicity',
           lt: 'disk_lifetime_myr',
           mig: 'migration_strength',
+          alpha: 'alpha_visc',
         };
         if (cur.star_architecture !== 'single') {
           params.mb = 'companion_mass_solar';
@@ -4115,7 +4431,9 @@ async function boot() {
           params.osep = 'outer_star_sep_au';
         }
         for (const [key, field] of Object.entries(params)) {
-          if (cur[field] !== base[field]) u.searchParams.set(key, String(cur[field]));
+          if (cur.scenario === 'discovery' || cur[field] !== base[field]) {
+            u.searchParams.set(key, String(cur[field]));
+          }
         }
       } catch {
         // fallback to scenario + seed only
@@ -4358,7 +4676,8 @@ async function boot() {
         if (key === 'c' || e.key === ',') {
           e.preventDefault();
           panelCtrl.toggleFromKeyboard();
-        } else if (key === '1') applyViewPreset('oblique');
+        } else if (key === 'd') lab.open();
+        else if (key === '1') applyViewPreset('oblique');
         else if (key === '2') applyViewPreset('top');
         else if (key === '3') applyViewPreset('inner');
         else if (key === '4') applyViewPreset('edge');
@@ -4460,6 +4779,7 @@ async function boot() {
     });
 
     const updateHistory = createFormationHistory(app, markTelemetryDirty, signal);
+    const updateBalance = createBalance(app, markTelemetryDirty, signal);
     const updateBudget = createBudgetReadings(app, markTelemetryDirty, signal);
     const hzRange = (inner, outer) => `${inner.toFixed(2)}–${outer.toFixed(2)} AU`;
     let lastInspectedId = null;
@@ -4477,6 +4797,8 @@ async function boot() {
     const updateTelemetryUi = () => {
       const tel = JSON.parse(app.telemetry_json());
       updateBudget();
+      lab.update(tel);
+      updateBalance(tel.selected_body);
       document.getElementById('hz-mature').textContent = hzRange(tel.hz_inner_au, tel.hz_outer_au);
       document.getElementById('hz-current').textContent = hzRange(...tel.current_flux_au);
       const dotColor = EPOCH_COLORS[tel.epoch] || '#ffc97a';
@@ -4646,9 +4968,19 @@ async function boot() {
                 inspMoons3dBtn.hidden = true;
               }
             }
-            inspMoonsList.textContent = moons
-              .map((m) => `${sel.label} ${m.name_suffix} (${formatMoonComp(m.composition)})`)
-              .join(' · ');
+            if (inspMoonsList.childElementCount !== moons.length) {
+              inspMoonsList.replaceChildren(...moons.map(() => {
+                const row = document.createElement('div');
+                row.append(document.createElement('span'), document.createElement('span'), document.createElement('span'));
+                return row;
+              }));
+            }
+            moons.forEach((moon, i) => {
+              const cells = inspMoonsList.children[i].children;
+              cells[0].textContent = `${moon.name_suffix} · ${formatMoonComp(moon.composition)}`;
+              cells[1].textContent = `${moon.orbit_rp.toFixed(1)} Rₚ`;
+              cells[2].textContent = moon.period_days > 0 ? `${Number(moon.period_days.toPrecision(3))} d` : '—';
+            });
           } else {
             inspMoonsWrap.hidden = true;
           }
@@ -4697,6 +5029,7 @@ async function boot() {
           return;
         }
         app.frame(dtSec);
+        lab.afterFrame();
       } catch (err) {
         console.error('Accreto frame error:', err);
         haltSession(
@@ -4756,6 +5089,7 @@ async function boot() {
       }
 
       const anyHudVisible =
+        lab.isOpen() ||
         panelCtrl.isOpen() ||
         !chartCard.hidden ||
         !inspectorCard.hidden ||

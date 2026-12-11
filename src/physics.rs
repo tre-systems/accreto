@@ -145,6 +145,11 @@ pub struct Moon {
     pub name_suffix: &'static str,
     pub radius_re: f64,
     pub orbit_rp: f64,
+    pub period_days: f64,
+    #[serde(skip)]
+    pub(crate) free_orbit_au: Option<f64>,
+    #[serde(skip)]
+    pub(crate) phase: f64,
     pub origin: MoonOrigin,
     pub composition: MoonComposition,
     pub seed: f32,
@@ -1720,8 +1725,29 @@ impl Simulation {
         self.pending_sec * ORBIT_YR_PER_SEC * CODE_TIME_PER_YEAR
     }
 
+    /// Satellite phases are integrated once per complete disk step.
+    pub(crate) fn moon_interpolation_years(&self) -> f64 {
+        let partial = if self.parts_left == 0 {
+            0.
+        } else {
+            self.tick_sec * (1. - self.parts_left as f64 / self.tick_parts as f64)
+        };
+        (partial + self.pending_sec) * ORBIT_YR_PER_SEC
+    }
+
     /// Returns the time accepted by both clocks, including fractional display motion.
     pub fn step(&mut self, real_dt_sec: f64, speed_mult: f64) -> (f64, f64) {
+        self.step_until(real_dt_sec, speed_mult, f64::INFINITY)
+    }
+
+    /// End an age-matched experiment on the first physical substep at or
+    /// beyond the reference age. Never shorten an integration step to fit.
+    pub(crate) fn step_until(
+        &mut self,
+        real_dt_sec: f64,
+        speed_mult: f64,
+        stop_myr: f64,
+    ) -> (f64, f64) {
         let dt_real = real_dt_sec.clamp(0.0, 0.05);
         if dt_real <= 0.0 || speed_mult <= 0.0 {
             return (0.0, 0.0);
@@ -1732,7 +1758,7 @@ impl Simulation {
         self.pending_sec += requested;
         let mut substeps = 0_usize;
         // Bound work on compact systems. Slow both clocks together under load.
-        while self.pending_sec > 1e-12 && substeps < 240 {
+        while self.pending_sec > 1e-12 && substeps < 240 && self.age_myr + 1e-10 < stop_myr {
             if self.parts_left == 0 {
                 self.tick_parts = self.orbital_subdivisions(m_star);
                 self.parts_left = self.tick_parts;
@@ -1746,7 +1772,7 @@ impl Simulation {
             self.advance_orbit(h, m_star);
             substeps += 1;
         }
-        let accepted = if substeps == 240 {
+        let accepted = if substeps == 240 || self.age_myr + 1e-10 >= stop_myr {
             requested - std::mem::take(&mut self.pending_sec)
         } else {
             requested
@@ -1878,6 +1904,12 @@ impl Simulation {
             b.periapsis_rad = el.periapsis_rad;
             b.true_anomaly_rad = el.true_anomaly_rad;
             b.age_myr_cache = self.age_myr;
+            b.evolve_moons(
+                m_star,
+                self.gas_fraction,
+                self.tick_sec * MYR_PER_SEC,
+                self.tick_sec * ORBIT_YR_PER_SEC,
+            );
             b.sample_history(self.age_myr, self.snow_line);
             if el.bound {
                 b.min_a_au = b.min_a_au.min(el.semi_major_axis_au);
@@ -2764,16 +2796,6 @@ impl Simulation {
             };
             self.bodies[idx].eq_temp_k = t_eq_body;
 
-            // Per-moon Domingos (2006) / Barnes & O'Brien (2002) Hill stability enforcement (a_moon <= 0.48 R_H(q_peri))
-            if !self.bodies[idx].moons.is_empty() {
-                let b = &mut self.bodies[idx];
-                let q_peri = b.semi_major_axis_au.min(r) * (1.0 - b.eccentricity.min(0.85));
-                let rh_peri = hill_radius_au(q_peri.max(0.012), b.total_mass_me(), m_star);
-                let r_p_au = (b.physical_radius_earth() * EARTH_RADIUS_IN_AU).max(1e-7);
-                let max_rp = 0.48 * rh_peri / r_p_au;
-                b.moons.retain(|m| m.orbit_rp <= max_rp && max_rp >= 2.8);
-            }
-
             // 3. CONTINUOUS OWEN & WU (2017) XUV PHOTOEVAPORATION (Fulton Valley + Hot Neptunian Desert + Cometary Tails!)
             // Accurate PMS saturated XUV L_XUV/L_bol ~ 10^-3 across FGK and ultra-cool M-dwarfs (Luger & Barnes 2015)
             self.bodies[idx].xuv_tail_strength = 0.0;
@@ -3339,6 +3361,9 @@ impl Simulation {
                     name_suffix: "I",
                     radius_re: m_rad,
                     orbit_rp: clamped_orb,
+                    free_orbit_au: Some(clamped_orb * r_host * EARTH_RADIUS_IN_AU),
+                    phase: f64::from(m_seed) * 2. * PI,
+                    period_days: 0.,
                     origin: MoonOrigin::ImpactForged,
                     composition: if is_icy {
                         MoonComposition::Icy
@@ -3512,7 +3537,7 @@ impl Simulation {
         }
     }
 
-    fn sort_and_label_moons(moons: &mut [Moon]) {
+    pub(crate) fn sort_and_label_moons(moons: &mut [Moon]) {
         const SUFFIXES: [&str; 4] = ["I", "II", "III", "IV"];
         moons.sort_by(|a, b| a.orbit_rp.total_cmp(&b.orbit_rp));
         for (i, m) in moons.iter_mut().enumerate() {
@@ -3520,8 +3545,8 @@ impl Simulation {
         }
     }
 
-    /// Canup & Ward (2006) circumplanetary-disk regular moon formation (~10^-4 host mass budget).
-    /// Spawns & evolves up to 4 Hill-stable major moons (reviving Volcanic Io & HazyTitan as giants grow!).
+    /// Heuristic circumplanetary-disk formation inspired by Canup & Ward (2006).
+    /// Assign up to four regular moons, subject to subsequent orbit checks.
     fn maybe_spawn_cpd_moons(b: &mut Body, t_mid: f64, m_star: f64) {
         const THRESHOLDS: [f64; 4] = [14.0, 48.0, 130.0, 250.0];
         const ORBITS_RP: [f64; 4] = [5.8, 10.2, 16.8, 27.5];
@@ -3536,7 +3561,7 @@ impl Simulation {
         }
 
         let target_count = THRESHOLDS.iter().filter(|&&th| m >= th).count().min(4);
-        // Canup & Ward 10^-4 host mass scaling -> R_moon ~ (1e-4 * M_host)^(1/3)
+        // Illustrative radius law. The moon mass scale grows with host mass.
         let cw_r = (0.11 + 0.27 * (m / 318.0).clamp(0.04, 2.5).cbrt()).clamp(0.11, 0.42);
         let mut changed = false;
         while b.moons.len() < target_count {
@@ -3556,6 +3581,9 @@ impl Simulation {
                 name_suffix: "I",
                 radius_re: (cw_r * (0.82 + 0.36 * seed as f64)).clamp(0.11, 0.44),
                 orbit_rp,
+                free_orbit_au: None,
+                phase: f64::from(seed) * 2. * PI,
+                period_days: 0.,
                 origin: MoonOrigin::CircumplanetaryDisk,
                 composition: comp,
                 seed,
@@ -3566,7 +3594,7 @@ impl Simulation {
             Self::sort_and_label_moons(&mut b.moons);
         }
         // Evolve existing CPD moons as host giant grows into Jupiter / Saturn regimes:
-        // - Massive Jupiter-class (>= 120 Me) with >= 2 moons: Laplace resonance tides melt Moon I into Volcanic Io!
+        // Appearance rules only. No moon-moon resonance or tidal heating is solved.
         // - Cold Saturn/Jupiter-class (55-220 Me, T < 145 K): thick N2/CH4 atmosphere turns outer Moon II into HazyTitan!
         if b.moons.len() >= 2 && m >= 120.0 && b.moons[0].origin == MoonOrigin::CircumplanetaryDisk
         {
@@ -4573,6 +4601,35 @@ mod tests {
     }
 
     #[test]
+    fn comparison_stops_at_the_reference_substep_without_carrying_extra_time() {
+        let mut original = Simulation::new(SimConfig::default());
+        for _ in 0..50 {
+            original.step(0.031, 0.87);
+        }
+        let mut replay = Simulation::new(SimConfig::default());
+        for _ in 0..400 {
+            replay.step_until(0.05, 10., original.age_myr);
+            if replay.age_myr + 1e-10 >= original.age_myr {
+                break;
+            }
+        }
+        assert_eq!(replay.age_myr, original.age_myr);
+        assert_eq!(replay.bodies[0].pos, original.bodies[0].pos);
+        assert_eq!(replay.pending_sec, 0.);
+        let mut changed = Simulation::new(SimConfig {
+            metallicity: 0.5,
+            ..SimConfig::default()
+        });
+        for _ in 0..400 {
+            changed.step_until(0.05, 10., original.age_myr);
+            if changed.age_myr + 1e-10 >= original.age_myr {
+                break;
+            }
+        }
+        assert!((changed.age_myr - original.age_myr).abs() <= TICK_SEC * MYR_PER_SEC / 3. + 1e-10);
+    }
+
+    #[test]
     fn step_budget_slows_both_clocks_without_changing_the_orbit() {
         let mut cfg = SimConfig::for_scenario(ScenarioId::Circumbinary);
         cfg.binary_sep_au = 0.15;
@@ -5015,6 +5072,7 @@ mod tests {
         sim.bodies[0].pos = DVec3::new(0.14, 0.0, 0.0);
         sim.bodies[0].semi_major_axis_au = 0.14;
         sim.apply_accretion_photoevap_thermal(0.05);
+        sim.bodies[0].evolve_moons(1., sim.gas_fraction, 0.05, 0.);
         let r_p_au = sim.bodies[0].physical_radius_earth() * EARTH_RADIUS_IN_AU;
         let rh = hill_radius_au(0.14 * 0.97, sim.bodies[0].total_mass_me(), 1.0);
         for m in &sim.bodies[0].moons {
