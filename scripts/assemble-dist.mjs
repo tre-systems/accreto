@@ -108,6 +108,17 @@ if (existsSync(articleCssRawPath)) {
   }
 }
 
+// 3b. Emit exact-filename immutable cache rules in dist/_headers (never wildcards!)
+// Prevents an older Worker deployment from stamping `immutable` onto a transient 404 during rollout.
+const headersPath = join(outDir, '_headers');
+if (existsSync(headersPath)) {
+  const immutableRules = [appName, cssName, articleCssName, `pkg/${glueName}`, `pkg/${wasmName}`]
+    .map((rel) => `/${rel}\n  Cache-Control: public, max-age=31536000, immutable`)
+    .join('\n\n');
+  const existingHeaders = readFileSync(headersPath, 'utf8').trimEnd();
+  writeFileSync(headersPath, `${existingHeaders}\n\n${immutableRules}\n`, 'utf8');
+}
+
 // 4. Verify all required production files exist
 const required = [
   '_headers',
