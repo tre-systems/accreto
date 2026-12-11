@@ -1,7 +1,8 @@
 // HDR post-processing pipeline:
 // 1. Half-res volumetric nebula premultiplied upsample onto HDR scene (`fs_nebula_upsample`)
-// 2. 4-tap Karis-averaged box downsample & high-threshold bright-pass (`fs_bright`) — zero fireflies!
-// 3. Separable 5-tap bilinear-folded Gaussian blur (`fs_blur_h`, `fs_blur_v`) across 3 progressive mip scales (1/2, 1/4, 1/8)
+// 2. 5-tap Karis-averaged soft bright-pass (`fs_bright`) — smooth tight core + zero fireflies in 1 pass!
+// 3. Soft 9-tap tent downsample (`fs_downsample`) + separable 5-tap Gaussian blur (`fs_blur_h`, `fs_blur_v`)
+//    at 1/4 res (5 total bloom passes vs 9, cutting iPad TBDR tile traffic ~65%!)
 // 4. Multi-scale bloom combine + color-preserving AgX Punchy filmic tonemapping + IGN dithering (`fs_composite`)
 
 struct PostParams {
@@ -50,21 +51,23 @@ fn karis_weight(c: vec3<f32>) -> f32 {
     return 1.0 / (1.0 + luma(max(c, vec3<f32>(0.0))));
 }
 
-// 4-tap Karis-averaged box downsample + clean high bright-pass threshold (1.05, knee 0.32)
-// Only genuine luminous cores (star, sublimation rim, magma, impacts, dense particle streams) bloom!
+// 5-tap Karis-averaged soft bright-pass (Full -> 1/2): smooths tight star glints in a single pass
+// without needing separate 1/2-res H/V Gaussian ping-pong passes!
 @fragment
 fn fs_bright(in: VsOut) -> @location(0) vec4<f32> {
-    let d = vec2<f32>(post.params.x, post.params.y) * 0.5;
+    let d = vec2<f32>(post.params.x, post.params.y);
+    let cc = textureSample(tex_in, samp, in.uv).rgb;
     let c0 = textureSample(tex_in, samp, in.uv + vec2<f32>(-d.x, -d.y)).rgb;
     let c1 = textureSample(tex_in, samp, in.uv + vec2<f32>(d.x, -d.y)).rgb;
     let c2 = textureSample(tex_in, samp, in.uv + vec2<f32>(-d.x, d.y)).rgb;
     let c3 = textureSample(tex_in, samp, in.uv + vec2<f32>(d.x, d.y)).rgb;
 
-    let w0 = karis_weight(c0);
-    let w1 = karis_weight(c1);
-    let w2 = karis_weight(c2);
-    let w3 = karis_weight(c3);
-    let c = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3) / max(w0 + w1 + w2 + w3, 1e-4);
+    let wc = karis_weight(cc) * 0.40;
+    let w0 = karis_weight(c0) * 0.15;
+    let w1 = karis_weight(c1) * 0.15;
+    let w2 = karis_weight(c2) * 0.15;
+    let w3 = karis_weight(c3) * 0.15;
+    let c = (cc * wc + c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3) / max(wc + w0 + w1 + w2 + w3, 1e-4);
 
     let y = luma(c);
     let threshold = 1.12;
@@ -74,15 +77,24 @@ fn fs_bright(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(c * clamp(contrib, 0.0, 1.5), 1.0);
 }
 
-// Clean 4-tap box downsample between progressive bloom pyramid levels
+// 9-tap Jimenez-style tent downsample-blur (smooth radial kernel with zero box-grid artifacts!)
 @fragment
 fn fs_downsample(in: VsOut) -> @location(0) vec4<f32> {
-    let d = vec2<f32>(post.params.x, post.params.y) * 0.5;
-    let c0 = textureSample(tex_in, samp, in.uv + vec2<f32>(-d.x, -d.y)).rgb;
-    let c1 = textureSample(tex_in, samp, in.uv + vec2<f32>(d.x, -d.y)).rgb;
-    let c2 = textureSample(tex_in, samp, in.uv + vec2<f32>(-d.x, d.y)).rgb;
-    let c3 = textureSample(tex_in, samp, in.uv + vec2<f32>(d.x, d.y)).rgb;
-    return vec4<f32>((c0 + c1 + c2 + c3) * 0.25, 1.0);
+    let d = vec2<f32>(post.params.x, post.params.y);
+    let c = textureSample(tex_in, samp, in.uv).rgb * 0.25;
+    let e = (
+        textureSample(tex_in, samp, in.uv + vec2<f32>(-d.x, 0.0)).rgb
+        + textureSample(tex_in, samp, in.uv + vec2<f32>(d.x, 0.0)).rgb
+        + textureSample(tex_in, samp, in.uv + vec2<f32>(0.0, -d.y)).rgb
+        + textureSample(tex_in, samp, in.uv + vec2<f32>(0.0, d.y)).rgb
+    ) * 0.125;
+    let k = (
+        textureSample(tex_in, samp, in.uv + vec2<f32>(-d.x, -d.y)).rgb
+        + textureSample(tex_in, samp, in.uv + vec2<f32>(d.x, -d.y)).rgb
+        + textureSample(tex_in, samp, in.uv + vec2<f32>(-d.x, d.y)).rgb
+        + textureSample(tex_in, samp, in.uv + vec2<f32>(d.x, d.y)).rgb
+    ) * 0.0625;
+    return vec4<f32>(c + e + k, 1.0);
 }
 
 // Mathematically identical 5-tap bilinear-folded Gaussian blur (44% fewer texture fetches than 9-tap!)
@@ -168,8 +180,8 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
     let b_quarter = textureSample(tex_bloom_quarter, samp, in.uv).rgb;
     let b_eighth = textureSample(tex_bloom_eighth, samp, in.uv).rgb;
 
-    // Multi-scale bloom: tight crisp core + airy optical lens glow, zero muddy veil!
-    let bloom = b_half * 0.48 + b_quarter * 0.34 + b_eighth * 0.18;
+    // Multi-scale bloom: tight crisp core + Gaussian mid-halo + wide airy tent glow, zero muddy veil!
+    let bloom = b_half * 0.34 + b_quarter * 0.44 + b_eighth * 0.22;
     var col = hdr + bloom * post.params.z;
 
     // Gentle deep-space vignette

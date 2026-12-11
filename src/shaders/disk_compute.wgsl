@@ -74,12 +74,13 @@ fn star_acc(pos: vec3<f32>) -> vec3<f32> {
     var acc = -sim.origin_acc_trunc.xyz;
     for (var si = 0u; si < 3u; si = si + 1u) {
         let st = sim.stars[si];
-        if (st.w > 0.0) {
-            let d = st.xyz - pos;
-            let r2 = dot(d, d) + 1.0e-4;
-            let inv_r = inverseSqrt(r2);
-            acc += (st.w * inv_r * inv_r * inv_r) * d;
+        if (st.w <= 0.0) {
+            break;
         }
+        let d = st.xyz - pos;
+        let r2 = dot(d, d) + 1.0e-4;
+        let inv_r = inverseSqrt(r2);
+        acc += (st.w * inv_r * inv_r * inv_r) * d;
     }
     return acc;
 }
@@ -375,11 +376,12 @@ fn main(
     var hit_any_star = false;
     for (var si = 0u; si < 3u; si = si + 1u) {
         let st = sim.stars[si];
-        if (st.w > 0.0) {
-            let ds = pos - st.xyz;
-            if (dot(ds, ds) < 0.045 * 0.045) {
-                hit_any_star = true;
-            }
+        if (st.w <= 0.0) {
+            break;
+        }
+        let ds = pos - st.xyz;
+        if (dot(ds, ds) < 0.045 * 0.045) {
+            hit_any_star = true;
         }
     }
     // Feathered silicate sublimation / circumbinary cavity sink: dust crossing inside vaporizes

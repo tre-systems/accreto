@@ -3,10 +3,10 @@
 // - Exact Beer-Lambert energy-conserving radiative transfer (zero 3.3x fog blowout!)
 // - Henyey-Greenstein Mie forward scattering + self-shadowed JWST/Hubble edge-on dark dust lane
 // - Hue-preserving ALMA blackbody-amber / velvet-sapphire palette (zero chalky white cancellation!)
-// - 48 adaptive raymarch steps + Interleaved Gradient Noise (IGN)
+// - Tight flared-envelope raymarch (28-40 adaptive steps + IGN dither) with 3D vertically stratified
+//   turbulence (eliminates 2D vertical wing curtains and radial moiré!)
 // - Live 1D DiskGrid Sigma_g_eff + crisp pressure-bump dust rings + hoisted spiral wakes
-// - Epoch I infalling warm molecular cocoon & tightly collimated Herbig-Haro plasma jets
-// - Epoch IV inside-out EUV/FUV photoevaporative clearing cavity
+// - Epoch I tightly collimated Herbig-Haro plasma jets & Epoch IV inside-out clearing cavity
 
 struct SceneUniforms {
     view_proj: mat4x4<f32>,
@@ -87,16 +87,11 @@ fn noise2(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-fn fbm2(p_in: vec2<f32>) -> f32 {
-    var p = p_in;
-    var s = 0.0;
-    var a = 0.5;
-    for (var i = 0; i < 3; i = i + 1) {
-        s += a * noise2(p);
-        p = p * 2.07 + vec2<f32>(7.3, 13.1);
-        a *= 0.5;
-    }
-    return s;
+// Fast 2-octave smooth value-noise FBM (8 hashes instead of 12, zero high-frequency moiré aliasing)
+fn fbm2_fast(p_in: vec2<f32>) -> f32 {
+    let n0 = noise2(p_in);
+    let n1 = noise2(p_in * 2.03 + vec2<f32>(7.3, 13.1));
+    return n0 * 0.667 + n1 * 0.333;
 }
 
 fn hg_phase(cos_t: f32, g: f32) -> f32 {
@@ -157,19 +152,39 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var accum = vec3<f32>(0.0);
     var transmittance = 1.0;
 
-    // 1. Raymarch flared 3D protoplanetary disk (48 steps + IGN dither, Beer-Lambert energy conservation!)
+    // 1. Raymarch flared 3D protoplanetary disk inside a tight ray-adaptive vertical envelope!
+    // Concentrates samples inside the actual flared gas instead of marching through empty vacuum.
     let r_in_disk = max(scene.flags.y, 0.015);
     let r_out_disk = max(scene.flags.z, r_in_disk + 1.0);
     let ln_r_in = log(r_in_disk);
     let inv_ln_span_127 = 127.0 / max(log(r_out_disk) - ln_r_in, 1e-4);
 
-    let bounds = intersect_cylinder_slab(ro, rd, r_disk_max, 3.1);
+    let y_ceil = clamp(3.15 * 0.056 * pow(max(r_disk_max, 1.0), 1.22), 1.6, 5.2);
+    var bounds = intersect_cylinder_slab(ro, rd, r_disk_max, y_ceil);
     if (bounds.y > bounds.x) {
-        let steps = 64;
-        let t_span = min(bounds.y - bounds.x, 62.0);
-        let dt = t_span / f32(steps);
-        let jitter = ign(in.pos.xy) * dt;
         let view_face = abs(rd.y); // 0 = edge-on dark dust lane, 1 = top-down
+        // Tighten slab height to the flared disk envelope at the ray's midplane crossing for oblique/top-down views
+        if (view_face > 0.14) {
+            let t_mid = clamp(-ro.y / rd.y, bounds.x, bounds.y);
+            let p_mid = ro + rd * t_mid;
+            let r_mid = length(p_mid.xz);
+            let h_mid = 0.056 * pow(max(r_mid, 0.4), 1.22);
+            let r_env = min(r_mid + 2.4 * h_mid / view_face, r_disk_max);
+            let y_flared = clamp(3.15 * 0.056 * pow(max(r_env, 0.4), 1.22) + 0.16, 0.34, y_ceil);
+            let y_tight = mix(y_ceil, y_flared, smoothstep(0.14, 0.28, view_face));
+            let ty1 = (-y_tight - ro.y) / rd.y;
+            let ty2 = (y_tight - ro.y) / rd.y;
+            bounds.x = max(bounds.x, min(ty1, ty2));
+            bounds.y = min(bounds.y, max(ty1, ty2));
+        }
+    }
+    if (bounds.y > bounds.x) {
+        let steps = select(i32(clamp(scene.camera_up.w, 24.0, 48.0)), 40, scene.camera_up.w < 1.0);
+        let t_span = min(bounds.y - bounds.x, 56.0);
+        let dt = t_span / f32(steps);
+        // Subtle per-frame temporal phase rotation on IGN eliminates static half-res stipple lock
+        let jitter = fract(ign(in.pos.xy) + fract(time * 0.618034)) * dt;
+        let view_face = abs(rd.y);
         let star_rgb = scene.star_color_rad.rgb;
         // Blend host-star spectral tint into scattered disk light (warm mahogany for M-dwarfs, ivory-steel for G-stars, silver-blue for A-stars!)
         let scatter_star = mix(vec3<f32>(1.0), star_rgb, 0.72);
@@ -190,9 +205,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 continue;
             }
 
-            // Flared scale height H(r) with energy-conserving vertical thickness filter (eliminates inner moiré!)
+            // Flared scale height H(r) with energy-conserving vertical thickness filter
             let h = 0.056 * pow(r, 1.22);
-            let h_eff = max(h, dt * 0.32 * view_face);
+            let h_eff = max(h, dt * 0.34 * view_face);
             let y_norm = p.y / h_eff;
             if (abs(y_norm) > 3.1) {
                 continue;
@@ -208,29 +223,35 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 continue;
             }
 
-            // Broad, natural inner feather into the dust-free cavity (no sharp donut cutoff!) + wide outer contrast
+            // Broad, natural inner feather into the dust-free cavity + strictly ascending outer taper
             let inner_edge = smoothstep(r_clear * 0.55, r_clear * 2.15 + 0.04 * max(r_snow, 0.2), r);
             let outer_edge = exp(-pow(r / (r_disk_max * 0.62), 1.50))
-                * smoothstep(r_disk_max, r_disk_max * 0.72, r);
+                * (1.0 - smoothstep(r_disk_max * 0.72, r_disk_max, r));
             let radial_base = inner_edge * outer_edge * pow(sigma_eff + 0.004, 0.62) * pow(r + 0.45, -0.56);
 
             // Sharp ALMA dark gaps & pressure-bump rims
             let deep_gap = pow(gap, 1.75);
             let rim_boost = 1.0 + pressure_rim * 1.45;
 
-            // High-contrast domain-warped Keplerian spiral filaments (right-handed +Y prograde shear!)
+            // True 3D vertically stratified Keplerian spiral turbulence (right-handed +Y prograde shear):
+            // Settled midplane holds delicate spiral filaments while flared upper/lower scattering haze
+            // is smooth and vertically sheared — completely eliminating 2D vertical wing curtains!
+            let y_strat = exp(-0.48 * y_norm * y_norm);
             let ang = atan2(p.z, p.x);
             let log_r = log(r + 0.22);
             let omega = 0.55 / pow(r + 0.3, 1.15);
-            let spiral_phase = ang + time * omega - 4.2 * log_r;
-            let uv_a = vec2<f32>(cos(spiral_phase), sin(spiral_phase)) * (1.35 + 0.72 * log_r);
-            let n1 = fbm2(uv_a + vec2<f32>(log_r * 3.6, 0.0));
-            let n2 = fbm2(uv_a * 2.2 + vec2<f32>(n1 * 1.5, -log_r * 2.0));
-            let ridged = 1.0 - abs(n2 * 2.0 - 1.0);
-            let filaments = mix(0.28, 1.48, clamp(0.45 * n1 + 0.55 * ridged * ridged, 0.0, 1.0));
-            // Nyquist-filtered radial micro-rings eliminate oblique raymarch stepping artifacts along disk wings!
-            let ring_aa = smoothstep(dt * 2.4, dt * 0.45, r * 0.14);
-            let micro_rings = mix(1.0, 0.88 + 0.12 * pow(0.5 + 0.5 * sin(log_r * 20.0 + n1 * 1.4), 2.0), ring_aa);
+            let spiral_phase = ang + time * omega - 3.8 * log_r;
+            let uv_a = vec2<f32>(cos(spiral_phase), sin(spiral_phase)) * (1.25 + 0.58 * log_r);
+            let y_shift = vec2<f32>(y_norm * 0.58, -y_norm * 0.44);
+            let n1 = fbm2_fast(uv_a + vec2<f32>(log_r * 2.8, 0.0) + y_shift * 0.45);
+            let n2 = noise2(uv_a * 1.85 + vec2<f32>(n1 * 1.15, -log_r * 1.4) + y_shift);
+            let swirl = 0.58 * n1 + 0.42 * n2;
+            let filaments = mix(1.0, mix(0.58, 1.34, swirl), 0.30 + 0.70 * y_strat);
+
+            // Strictly ascending WGSL/Metal-safe Nyquist filter for gentle midplane radial ripples (zero moiré!)
+            let ring_wavelength = r * 0.66;
+            let ring_aa = smoothstep(dt * 2.6, dt * 5.6, ring_wavelength) * y_strat;
+            let micro_rings = mix(1.0, 0.93 + 0.07 * sin(log_r * 9.5 + n1 * 1.3), ring_aa);
 
             // Trailing spiral Lindblad density wakes (hoisted azimuths!)
             var wake_boost = 0.0;
@@ -260,13 +281,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let rim_grazing = exp(-pow((abs_y - 1.28) / 0.62, 2.0)) * 0.42;
             let dust_lane = mix(mix(0.035, 1.08, surface_lit), mix(0.50, 1.04, surface_lit), view_face) + rim_grazing * (1.0 - view_face * 0.55);
 
-            // Physically grounded thermal + scattered-light disk palette:
-            // - Warm inner silicate disk (< 0.45 r_snow): gentle amber thermal warmth (no razor bright rim spike!)
-            // - Cold outer icy disk (> r_snow): micron ice-grain starlight scattering tinted by host star spectrum
-            let inner_hot = smoothstep(max(r_snow * 0.48, 0.16), max(r_clear * 0.95, 0.05), r);
-            let snow_t = smoothstep(r_snow * 0.68, r_snow * 1.45, r);
+            // Physically grounded thermal + scattered-light disk palette (all smoothstep bounds strictly ascending!)
+            let hot_lo = max(r_clear * 0.95, 0.05);
+            let hot_hi = max(r_snow * 0.48, hot_lo + 0.08);
+            let inner_hot = 1.0 - smoothstep(hot_lo, hot_hi, r);
+            let snow_t = smoothstep(r_snow * 0.68, max(r_snow * 1.45, r_snow * 0.68 + 0.05), r);
             let frost_band = exp(-pow((r - r_snow * 1.02) / max(r_snow * 0.34, 0.12), 2.0));
-            let outer_t = smoothstep(r_snow * 1.28, r_disk_max * 0.78, r);
+            let outer_lo = r_snow * 1.28;
+            let outer_hi = max(r_disk_max * 0.78, outer_lo + 0.5);
+            let outer_t = smoothstep(outer_lo, outer_hi, r);
 
             let hot_rim   = vec3<f32>(1.28, 0.70, 0.28);
             let silicate  = vec3<f32>(0.96, 0.46, 0.18) * mix(vec3<f32>(1.0), scatter_star, 0.45);
@@ -317,16 +340,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let y_max_j = 10.5 * jet_scale;
             if (y_abs > y_min_j && y_abs < y_max_j) {
                 let y_n = y_abs / jet_scale;
-                let jet_w = (0.022 + 0.028 * pow(y_n, 0.86)) * jet_scale;
+                let jet_w = (0.028 + 0.032 * pow(y_n, 0.86)) * jet_scale;
                 let sheath = exp(-pow(r_axis / jet_w, 2.0));
-                let spine = exp(-pow(r_axis / (jet_w * 0.34), 2.0));
-                let fade = smoothstep(y_min_j, 0.95 * jet_scale, y_abs) * exp(-y_n / 3.6) * smoothstep(y_max_j, 6.2 * jet_scale, y_abs);
+                let spine = exp(-pow(r_axis / (jet_w * 0.42), 2.0));
+                let fade = smoothstep(y_min_j, max(0.95 * jet_scale, y_min_j + 0.05), y_abs)
+                    * exp(-y_n / 3.6)
+                    * (1.0 - smoothstep(6.2 * jet_scale, max(y_max_j, 6.2 * jet_scale + 0.1), y_abs));
                 let knot_wave = pow(0.5 + 0.5 * sin(y_n * 3.1 - time * 5.2), 3.2);
 
                 let cyan_spine = vec3<f32>(0.58, 0.82, 1.35) * spine;
-                let hh_knot = vec3<f32>(1.15, 0.32, 0.56) * sheath * knot_wave * 0.58;
-                let blue_sheath = vec3<f32>(0.22, 0.42, 0.92) * sheath * 0.34;
-                accum += (cyan_spine + hh_knot + blue_sheath) * fade * jet_strength * 0.14 * (0.55 + 0.45 * jet_scale);
+                let hh_knot = vec3<f32>(1.15, 0.32, 0.56) * sheath * knot_wave * 0.55;
+                let blue_sheath = vec3<f32>(0.22, 0.42, 0.92) * sheath * 0.32;
+                accum += (cyan_spine + hh_knot + blue_sheath) * fade * jet_strength * 0.11 * (0.55 + 0.45 * jet_scale);
             }
         }
     }

@@ -18,7 +18,7 @@
 use crate::camera::Camera;
 use crate::disk::GRID_BINS;
 use crate::physics::{BodyKind, MAX_GPU_BODIES, MoonComposition, Simulation, StarRole};
-use crate::postprocess::{HDR_FORMAT, PostProcess};
+use crate::postprocess::{NEBULA_FORMAT, PostProcess};
 use crate::units::{
     PlanetScaleMode, adaptive_zoom_scale, blackbody_rgb, effective_luminosity, hill_radius_au,
     star_effective_temp_k, star_radius_au,
@@ -38,6 +38,7 @@ const MAX_OVERLAY_VERTS: usize = 24_576;
 const MAX_PLANET_SLOTS: usize = MAX_GPU_BODIES + 4 + 16 + 64 + 12; // bodies + up to 3 bound stars & flyby + impact plumes + 3D moons + XUV tails
 
 pub const DEFAULT_PARTICLE_COUNT: u32 = 60_032; // Exact multiple of WORKGROUP_SIZE (64)
+pub const COMPACT_PARTICLE_COUNT: u32 = 28_032; // Mobile/tablet GPU default (exact multiple of 64)
 pub const MIN_PARTICLE_COUNT: u32 = 16_384;
 pub const MAX_PARTICLE_COUNT: u32 = 131_072;
 
@@ -55,7 +56,9 @@ pub struct SceneUniforms {
     pub camera_pos: [f32; 4],
     /// xyz = camera_right, w = silicate dust sublimation radius (AU)
     pub camera_right: [f32; 4],
+    /// xyz = camera_up, w = adaptive volumetric nebula raymarch step count (28 tablet / 40 desktop)
     pub camera_up: [f32; 4],
+    /// xyz = camera_forward, w = compact GPU tier flag (1.0 on tablet/mobile, 0.0 on desktop)
     pub camera_forward: [f32; 4],
     /// x = time_sec, y = age_myr, z = gas_fraction, w = snow_line_au
     pub time_and_disk: [f32; 4],
@@ -162,6 +165,7 @@ pub struct VisualSettings {
     pub show_orbits: bool,
     pub bloom_strength: f32,
     pub scale_mode: PlanetScaleMode,
+    pub compact_gpu: bool,
 }
 
 impl Default for VisualSettings {
@@ -175,6 +179,7 @@ impl Default for VisualSettings {
             show_orbits: false,
             bloom_strength: 0.38,
             scale_mode: PlanetScaleMode::Adaptive,
+            compact_gpu: false,
         }
     }
 }
@@ -194,6 +199,7 @@ pub struct Renderer {
     compute_bg: wgpu::BindGroup,
     compute_pipeline: wgpu::ComputePipeline,
 
+    _mw_lut_tex: wgpu::Texture,
     backdrop_bg: wgpu::BindGroup,
     backdrop_pipeline: wgpu::RenderPipeline,
 
@@ -227,9 +233,11 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        hdr_scene_format: wgpu::TextureFormat,
         surface_format: wgpu::TextureFormat,
         surface_is_srgb: bool,
         size: (u32, u32),
@@ -366,7 +374,7 @@ impl Renderer {
             cache: None,
         });
 
-        // === 2. OBSIDIAN BACKDROP PIPELINE ===
+        // === 2. OBSIDIAN BACKDROP PIPELINE + ONE-SHOT PRE-BAKED MILKY WAY LUT ===
         let backdrop_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Backdrop Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/backdrop.wgsl").into()),
@@ -384,17 +392,141 @@ impl Renderer {
                 count: None,
             }],
         });
+
+        // Pre-bake static Barnard-rifted Milky Way band ONCE at startup into a 512x256 Rgba16Float LUT
+        // (eliminates ~135M per-frame 3D value-noise hashes on high-DPI iPads!).
+        let mw_lut_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Milky Way Equirectangular LUT"),
+            size: wgpu::Extent3d {
+                width: 512,
+                height: 256,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: NEBULA_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let mw_lut_view = mw_lut_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let mw_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Milky Way LUT Sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        {
+            let mw_bake_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Milky Way Bake Pipeline Layout"),
+                bind_group_layouts: &[],
+                immediate_size: 0,
+            });
+            let mw_bake_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Milky Way Bake Pipeline"),
+                layout: Some(&mw_bake_layout),
+                vertex: wgpu::VertexState {
+                    module: &backdrop_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &backdrop_shader,
+                    entry_point: Some("fs_bake_mw"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: NEBULA_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+            let mut bake_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Milky Way LUT Bake Encoder"),
+            });
+            {
+                let mut bpass = bake_enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Milky Way LUT Bake Pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &mw_lut_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                        depth_slice: None,
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                bpass.set_pipeline(&mw_bake_pipe);
+                bpass.draw(0..3, 0..1);
+            }
+            queue.submit(Some(bake_enc.finish()));
+        }
+
+        let backdrop_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Backdrop LUT Layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
         let backdrop_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Backdrop BG"),
-            layout: &scene_only_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: scene_buf.as_entire_binding(),
-            }],
+            layout: &backdrop_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: scene_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&mw_lut_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&mw_sampler),
+                },
+            ],
         });
         let backdrop_pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Backdrop Pipeline Layout"),
-            bind_group_layouts: &[Some(&scene_only_layout)],
+            bind_group_layouts: &[Some(&backdrop_layout)],
             immediate_size: 0,
         });
         let backdrop_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -410,7 +542,7 @@ impl Renderer {
                 module: &backdrop_shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
+                    format: hdr_scene_format,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -499,7 +631,7 @@ impl Renderer {
                 module: &nebula_shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
+                    format: NEBULA_FORMAT,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -583,7 +715,7 @@ impl Renderer {
                 module: &particle_shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
+                    format: hdr_scene_format,
                     blend: Some(additive_blend),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -609,9 +741,14 @@ impl Renderer {
                 resource: scene_buf.as_entire_binding(),
             }],
         });
+        let overlay_pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Overlay Pipeline Layout"),
+            bind_group_layouts: &[Some(&scene_only_layout)],
+            immediate_size: 0,
+        });
         let overlay_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Overlay Line Pipeline"),
-            layout: Some(&backdrop_pipe_layout),
+            layout: Some(&overlay_pipe_layout),
             vertex: wgpu::VertexState {
                 module: &overlay_shader,
                 entry_point: Some("vs_main"),
@@ -637,7 +774,7 @@ impl Renderer {
                 module: &overlay_shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
+                    format: hdr_scene_format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -715,7 +852,7 @@ impl Renderer {
                 module: &planet_shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
+                    format: hdr_scene_format,
                     blend: Some(premul_alpha_blend),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -728,7 +865,14 @@ impl Renderer {
             cache: None,
         });
 
-        let post = PostProcess::new(device, queue, surface_format, surface_is_srgb, size);
+        let post = PostProcess::new(
+            device,
+            queue,
+            hdr_scene_format,
+            surface_format,
+            surface_is_srgb,
+            size,
+        );
 
         Self {
             scene_buf,
@@ -743,6 +887,7 @@ impl Renderer {
             compute_layout,
             compute_bg,
             compute_pipeline,
+            _mw_lut_tex: mw_lut_tex,
             backdrop_bg,
             backdrop_pipeline,
             nebula_bg,
@@ -1151,13 +1296,20 @@ impl Renderer {
             light_col_lum[n_lights] = [fly_rgb[0], fly_rgb[1], fly_rgb[2], fly_lum.max(0.005)];
         }
 
+        let nebula_steps = if visual.compact_gpu {
+            28.0_f32
+        } else {
+            40.0_f32
+        };
+        let compact_flag = if visual.compact_gpu { 1.0_f32 } else { 0.0_f32 };
+
         let scene_u = SceneUniforms {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: inv_vp.to_cols_array_2d(),
             camera_pos: [eye.x, eye.y, eye.z, 1.0],
             camera_right: [right.x, right.y, right.z, r_sub_vis],
-            camera_up: [up.x, up.y, up.z, 0.0],
-            camera_forward: [forward.x, forward.y, forward.z, 0.0],
+            camera_up: [up.x, up.y, up.z, nebula_steps],
+            camera_forward: [forward.x, forward.y, forward.z, compact_flag],
             time_and_disk: [
                 self.elapsed_sec,
                 sim.age_myr as f32,
@@ -1934,10 +2086,17 @@ fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
     let ln_min = r_min.ln();
     let ln_max = r_max.ln();
 
+    let num_wg = (count / WORKGROUP_SIZE).max(1);
     for i in 0..count {
-        // Golden-ratio quasi-random radial permutation so ANY contiguous 64-thread workgroup slice
-        // reclaimed for giant-impact ejecta is uniformly spread across all disk radii (zero ring holes!)
-        let u = ((i as f32 + 0.5) * 0.618_034 + rng.random::<f32>() * (1.0 / count as f32)).fract();
+        // Radially coherent 64-thread workgroups with golden-ratio workgroup permutation:
+        // - Every 32-thread Apple GPU SIMD-group shares a tight radial slice (eliminates 6x RK4 stalls!)
+        // - Multi-workgroup giant-impact ejecta slices still sample all disk radii evenly (zero ring holes!)
+        let wg_idx = i / WORKGROUP_SIZE;
+        let lane = i % WORKGROUP_SIZE;
+        let u_wg = ((wg_idx as f32 + 0.5) * 0.618_034).fract();
+        let lane_jit =
+            (lane as f32 + rng.random::<f32>()) / (WORKGROUP_SIZE as f32 * num_wg as f32);
+        let u = (u_wg + lane_jit).clamp(0.0, 0.999_999);
         let r_log = (ln_min + u * (ln_max - ln_min)).exp();
         let r_pow = r_min + (r_max - r_min) * u.powf(1.38);
         let r = 0.5 * r_log + 0.5 * r_pow;

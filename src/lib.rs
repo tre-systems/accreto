@@ -24,7 +24,7 @@ use crate::camera::{Camera, CameraPreset};
 use crate::error::AppError;
 use crate::graphics::Graphics;
 use crate::physics::Simulation;
-use crate::renderer::{DEFAULT_PARTICLE_COUNT, Renderer, VisualSettings};
+use crate::renderer::{COMPACT_PARTICLE_COUNT, DEFAULT_PARTICLE_COUNT, Renderer, VisualSettings};
 use crate::scenarios::{ScenarioId, SimConfig, StarArchitecture};
 use crate::units::{PlanetScaleMode, adaptive_zoom_scale};
 use glam::{Vec2, Vec3};
@@ -55,6 +55,7 @@ impl AccretoApp {
         let renderer = Renderer::new(
             &graphics.device,
             &graphics.queue,
+            graphics.hdr_scene_format,
             graphics.config.format,
             graphics.surface_is_srgb,
             graphics.size,
@@ -497,6 +498,21 @@ impl AccretoApp {
         self.visual.scale_mode.as_str_id().to_string()
     }
 
+    /// Enable or disable the compact tablet/mobile GPU tier (28 tight nebula steps, skips ultra-fine
+    /// Milky Way dust star layer, and defaults dust count to 28,032 unless customized).
+    pub fn set_compact_gpu(&mut self, compact: bool) -> u32 {
+        self.visual.compact_gpu = compact;
+        if compact && self.renderer.particle_count() == DEFAULT_PARTICLE_COUNT {
+            self.renderer.reseed_particles(
+                &self.graphics.device,
+                &self.graphics.queue,
+                &self.sim,
+                COMPACT_PARTICLE_COUNT,
+            );
+        }
+        self.renderer.particle_count()
+    }
+
     // === Camera & Interactive Planet Picking ===
 
     pub fn orbit_camera(&mut self, dx: f32, dy: f32) {
@@ -629,7 +645,7 @@ mod tests {
             (
                 "backdrop.wgsl",
                 include_str!("shaders/backdrop.wgsl"),
-                &["vs_main", "fs_main"],
+                &["vs_main", "fs_bake_mw", "fs_main"],
             ),
             (
                 "nebula_disk.wgsl",
@@ -688,6 +704,66 @@ mod tests {
                     actual.contains(ep),
                     "Shader {name} missing required entry point {ep:?} (found {actual:?})"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn wgsl_shaders_have_no_inverted_numeric_smoothstep() {
+        // WGSL 1.0 Section 17.5.19 and Apple Metal MSL declare `smoothstep(low, high, x)` with
+        // `low >= high` undefined/indeterminate — guard every shader statically against regressions!
+        let shaders: [(&str, &str); 7] = [
+            (
+                "disk_compute.wgsl",
+                include_str!("shaders/disk_compute.wgsl"),
+            ),
+            ("backdrop.wgsl", include_str!("shaders/backdrop.wgsl")),
+            ("nebula_disk.wgsl", include_str!("shaders/nebula_disk.wgsl")),
+            ("particles.wgsl", include_str!("shaders/particles.wgsl")),
+            ("planets.wgsl", include_str!("shaders/planets.wgsl")),
+            ("overlays.wgsl", include_str!("shaders/overlays.wgsl")),
+            ("post.wgsl", include_str!("shaders/post.wgsl")),
+        ];
+        for (name, src) in shaders {
+            let bytes = src.as_bytes();
+            let mut offset = 0usize;
+            while let Some(rel) = src[offset..].find("smoothstep(") {
+                let start = offset + rel + "smoothstep(".len();
+                let mut depth = 1usize;
+                let mut j = start;
+                let mut args: Vec<&str> = Vec::new();
+                let mut cur = start;
+                while j < bytes.len() && depth > 0 {
+                    match bytes[j] {
+                        b'(' => depth += 1,
+                        b')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                args.push(src[cur..j].trim());
+                            }
+                        }
+                        b',' if depth == 1 => {
+                            args.push(src[cur..j].trim());
+                            cur = j + 1;
+                        }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                assert_eq!(
+                    args.len(),
+                    3,
+                    "{name}: unexpected smoothstep arity: {args:?}"
+                );
+                if let (Ok(lo), Ok(hi)) = (args[0].parse::<f64>(), args[1].parse::<f64>()) {
+                    let line = src[..start].matches('\n').count() + 1;
+                    assert!(
+                        lo < hi,
+                        "{name}:{line}: inverted smoothstep({lo}, {hi}, {}) violates WGSL/Metal spec!",
+                        args[2]
+                    );
+                }
+                offset = start;
             }
         }
     }

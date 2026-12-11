@@ -13,6 +13,9 @@ pub struct Graphics {
     pub config: wgpu::SurfaceConfiguration,
     pub size: (u32, u32),
     pub surface_is_srgb: bool,
+    /// `Rg11b10ufloat` (32 bpp, half bandwidth) when adapter supports `RG11B10UFLOAT_RENDERABLE`,
+    /// falling back transparently to `Rgba16Float` (64 bpp).
+    pub hdr_scene_format: wgpu::TextureFormat,
     pub max_tex_dim: u32,
     pub device_lost: Arc<AtomicBool>,
 }
@@ -47,11 +50,25 @@ impl Graphics {
             info.device_type
         );
 
+        let supports_rg11b10 = adapter
+            .features()
+            .contains(wgpu::Features::RG11B10UFLOAT_RENDERABLE);
+        let required_features = if supports_rg11b10 {
+            wgpu::Features::RG11B10UFLOAT_RENDERABLE
+        } else {
+            wgpu::Features::empty()
+        };
+        let hdr_scene_format = if supports_rg11b10 {
+            wgpu::TextureFormat::Rg11b10Ufloat
+        } else {
+            wgpu::TextureFormat::Rgba16Float
+        };
+
         let required_limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Accreto WebGPU Device"),
-                required_features: wgpu::Features::empty(),
+                required_features,
                 required_limits,
                 ..Default::default()
             })
@@ -113,6 +130,7 @@ impl Graphics {
             config,
             size,
             surface_is_srgb,
+            hdr_scene_format,
             max_tex_dim,
             device_lost,
         })

@@ -1034,23 +1034,27 @@
           </li>
           <li>
             <strong>GPU Compute (<code>f32</code> WGSL):</strong> Advances 60,032 workgroup-aligned
-            dust and planetesimal tracers (configurable from 20k to 100k) in a fused substep compute
-            shader with workgroup-cached planet, multi-star (up to 3 bound stars plus exact
+            dust and planetesimal tracers on desktop (28,032 on compact tablet/mobile GPUs;
+            configurable from 20k to 100k) grouped into radially coherent workgroups for SIMD
+            efficiency, with workgroup-cached planet, multi-star (up to 3 bound stars plus exact
             <var>a</var><sub>origin</sub> reflex), and flyby-star gravity, aerodynamic Stokes drag
             (∝&nbsp;Ω<sub>K</sub>/St), turbulent vertical dispersion, cavity- and truncation-aware
             respawns, and Keplerian-sheared impact ejecta.
           </li>
           <li>
-            <strong>GPU HDR Rendering (<code>Rgba16Float</code>):</strong> Composites a 64-step
-            half-resolution Beer–Lambert volumetric gas disk (with host-star spectral scattering, a
+            <strong>GPU HDR Rendering (<code>Rg11b10ufloat</code> / <code>Rgba16Float</code>):</strong>
+            Uses a pre-baked Milky Way LUT backdrop and composites a tight flared-envelope
+            half-resolution Beer–Lambert volumetric gas disk (40 adaptive steps on desktop, 28 on
+            tablets, with 3D vertically stratified turbulence, host-star spectral scattering, a
             feathered inner dust cavity anchored to the 1450&nbsp;K silicate sublimation front or
-            circumbinary tidal cavity, tidal wakes, and an edge-on dark equatorial lane), anti-aliased dust and ejecta sprites, and raycast planets with analytic polar
+            circumbinary tidal cavity, tidal wakes, and an edge-on dark equatorial lane),
+            anti-aliased dust and ejecta sprites, and raycast planets with analytic polar
             flattening (up to 9.2% on Saturn-class giants), multi-star illumination (summing up to
             three luminous stars per fragment for dual/triple crescents, spectral tints, GGX ocean
             sun-glints, Cassini ring shadows, and analytic moon eclipses), Oren–Nayar/Lommel–Seeliger
             regolith photometry, C¹-smooth gas-giant limb darkening, Claret limb-darkened protostars,
             and 3D orbiting moons (shown when paused or below 0.18× speed). HDR buffers pass through
-            a 3-level progressive Karis bloom pyramid and an AgX Punchy filmic tone curve.
+            a 5-pass Karis/tent progressive bloom pyramid and an AgX Punchy filmic tone curve.
           </li>
         </ul>
 
@@ -1087,14 +1091,14 @@
             <!-- Arrow 2->3 -->
             <line x1="480" y1="79" x2="538" y2="79" stroke="#ffc97a" stroke-width="1.6"/>
             <polygon points="542,79 534,75 534,83" fill="#ffc97a"/>
-            <text x="511" y="67" text-anchor="middle" fill="#9aa6c8" font-size="9">HDR 16F</text>
+            <text x="511" y="67" text-anchor="middle" fill="#9aa6c8" font-size="9">HDR</text>
 
             <!-- Box 3: GPU Render -->
             <rect x="544" y="32" width="200" height="94" rx="10" fill="rgba(255,201,122,0.11)" stroke="#ffc97a" stroke-width="1.3"/>
             <text x="644" y="52" text-anchor="middle" fill="#f3f6ff" font-size="11.5" font-weight="700">GPU HDR · WebGPU Render</text>
-            <text x="644" y="70" text-anchor="middle" fill="#c7d2fe" font-size="10">64-step ½-res volumetric gas disk</text>
+            <text x="644" y="70" text-anchor="middle" fill="#c7d2fe" font-size="10">28–40 step ½-res volumetric gas</text>
             <text x="644" y="86" text-anchor="middle" fill="#c7d2fe" font-size="10">Raycast oblate worlds &amp; rings</text>
-            <text x="644" y="102" text-anchor="middle" fill="#c7d2fe" font-size="10">3-level Karis bloom + AgX curve</text>
+            <text x="644" y="102" text-anchor="middle" fill="#c7d2fe" font-size="10">5-pass Karis bloom + AgX curve</text>
             <text x="644" y="117" text-anchor="middle" fill="#ffc97a" font-size="9.5">Adaptive (d⁰·⁸⁰) &amp; 1:1 True Scale</text>
 
             <!-- Divider -->
@@ -1364,7 +1368,7 @@
               <tr>
                 <td><strong>3D rendering &amp; scale modes</strong></td>
                 <td><span class="badge badge-visual">Visual</span></td>
-                <td>Distance-adaptive display radii (<var>r</var><sub>vis</sub>&nbsp;∝&nbsp;<var>d</var><sup>0.80</sup>) or opt-in 1:1 True Scale photometric glints, 64-step half-res Beer–Lambert gas disk, 60,032 GPU dust tracers, analytic oblate planet/ring raycasting, and AgX Punchy tone mapping.</td>
+                <td>Distance-adaptive display radii (<var>r</var><sub>vis</sub>&nbsp;∝&nbsp;<var>d</var><sup>0.80</sup>) or opt-in 1:1 True Scale photometric glints, 28–40 step half-res stratified Beer–Lambert gas disk, 28k–60k GPU dust tracers, pre-baked Milky Way LUT, analytic oblate planet/ring raycasting, and AgX Punchy tone mapping.</td>
               </tr>
             </tbody>
           </table>

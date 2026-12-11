@@ -1,5 +1,6 @@
-//! HDR Rgba16Float scene target + half-res premultiplied nebula target + 3-level progressive
-//! Karis-averaged bloom pyramid (1/2 -> 1/4 -> 1/8) + AgX filmic tonemapping composite.
+//! HDR scene target (`Rg11b10ufloat` when supported, else `Rgba16Float`) + half-res premultiplied
+//! `Rgba16Float` nebula target + streamlined 5-pass Karis/tent bloom pyramid (1/2 -> 1/4 -> 1/8)
+//! + AgX filmic tonemapping composite.
 //!
 //! Each pyramid level holds its own dedicated 16-byte uniform buffer (eliminating WebGPU
 //! `queue.write_buffer` intra-frame overwrite hazards!) and explicitly `.destroy()`s old
@@ -7,7 +8,8 @@
 
 use bytemuck::{Pod, Zeroable};
 
-pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Premultiplied half-res nebula always needs an alpha channel (`Rgba16Float`).
+pub const NEBULA_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -23,22 +25,17 @@ struct Targets {
     nebula_half_view: wgpu::TextureView,
 
     bloom_h_a: wgpu::TextureView,
-    bloom_h_b: wgpu::TextureView,
     bloom_q_a: wgpu::TextureView,
     bloom_q_b: wgpu::TextureView,
     bloom_e_a: wgpu::TextureView,
-    bloom_e_b: wgpu::TextureView,
 
     nebula_upsample_bg: wgpu::BindGroup,
     scene_bright_bg: wgpu::BindGroup,
     scene_composite_bg: wgpu::BindGroup,
 
     bloom_h_a_bg: wgpu::BindGroup,
-    bloom_h_b_bg: wgpu::BindGroup,
     bloom_q_a_bg: wgpu::BindGroup,
     bloom_q_b_bg: wgpu::BindGroup,
-    bloom_e_a_bg: wgpu::BindGroup,
-    bloom_e_b_bg: wgpu::BindGroup,
 
     bloom_combine_bg: wgpu::BindGroup,
 }
@@ -59,7 +56,6 @@ pub struct PostProcess {
     u_full: wgpu::Buffer,
     u_half: wgpu::Buffer,
     u_quarter: wgpu::Buffer,
-    u_eighth: wgpu::Buffer,
     u_composite: wgpu::Buffer,
 
     nebula_upsample_pipeline: wgpu::RenderPipeline,
@@ -69,6 +65,7 @@ pub struct PostProcess {
     blur_v_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
 
+    hdr_scene_format: wgpu::TextureFormat,
     surface_is_srgb: bool,
     size: (u32, u32),
     last_bloom_strength: f32,
@@ -79,6 +76,7 @@ impl PostProcess {
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        hdr_scene_format: wgpu::TextureFormat,
         surface_format: wgpu::TextureFormat,
         surface_is_srgb: bool,
         size: (u32, u32),
@@ -178,7 +176,6 @@ impl PostProcess {
         let u_full = make_ubuf("Post U Full");
         let u_half = make_ubuf("Post U Half");
         let u_quarter = make_ubuf("Post U Quarter");
-        let u_eighth = make_ubuf("Post U Eighth");
         let u_composite = make_ubuf("Post U Composite");
 
         let single_pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -243,35 +240,35 @@ impl PostProcess {
             "Nebula Half->Full Premul Upsample",
             &single_pipe_layout,
             "fs_nebula_upsample",
-            HDR_FORMAT,
+            hdr_scene_format,
             Some(premul_blend),
         );
         let bright_pipeline = make_pipeline(
             "Bloom Bright Pass",
             &single_pipe_layout,
             "fs_bright",
-            HDR_FORMAT,
+            hdr_scene_format,
             None,
         );
         let downsample_pipeline = make_pipeline(
             "Bloom Downsample",
             &single_pipe_layout,
             "fs_downsample",
-            HDR_FORMAT,
+            hdr_scene_format,
             None,
         );
         let blur_h_pipeline = make_pipeline(
             "Bloom Blur H",
             &single_pipe_layout,
             "fs_blur_h",
-            HDR_FORMAT,
+            hdr_scene_format,
             None,
         );
         let blur_v_pipeline = make_pipeline(
             "Bloom Blur V",
             &single_pipe_layout,
             "fs_blur_v",
-            HDR_FORMAT,
+            hdr_scene_format,
             None,
         );
         let composite_pipeline = make_pipeline(
@@ -284,13 +281,13 @@ impl PostProcess {
 
         let targets = Self::create_targets(
             device,
+            hdr_scene_format,
             &single_layout,
             &bloom_combine_layout,
             &sampler,
             &u_full,
             &u_half,
             &u_quarter,
-            &u_eighth,
             &u_composite,
             size,
         );
@@ -302,7 +299,6 @@ impl PostProcess {
             u_full,
             u_half,
             u_quarter,
-            u_eighth,
             u_composite,
             nebula_upsample_pipeline,
             bright_pipeline,
@@ -310,6 +306,7 @@ impl PostProcess {
             blur_h_pipeline,
             blur_v_pipeline,
             composite_pipeline,
+            hdr_scene_format,
             surface_is_srgb,
             size,
             last_bloom_strength: 0.38,
@@ -322,13 +319,13 @@ impl PostProcess {
     #[allow(clippy::too_many_arguments)]
     fn create_targets(
         device: &wgpu::Device,
+        hdr_scene_format: wgpu::TextureFormat,
         single_layout: &wgpu::BindGroupLayout,
         bloom_combine_layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
         u_full: &wgpu::Buffer,
         u_half: &wgpu::Buffer,
         u_quarter: &wgpu::Buffer,
-        u_eighth: &wgpu::Buffer,
         u_composite: &wgpu::Buffer,
         size: (u32, u32),
     ) -> Targets {
@@ -341,8 +338,8 @@ impl PostProcess {
         let ew = (w / 8).max(1);
         let eh = (h / 8).max(1);
 
-        let mut textures = Vec::with_capacity(8);
-        let mut make_tex = |label: &str, tw: u32, th: u32| {
+        let mut textures = Vec::with_capacity(6);
+        let mut make_tex = |label: &str, tw: u32, th: u32, format: wgpu::TextureFormat| {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
@@ -353,7 +350,7 @@ impl PostProcess {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: HDR_FORMAT,
+                format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
@@ -363,14 +360,12 @@ impl PostProcess {
             view
         };
 
-        let scene_view = make_tex("HDR Scene Target", w, h);
-        let nebula_half_view = make_tex("Half-Res Nebula Target", hw, hh);
-        let bloom_h_a = make_tex("Bloom Half A", hw, hh);
-        let bloom_h_b = make_tex("Bloom Half B", hw, hh);
-        let bloom_q_a = make_tex("Bloom Quarter A", qw, qh);
-        let bloom_q_b = make_tex("Bloom Quarter B", qw, qh);
-        let bloom_e_a = make_tex("Bloom Eighth A", ew, eh);
-        let bloom_e_b = make_tex("Bloom Eighth B", ew, eh);
+        let scene_view = make_tex("HDR Scene Target", w, h, hdr_scene_format);
+        let nebula_half_view = make_tex("Half-Res Nebula Target", hw, hh, NEBULA_FORMAT);
+        let bloom_h_a = make_tex("Bloom Half A", hw, hh, hdr_scene_format);
+        let bloom_q_a = make_tex("Bloom Quarter A", qw, qh, hdr_scene_format);
+        let bloom_q_b = make_tex("Bloom Quarter B", qw, qh, hdr_scene_format);
+        let bloom_e_a = make_tex("Bloom Eighth A", ew, eh, hdr_scene_format);
 
         let make_bg = |label: &str, view: &wgpu::TextureView, ubuf: &wgpu::Buffer| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -398,11 +393,8 @@ impl PostProcess {
         let scene_composite_bg = make_bg("Scene Composite BG", &scene_view, u_composite);
 
         let bloom_h_a_bg = make_bg("Bloom Half A BG", &bloom_h_a, u_half);
-        let bloom_h_b_bg = make_bg("Bloom Half B BG", &bloom_h_b, u_half);
         let bloom_q_a_bg = make_bg("Bloom Quarter A BG", &bloom_q_a, u_quarter);
         let bloom_q_b_bg = make_bg("Bloom Quarter B BG", &bloom_q_b, u_quarter);
-        let bloom_e_a_bg = make_bg("Bloom Eighth A BG", &bloom_e_a, u_eighth);
-        let bloom_e_b_bg = make_bg("Bloom Eighth B BG", &bloom_e_b, u_eighth);
 
         let bloom_combine_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Bloom Combine BG"),
@@ -428,20 +420,15 @@ impl PostProcess {
             scene_view,
             nebula_half_view,
             bloom_h_a,
-            bloom_h_b,
             bloom_q_a,
             bloom_q_b,
             bloom_e_a,
-            bloom_e_b,
             nebula_upsample_bg,
             scene_bright_bg,
             scene_composite_bg,
             bloom_h_a_bg,
-            bloom_h_b_bg,
             bloom_q_a_bg,
             bloom_q_b_bg,
-            bloom_e_a_bg,
-            bloom_e_b_bg,
             bloom_combine_bg,
         }
     }
@@ -450,7 +437,6 @@ impl PostProcess {
         let (w, h) = (self.size.0.max(1), self.size.1.max(1));
         let (hw, hh) = ((w / 2).max(1), (h / 2).max(1));
         let (qw, qh) = ((w / 4).max(1), (h / 4).max(1));
-        let (ew, eh) = ((w / 8).max(1), (h / 8).max(1));
         let srgb = if self.surface_is_srgb { 0.0 } else { 1.0 };
 
         let write = |buf: &wgpu::Buffer, tw: u32, th: u32| {
@@ -462,7 +448,6 @@ impl PostProcess {
         write(&self.u_full, w, h);
         write(&self.u_half, hw, hh);
         write(&self.u_quarter, qw, qh);
-        write(&self.u_eighth, ew, eh);
         write(&self.u_composite, w, h);
     }
 
@@ -475,13 +460,13 @@ impl PostProcess {
     ) {
         let new_targets = Self::create_targets(
             device,
+            self.hdr_scene_format,
             &self.single_layout,
             &self.bloom_combine_layout,
             &self.sampler,
             &self.u_full,
             &self.u_half,
             &self.u_quarter,
-            &self.u_eighth,
             &self.u_composite,
             size,
         );
@@ -555,7 +540,7 @@ impl PostProcess {
             pass.draw(0..3, 0..1);
         };
 
-        // 1. 4-tap Karis bright-pass: full scene -> bloom_h_a (1/2)
+        // 1. 5-tap Karis soft bright-pass: full scene -> bloom_h_a (1/2)
         run_pass(
             encoder,
             "Bloom Karis Bright",
@@ -564,23 +549,7 @@ impl PostProcess {
             &self.targets.scene_bright_bg,
         );
 
-        // 2. Blur Half: h_a -> h_b -> h_a
-        run_pass(
-            encoder,
-            "Bloom Half Blur H",
-            &self.targets.bloom_h_b,
-            &self.blur_h_pipeline,
-            &self.targets.bloom_h_a_bg,
-        );
-        run_pass(
-            encoder,
-            "Bloom Half Blur V",
-            &self.targets.bloom_h_a,
-            &self.blur_v_pipeline,
-            &self.targets.bloom_h_b_bg,
-        );
-
-        // 3. Downsample & Blur Quarter: h_a -> q_a -> q_b -> q_a
+        // 2. 9-tap tent downsample & separable Gaussian blur at 1/4: h_a -> q_a -> q_b -> q_a
         run_pass(
             encoder,
             "Bloom Down Quarter",
@@ -603,27 +572,13 @@ impl PostProcess {
             &self.targets.bloom_q_b_bg,
         );
 
-        // 4. Downsample & Blur Eighth: q_a -> e_a -> e_b -> e_a
+        // 3. 9-tap tent downsample to 1/8 for wide optical halo: q_a -> e_a
         run_pass(
             encoder,
             "Bloom Down Eighth",
             &self.targets.bloom_e_a,
             &self.downsample_pipeline,
             &self.targets.bloom_q_a_bg,
-        );
-        run_pass(
-            encoder,
-            "Bloom Eighth Blur H",
-            &self.targets.bloom_e_b,
-            &self.blur_h_pipeline,
-            &self.targets.bloom_e_a_bg,
-        );
-        run_pass(
-            encoder,
-            "Bloom Eighth Blur V",
-            &self.targets.bloom_e_a,
-            &self.blur_v_pipeline,
-            &self.targets.bloom_e_b_bg,
         );
 
         // 5. Final multi-scale AgX filmic + IGN dithered composite -> swapchain

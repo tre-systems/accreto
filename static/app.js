@@ -73,6 +73,11 @@ const SOLAR_SYSTEM_REF = [
 const isCoarsePointer = () =>
   window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
 
+// Reliably detects iPads/tablets even when a Magic Keyboard/trackpad flips `(pointer: coarse)` off!
+const isTouchDevice = () =>
+  (window.matchMedia && window.matchMedia('(any-pointer: coarse)').matches) ||
+  (navigator.maxTouchPoints || 0) > 1;
+
 const prefersReducedMotion = () =>
   window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -1087,7 +1092,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     lastTel = tel;
     const W = cachedW;
     const H = cachedH;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, isTouchDevice() ? 1.5 : 2);
 
     if (canvasEl.width !== Math.round(W * dpr) || canvasEl.height !== Math.round(H * dpr)) {
       canvasEl.width = Math.round(W * dpr);
@@ -2786,7 +2791,7 @@ function createMassChart(canvasEl, onPickBodyId) {
     const rect = canvasEl.getBoundingClientRect();
     const W = Math.max(200, Math.round(rect.width || 276));
     const H = Math.max(120, Math.round(rect.height || 162));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, isTouchDevice() ? 1.5 : 2);
 
     if (canvasEl.width !== Math.round(W * dpr) || canvasEl.height !== Math.round(H * dpr)) {
       canvasEl.width = Math.round(W * dpr);
@@ -2982,12 +2987,18 @@ async function boot() {
     checkWebGPUSupport();
     await init({ module_or_path: './pkg/accreto_bg.wasm' });
 
-    const MAX_GPU_PIXELS = 4_200_000;
+    const compactGpu = isTouchDevice();
+    const MAX_GPU_PIXELS = compactGpu ? 1_650_000 : 4_200_000;
+    const BASE_MAX_DPR = compactGpu ? 1.5 : 2.0;
+    const SCALE_RUNGS = [1.0, 0.85, 0.72];
+    let scaleRungIdx = 0;
+
     const computeBackingSize = () => {
       const rect = canvas.getBoundingClientRect();
       const cssW = Math.max(1, rect.width || window.innerWidth);
       const cssH = Math.max(1, rect.height || window.innerHeight);
-      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const scaleFactor = SCALE_RUNGS[scaleRungIdx] || 1.0;
+      let dpr = Math.min(window.devicePixelRatio || 1, BASE_MAX_DPR) * scaleFactor;
       const rawPixels = cssW * cssH * dpr * dpr;
       if (rawPixels > MAX_GPU_PIXELS) {
         dpr *= Math.sqrt(MAX_GPU_PIXELS / rawPixels);
@@ -3010,6 +3021,9 @@ async function boot() {
     const initialSize = computeBackingSize();
     applyCanvasSize(initialSize.w, initialSize.h);
     app = await AccretoApp.create(canvas);
+    if (compactGpu && typeof app.set_compact_gpu === 'function') {
+      app.set_compact_gpu(true);
+    }
     const postBootSize = computeBackingSize();
     applyCanvasSize(postBootSize.w, postBootSize.h);
 
@@ -4250,16 +4264,21 @@ async function boot() {
       }
     };
 
-    // Main animation loop with guarded error boundary & zero-overhead idle telemetry
+    // Main animation loop with guarded error boundary, dynamic resolution governor & zero-overhead idle telemetry
     let lastTime = performance.now();
     let lastTelPoll = 0;
     let firstFrameDone = false;
     let hasActiveImpacts = false;
     let hasActiveEncounter = false;
+    let emaFrameMs = 16.7;
+    let slowFrameStreak = 0;
+    let fastFrameStreak = 0;
+    let lastScaleAdjustAt = performance.now();
 
     const tick = (now) => {
       if (halted) return;
-      const dtSec = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+      const rawDtMs = now - lastTime;
+      const dtSec = Math.min(0.05, Math.max(0, rawDtMs / 1000));
       lastTime = now;
 
       if (pendingResize) {
@@ -4287,6 +4306,44 @@ async function boot() {
         return;
       }
 
+      // Calm rolling-EMA dynamic resolution governor (keeps tablets & older GPUs near 60 FPS without thrashing)
+      if (
+        firstFrameDone &&
+        !app.is_paused() &&
+        !document.hidden &&
+        pointers.size === 0 &&
+        rawDtMs > 4 &&
+        rawDtMs < 150
+      ) {
+        emaFrameMs = emaFrameMs * 0.94 + rawDtMs * 0.06;
+        if (emaFrameMs > 24.0) {
+          slowFrameStreak += 1;
+          fastFrameStreak = 0;
+          if (
+            slowFrameStreak >= 50 &&
+            scaleRungIdx < SCALE_RUNGS.length - 1 &&
+            now - lastScaleAdjustAt > 3000
+          ) {
+            scaleRungIdx += 1;
+            slowFrameStreak = 0;
+            lastScaleAdjustAt = now;
+            scheduleCanvasResize();
+          }
+        } else if (emaFrameMs < 13.5) {
+          fastFrameStreak += 1;
+          slowFrameStreak = 0;
+          if (fastFrameStreak >= 120 && scaleRungIdx > 0 && now - lastScaleAdjustAt > 5000) {
+            scaleRungIdx -= 1;
+            fastFrameStreak = 0;
+            lastScaleAdjustAt = now;
+            scheduleCanvasResize();
+          }
+        } else {
+          slowFrameStreak = Math.max(0, slowFrameStreak - 1);
+          fastFrameStreak = Math.max(0, fastFrameStreak - 1);
+        }
+      }
+
       if (!firstFrameDone) {
         firstFrameDone = true;
         if (loading) {
@@ -4304,7 +4361,7 @@ async function boot() {
         !epochStamp.hidden ||
         hasActiveEncounter ||
         (systemLineup && !systemLineup.hidden);
-      const pollMs = hasActiveImpacts ? 33 : 150;
+      const pollMs = hasActiveImpacts ? (compactGpu ? 66 : 33) : (compactGpu ? 200 : 150);
       if (telemetryDirty || (anyHudVisible && !app.is_paused() && now - lastTelPoll >= pollMs)) {
         telemetryDirty = false;
         lastTelPoll = now;

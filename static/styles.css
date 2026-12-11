@@ -1684,6 +1684,32 @@ kbd {
   }
 }
 
+/* Touch / tablet Safari compositor fast path: avoid per-frame WebGPU backdrop-filter blur readbacks */
+@media (any-pointer: coarse) {
+  #system-lineup,
+  .glass-card,
+  #controls-toggle,
+  #controls-body,
+  #status-toast,
+  #lineup-tooltip,
+  .info-popover,
+  .glass-popover,
+  .error-card {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  #system-lineup {
+    background: rgba(5, 8, 18, 0.86);
+  }
+
+  .glass-card,
+  #controls-toggle,
+  #controls-body {
+    background: rgba(8, 12, 24, 0.88);
+  }
+}
+
 /* Respect reduced motion across all CSS transitions & animations */
 @media (prefers-reduced-motion: reduce) {
   .loader,

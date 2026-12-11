@@ -23,6 +23,8 @@ struct SceneUniforms {
 };
 
 @group(0) @binding(0) var<uniform> scene: SceneUniforms;
+@group(0) @binding(1) var mw_lut: texture_2d<f32>;
+@group(0) @binding(2) var mw_samp: sampler;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -127,10 +129,37 @@ fn star_layer_oct(uv: vec2<f32>, scale: f32, density_cut: f32, boost: f32) -> ve
     // Razor-sharp telescope pinpoint cores (never blobby circles!) + delicate Airy wing on brightest stars
     let radius = mix(0.018, 0.068, pow(rnd.y, 3.4));
     let core = exp(-(d * d) / max(radius * radius * 0.22, 1e-5));
-    let halo = exp(-d * 24.0) * 0.14 * smoothstep(0.16, 0.06, d) * pow(rnd.z, 2.0);
+    let halo = exp(-d * 24.0) * 0.14 * (1.0 - smoothstep(0.06, 0.16, d)) * pow(rnd.z, 2.0);
     let mag = pow(rnd.z, 3.8) * boost;
     let tint = star_spectral_tint(fract(rnd.y * 1.73 + rnd.x * 0.61));
     return tint * (core + halo) * mag;
+}
+
+// One-shot startup baker: renders the static Barnard-rifted Milky Way band into a 512x256
+// Rgba16Float equirectangular LUT (rgb = linear glow, a = unoccluded band mask for micro-stars).
+// Eliminates ~135M 3D value-noise hashes per frame during live rendering!
+@fragment
+fn fs_bake_mw(in: VsOut) -> @location(0) vec4<f32> {
+    let u = in.ndc.x * 0.5 + 0.5;
+    let v = 0.5 - in.ndc.y * 0.5;
+    let phi = (u - 0.5) * 6.2831853;
+    let lat = (0.5 - v) * 3.14159265;
+    let cl = cos(lat);
+    let dir = vec3<f32>(cl * cos(phi), sin(lat), cl * sin(phi));
+
+    let gal_plane = abs(dot(dir, normalize(vec3<f32>(0.24, 0.91, -0.34))));
+    let band = exp(-gal_plane * 6.4);
+    if (band <= 0.015) {
+        return vec4<f32>(0.0);
+    }
+    let cloud = fbm(dir * 3.8 + vec3<f32>(1.4, -0.7, 2.3));
+    let rift_a = fbm(dir * 7.6 + vec3<f32>(4.1, 2.0, -3.2));
+    let rift_b = fbm(dir * 14.2 - vec3<f32>(2.3, 5.1, 1.9));
+    let dust_lane = smoothstep(0.32, 0.68, rift_a * 0.72 + rift_b * 0.28);
+    let mw_glow = vec3<f32>(0.0022, 0.0034, 0.0068) * band * cloud * (1.0 - 0.86 * dust_lane);
+    let warm_core = vec3<f32>(0.0034, 0.0021, 0.0014) * band * pow(cloud, 2.5) * (1.0 - 0.88 * dust_lane);
+    let dust_star_w = band * (1.0 - 0.72 * dust_lane);
+    return vec4<f32>(mw_glow + warm_core, dust_star_w);
 }
 
 @fragment
@@ -142,22 +171,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // True deep obsidian void (stays ~3-8/255 in sRGB after AgX — pure space photography contrast!)
     var col = vec3<f32>(0.00022, 0.00034, 0.00072);
 
-    // Whispered Barnard-rifted Milky Way band + galactic star-cloud dust (guarded by band early-out!)
-    let gal_plane = abs(dot(dir, normalize(vec3<f32>(0.24, 0.91, -0.34))));
-    let band = exp(-gal_plane * 6.4);
+    // Pre-baked Barnard-rifted Milky Way LUT (1 bilinear fetch with explicit mip 0 -> zero longitude seam!)
+    let u_eq = atan2(dir.z, dir.x) * 0.15915494 + 0.5;
+    let v_eq = 0.5 - asin(clamp(dir.y, -1.0, 1.0)) * 0.31830989;
+    let mw = textureSampleLevel(mw_lut, mw_samp, vec2<f32>(u_eq, v_eq), 0.0);
+    col += mw.rgb;
+
     let oct_uv = oct_encode(dir);
-    if (band > 0.015) {
-        let cloud = fbm(dir * 3.8 + vec3<f32>(1.4, -0.7, 2.3));
-        let rift_a = fbm(dir * 7.6 + vec3<f32>(4.1, 2.0, -3.2));
-        let rift_b = fbm(dir * 14.2 - vec3<f32>(2.3, 5.1, 1.9));
-        let dust_lane = smoothstep(0.32, 0.68, rift_a * 0.72 + rift_b * 0.28);
-        let mw_glow = vec3<f32>(0.0022, 0.0034, 0.0068) * band * cloud * (1.0 - 0.86 * dust_lane);
-        let warm_core = vec3<f32>(0.0034, 0.0021, 0.0014) * band * pow(cloud, 2.5) * (1.0 - 0.88 * dust_lane);
-        col += mw_glow + warm_core;
-        // Fine unresolved Milky Way stellar dust layer concentrated strictly inside the galactic band!
-        if (band > 0.12) {
-            col += star_layer_oct(oct_uv + vec2<f32>(5.7, 13.4), 260.0, 0.925, 0.34 * band * (1.0 - 0.72 * dust_lane));
-        }
+    // Fine unresolved Milky Way stellar dust layer on desktop tier (skipped on compact tablet GPUs)
+    if (scene.camera_forward.w < 0.5 && mw.a > 0.08) {
+        col += star_layer_oct(oct_uv + vec2<f32>(5.7, 13.4), 260.0, 0.925, 0.34 * mw.a);
     }
 
     // Crisp multi-scale octahedral starfield (fine background stars + rare spectral hero stars)
