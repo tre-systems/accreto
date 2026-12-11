@@ -110,6 +110,7 @@ function speedToSlider(speed) {
 }
 
 function formatSpeed(spd) {
+  if (spd < 0.05) return `${spd.toFixed(3)}×`;
   if (spd < 1) return `${spd.toFixed(2)}×`;
   if (spd < 10) return `${spd.toFixed(1)}×`;
   return `${Math.round(spd)}×`;
@@ -3147,9 +3148,38 @@ async function boot() {
     });
     const infoCtrl = setupInfoButtons(panelCtrl);
 
+    let savedSpeedBeforeMoons = null;
+    let savedSpeedBeforeFollow = null;
+    let setSpeedUi = () => {};
+
+    const applyCalmFollowSpeed = (bodyId) => {
+      if (halted || !app || !bodyId) return;
+      const baseSpd = savedSpeedBeforeFollow ?? app.speed();
+      const calmSpd = app.follow_calm_speed(bodyId);
+      if (calmSpd < baseSpd * 0.92) {
+        if (savedSpeedBeforeFollow === null) {
+          savedSpeedBeforeFollow = baseSpd;
+        }
+        setSpeedUi(calmSpd);
+      } else if (savedSpeedBeforeFollow !== null) {
+        const prev = savedSpeedBeforeFollow;
+        savedSpeedBeforeFollow = null;
+        setSpeedUi(prev);
+      }
+    };
+
+    const restoreFollowSpeed = () => {
+      if (savedSpeedBeforeFollow !== null) {
+        const prev = savedSpeedBeforeFollow;
+        savedSpeedBeforeFollow = null;
+        setSpeedUi(prev);
+      }
+    };
+
     const focusBodyById = (bodyId) => {
       if (halted || !app) return;
       app.select_body(bodyId);
+      applyCalmFollowSpeed(bodyId);
       if (autopilotToggle) autopilotToggle.checked = app.is_auto_orbit();
       markTelemetryDirty();
     };
@@ -3350,14 +3380,13 @@ async function boot() {
     setSliderText(particlesSlider, particlesReadout, `${Math.round(liveCount / 1000)}k`);
 
     // Sync initial speed sliders (drawer + top-right clock pill) & Rust engine to 0.30x default!
-    let savedSpeedBeforeMoons = null;
     const syncClockSpeedTrack = (rawVal) => {
       if (!clockSpeedSlider) return;
       clockSpeedSlider.style.setProperty('--attr-min', clockSpeedSlider.min || '0');
       clockSpeedSlider.style.setProperty('--attr-max', clockSpeedSlider.max || '100');
       clockSpeedSlider.style.setProperty('--control-value', String(rawVal));
     };
-    const setSpeedUi = (spd) => {
+    setSpeedUi = (spd) => {
       app.set_speed(spd);
       const raw = String(speedToSlider(spd));
       const formatted = formatSpeed(spd);
@@ -3374,6 +3403,7 @@ async function boot() {
     // Scenario & Restart
     scenarioSelect.addEventListener('change', () => {
       try {
+        restoreFollowSpeed();
         const cfgJson = app.set_scenario(scenarioSelect.value);
         captureScenarioBase(cfgJson);
         syncConfigSliders(cfgJson);
@@ -3392,6 +3422,7 @@ async function boot() {
     });
 
     const triggerRestart = (label = 'New seed started') => {
+      restoreFollowSpeed();
       app.restart();
       setPhysicsDirty(false);
       syncAutopilotUi();
@@ -3400,6 +3431,7 @@ async function boot() {
     };
 
     const triggerApplyKeepSeed = () => {
+      restoreFollowSpeed();
       const cfgJson = app.apply_config_keep_seed();
       syncConfigSliders(cfgJson);
       syncAutopilotUi();
@@ -3422,6 +3454,7 @@ async function boot() {
 
     const onSpeedInput = (sourceSlider) => {
       savedSpeedBeforeMoons = null;
+      savedSpeedBeforeFollow = null;
       const spd = sliderToSpeed(sourceSlider.value);
       setSpeedUi(spd);
       markTelemetryDirty();
@@ -3437,9 +3470,10 @@ async function boot() {
         setSpeedUi(0.1);
         markTelemetryDirty();
         toast('Slowed to 0.10× for 3D moons');
-      } else if (savedSpeedBeforeMoons !== null) {
-        const prev = savedSpeedBeforeMoons;
+      } else if (savedSpeedBeforeMoons !== null || savedSpeedBeforeFollow !== null) {
+        const prev = savedSpeedBeforeMoons ?? savedSpeedBeforeFollow;
         savedSpeedBeforeMoons = null;
+        savedSpeedBeforeFollow = null;
         setSpeedUi(prev);
         markTelemetryDirty();
         toast(`Speed restored to ${formatSpeed(prev)}`);
@@ -3453,6 +3487,7 @@ async function boot() {
     });
 
     const applyViewPreset = (id) => {
+      restoreFollowSpeed();
       app.set_camera_preset(id);
       viewSelect.value = id;
       syncAutopilotUi();
@@ -3461,6 +3496,7 @@ async function boot() {
     };
 
     const resetScenarioView = () => {
+      restoreFollowSpeed();
       app.reset_view();
       viewSelect.value =
         scenarioSelect.value === 'compact-super-earths' ||
@@ -3576,6 +3612,7 @@ async function boot() {
       toggleChart.checked = show;
       chartCard.hidden = !show;
       if (show && window.innerWidth < 640 && !inspectorCard.hidden) {
+        restoreFollowSpeed();
         app.clear_selection();
         inspectorCard.hidden = true;
       }
@@ -3670,6 +3707,7 @@ async function boot() {
         syncPlayPauseUi();
       }
       const launched = app.trigger_star_flyby();
+      if (launched) restoreFollowSpeed();
       panelCtrl.collapse();
       syncAutopilotUi();
       markTelemetryDirty();
@@ -3792,6 +3830,7 @@ async function boot() {
     });
     document.getElementById('chart-close')?.addEventListener('click', () => setChartVisible(false));
     document.getElementById('insp-close')?.addEventListener('click', () => {
+      restoreFollowSpeed();
       app.clear_selection();
       inspectorCard.hidden = true;
       markTelemetryDirty();
@@ -3879,9 +3918,11 @@ async function boot() {
         const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
         const pickedId = app.pick_at_ndc(ndcX, ndcY);
         if (pickedId > 0) {
+          applyCalmFollowSpeed(pickedId);
           syncAutopilotUi();
           markTelemetryDirty();
         } else {
+          restoreFollowSpeed();
           inspectorCard.hidden = true;
         }
       }
@@ -3909,8 +3950,11 @@ async function boot() {
       const rect = canvas.getBoundingClientRect();
       const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       const ndcY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
-      if (app.pick_at_ndc(ndcX, ndcY) === 0) {
+      const pickedId = app.pick_at_ndc(ndcX, ndcY);
+      if (pickedId === 0) {
         resetScenarioView();
+      } else {
+        applyCalmFollowSpeed(pickedId);
       }
     });
 
@@ -3938,6 +3982,7 @@ async function boot() {
             document.getElementById('controls-toggle')?.focus();
           } else if (!inspectorCard.hidden) {
             e.preventDefault();
+            restoreFollowSpeed();
             app.clear_selection();
             inspectorCard.hidden = true;
             canvas.focus({ preventScroll: true });
@@ -4236,14 +4281,15 @@ async function boot() {
             inspMoonsWrap.hidden = false;
             const slowFor3d = app.is_paused() || app.speed() < 0.18;
             if (inspMoons3dBtn) {
+              const restoreTarget = savedSpeedBeforeMoons ?? savedSpeedBeforeFollow;
               if (!slowFor3d) {
                 inspMoons3dBtn.hidden = false;
                 inspMoons3dBtn.classList.remove('is-active');
                 inspMoons3dBtn.textContent = 'View 3D Moons (0.10×)';
-              } else if (savedSpeedBeforeMoons !== null) {
+              } else if (restoreTarget !== null) {
                 inspMoons3dBtn.hidden = false;
                 inspMoons3dBtn.classList.add('is-active');
-                inspMoons3dBtn.textContent = `Restore (${formatSpeed(savedSpeedBeforeMoons)})`;
+                inspMoons3dBtn.textContent = `Restore (${formatSpeed(restoreTarget)})`;
               } else {
                 inspMoons3dBtn.hidden = true;
               }
@@ -4256,8 +4302,11 @@ async function boot() {
           }
         }
       } else {
-        if (lastInspectedId !== null && !inspectorCard.hidden) {
-          inspectorCard.hidden = true;
+        if (lastInspectedId !== null) {
+          restoreFollowSpeed();
+          if (!inspectorCard.hidden) {
+            inspectorCard.hidden = true;
+          }
         }
         lastInspectedId = null;
         lastInspectedImpacts = 0;

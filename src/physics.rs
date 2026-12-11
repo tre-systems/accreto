@@ -264,7 +264,13 @@ impl Body {
         focus_blend: f64,
     ) -> f64 {
         let phys = self.physical_radius_au().max(1e-6);
-        let r = self.pos.length().max(0.015);
+        // Use stable Keplerian periapsis for bound orbits so eccentric inner planets never
+        // pulse in apparent diameter or zoom-floor clearance around their orbit!
+        let r = if !self.is_rogue && self.eccentricity < 0.92 && self.semi_major_axis_au > 0.01 {
+            (self.semi_major_axis_au * (1.0 - self.eccentricity.min(0.85))).max(0.015)
+        } else {
+            self.pos.length().max(0.015)
+        };
         let clearance = (r - star_vis_rad).max(0.004);
         let frac = if has_rings { 0.32 } else { 0.48 };
         let t = if is_focused {
@@ -3493,18 +3499,45 @@ impl Simulation {
         let m_s = star.mass_solar;
         let phys_star = star_radius_au(m_s, self.age_myr);
 
-        // Closest major planet distance to THIS star
+        // Closest major planet clearance to THIS star using stable Keplerian periapsis
+        // (guarantees strict non-overlap at perihelion with zero per-orbit radius pulsation!)
+        let star_apo = if star.role == StarRole::OuterCompanion {
+            0.0
+        } else {
+            star.semi_major_axis_au * (1.0 + star.eccentricity.min(0.70))
+        };
         let mut r_closest_major = 2.0_f64;
         for b in &self.bodies {
             if b.alive && !b.is_rogue && b.total_mass_me() >= 0.12 {
-                r_closest_major = r_closest_major.min((b.pos - star.pos).length().max(0.015));
+                let r_b = if star.role == StarRole::OuterCompanion {
+                    (b.pos - star.pos).length().max(0.015)
+                } else if b.eccentricity < 0.92 && b.semi_major_axis_au > 0.01 {
+                    let q = b.semi_major_axis_au * (1.0 - b.eccentricity.min(0.85));
+                    (q - star_apo).max(0.015)
+                } else {
+                    (b.pos - star.pos).length().max(0.015)
+                };
+                r_closest_major = r_closest_major.min(r_b);
             }
         }
-        // Closest sibling bound star separation (keeps tight circumbinary pairs crisply resolved!)
+        // Closest sibling bound star periapsis separation (keeps tight eccentric circumbinary pairs steady!)
         let mut d_closest_star = f64::INFINITY;
         for (j, other) in self.stars.iter().enumerate() {
             if j != star_idx {
-                d_closest_star = d_closest_star.min((other.pos - star.pos).length().max(0.02));
+                let d_s = if star.role != StarRole::OuterCompanion
+                    && other.role != StarRole::OuterCompanion
+                {
+                    (self.config.binary_sep_au * (1.0 - self.config.binary_ecc.min(0.70))).max(0.02)
+                } else {
+                    let a_outer = star.semi_major_axis_au.max(other.semi_major_axis_au);
+                    let e_outer = if star.role == StarRole::OuterCompanion {
+                        star.eccentricity
+                    } else {
+                        other.eccentricity
+                    };
+                    (a_outer * (1.0 - e_outer.min(0.70)) - star_apo).max(0.02)
+                };
+                d_closest_star = d_closest_star.min(d_s);
             }
         }
 
@@ -4951,6 +4984,58 @@ mod tests {
             snap_tri.planet_count >= 1,
             "Hierarchical Trinary should form >= 1 circumbinary planet, got {}",
             snap_tri.planet_count
+        );
+    }
+
+    #[test]
+    fn periapsis_display_sizing_has_zero_orbital_pulsation() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::Circumbinary));
+        // Add an eccentric inner planet (a = 0.45 AU, e = 0.25 -> r swings 0.3375..0.5625 AU)
+        // and inspect both it and an outer planet at perihelion vs aphelion!
+        let mut inner = sim.bodies[0].clone();
+        inner.id = 9001;
+        inner.alive = true;
+        inner.is_rogue = false;
+        inner.silicate_me = 2.0;
+        inner.semi_major_axis_au = 0.45;
+        inner.eccentricity = 0.25;
+        inner.pos = DVec3::new(0.45 * 0.75, 0.0, 0.0); // perihelion
+
+        sim.bodies.push(inner);
+        sim.selected_body_id = Some(9001);
+
+        let star_peri = sim.star_visual_radius_for_mode(1.0, PlanetScaleMode::Adaptive);
+        let disp_peri = sim.body_by_id(9001).unwrap().display_radius_for_view(
+            star_peri,
+            false,
+            1.0,
+            PlanetScaleMode::Adaptive,
+            true,
+            1.0,
+        );
+
+        // Move both the inner planet to aphelion and the inner binary stars around their eccentric orbit
+        sim.bodies.last_mut().unwrap().pos = DVec3::new(-0.45 * 1.25, 0.0, 0.0);
+        sim.stars[0].pos = DVec3::new(0.0, 0.0, 0.22);
+        sim.stars[1].pos = DVec3::new(0.0, 0.0, -0.35);
+
+        let star_apo = sim.star_visual_radius_for_mode(1.0, PlanetScaleMode::Adaptive);
+        let disp_apo = sim.body_by_id(9001).unwrap().display_radius_for_view(
+            star_apo,
+            false,
+            1.0,
+            PlanetScaleMode::Adaptive,
+            true,
+            1.0,
+        );
+
+        assert!(
+            (star_peri - star_apo).abs() < 1e-12,
+            "star_visual_radius must not pulse across eccentric orbits: peri={star_peri}, apo={star_apo}"
+        );
+        assert!(
+            (disp_peri - disp_apo).abs() < 1e-12,
+            "focused planet display_radius must not pulse across eccentric orbits: peri={disp_peri}, apo={disp_apo}"
         );
     }
 }

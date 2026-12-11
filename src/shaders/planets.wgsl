@@ -42,7 +42,7 @@ struct GpuPlanet {
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
-    @location(0) world_pos: vec3<f32>,
+    @location(0) ray_vec: vec3<f32>,
     @location(1) @interpolate(flat) instance_id: u32,
     @location(2) quad_uv: vec2<f32>,
 };
@@ -141,7 +141,7 @@ fn vs_main(
     if (cull) {
         var culled: VsOut;
         culled.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        culled.world_pos = billboard_center;
+        culled.ray_vec = vec3<f32>(0.0, 0.0, 1.0);
         culled.instance_id = ii;
         culled.quad_uv = vec2<f32>(0.0);
         return culled;
@@ -156,13 +156,14 @@ fn vs_main(
     let right = normalize(cross(ref_up, to_cam));
     let up = normalize(cross(to_cam, right));
 
-    let quad_pos = billboard_center
-        + (right * corner.x + up * corner.y) * quad_half
+    let quad_rel = (right * corner.x + up * corner.y) * quad_half
         + to_cam * (billboard_rad * cam_shift);
+    let quad_pos = billboard_center + quad_rel;
 
     var out: VsOut;
     out.clip_pos = scene.view_proj * vec4<f32>(quad_pos, 1.0);
-    out.world_pos = quad_pos;
+    // Camera-relative ray vector avoids f32 cancellation when inspecting distant outer worlds!
+    out.ray_vec = c_rel + quad_rel;
     out.instance_id = ii;
     out.quad_uv = corner;
     return out;
@@ -451,7 +452,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let gas = scene.time_and_disk.z;
 
     let ro = scene.camera_pos.xyz;
-    let rd = normalize(in.world_pos - ro);
+    let rd = normalize(in.ray_vec);
     let oc = ro - center;
 
     let b = dot(oc, rd);
@@ -515,16 +516,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let jitter_t = ign_hash(in.clip_pos.xy);
         for (var st_i = 0; st_i < steps_t; st_i = st_i + 1) {
             let tc = t0 + (f32(st_i) + jitter_t) * dt_t;
-            let pw = ro + rd * tc;
-            let dp = pw - center;
+            let dp = oc + rd * tc;
             let s_along = dot(dp, anti_star) / tail_len;
             if (s_along < -0.02 || s_along > 1.02) {
                 continue;
             }
             let s_clamped = clamp(s_along, 0.0, 1.0);
             // Gentle Coriolis curvature trailing behind orbital motion
-            let spine = center + anti_star * (s_clamped * tail_len) + v_trail * (s_clamped * s_clamped * tail_len * 0.30);
-            let d_vec = pw - spine;
+            let spine_rel = anti_star * (s_clamped * tail_len) + v_trail * (s_clamped * s_clamped * tail_len * 0.30);
+            let d_vec = dp - spine_rel;
             let d_axis = length(d_vec);
             let w_cone = rad * (0.95 + 1.55 * pow(s_clamped, 0.72));
             let r_cone = d_axis / max(w_cone, 1e-4);
@@ -612,8 +612,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             }
             return vec4<f32>(m_glint, 0.0);
         }
-        let hit_p = ro + rd * th_m;
-        let n_geom_m = normalize(hit_p - center);
+        let hit_rel_m = oc + rd * th_m;
+        let hit_p = center + hit_rel_m;
+        let n_geom_m = normalize(hit_rel_m);
         var n = n_geom_m;
         let view_dir = -rd;
         let ndotv = clamp(dot(n, view_dir), 0.0, 1.0);
@@ -789,8 +790,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
                 for (var s_i = 0; s_i < steps; s_i = s_i + 1) {
                     let t_cur = t0 + (f32(s_i) + jitter_p) * dt_s;
-                    let p_w = ro + rd * t_cur;
-                    let q = (p_w - center) / max(r_env, 1e-4);
+                    let q = (oc + rd * t_cur) / max(r_env, 1e-4);
 
                     let qx = dot(q, u_ax);
                     let qy = dot(q, v_sh);
@@ -909,8 +909,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         if (disc >= 0.0 && sphere_aa > 0.001) {
             let t_hit = -b - sqrt(disc);
             if (t_hit > 0.0) {
-                let hit_p = ro + rd * t_hit;
-                let n = normalize(hit_p - center);
+                let n = normalize(oc + rd * t_hit);
                 let ndotv = clamp(dot(n, -rd), 0.0, 1.0);
                 // Dual counter-rotating solar granulation + magnetized T-Tauri starspots & bright faculae!
                 let n_rot_a = rotate_y(n, time * 0.14);
@@ -1091,7 +1090,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         if (abs(denom) > 1e-4) {
             let tr = -dot(oc, ring_n) / denom;
             if (tr > 0.0) {
-                let rp = (ro + rd * tr) - center;
+                let rp = oc + rd * tr;
                 let r_ring = length(rp) / max(rad, 1e-5);
                 let cpd_t = smoothstep(0.10, 0.36, gas);
                 let r_outer = select(mix(2.45, 3.05, cpd_t), 2.68, is_synestia_ring);
@@ -1196,8 +1195,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Main 3D shaded oblate planet (adaptive FBM octave & crater LOD from projected angular size!)
     if (hit_sphere) {
         let octs = select(select(5, 3, ang_rad < 0.045), 2, ang_rad < 0.012);
-        let hit_p = ro + rd * t_sphere;
-        let hp_tilt = rotate_x(hit_p - center, -tilt);
+        let hit_rel = oc + rd * t_sphere;
+        let hit_p = center + hit_rel;
+        let hp_tilt = rotate_x(hit_rel, -tilt);
         let n_geom = normalize(rotate_x(vec3<f32>(hp_tilt.x, hp_tilt.y * inv_b_axis * inv_b_axis, hp_tilt.z), tilt));
         var n = n_geom;
         let light_dir = dom_light_dir;
@@ -1665,9 +1665,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             if (ring_s > 0.05) {
                 let d_l = dot(l_dir, ring_n_sh);
                 if (abs(d_l) > 1.0e-4) {
-                    let tl = -dot(hit_p - center, ring_n_sh) / d_l;
+                    let tl = -dot(hit_rel, ring_n_sh) / d_l;
                     if (tl > 0.0) {
-                        let r_hit = length((hit_p - center) + l_dir * tl) / max(rad, 1.0e-5);
+                        let r_hit = length(hit_rel + l_dir * tl) / max(rad, 1.0e-5);
                         if (r_hit > 1.24 && r_hit < r_out_sh) {
                             let sh_prof = cassini_ring_profile(r_hit, seed);
                             let cpd_tau = smoothstep(1.24, 1.45, r_hit) * (1.0 - smoothstep(r_out_sh - 0.35, r_out_sh, r_hit)) * 0.65;

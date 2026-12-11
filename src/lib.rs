@@ -27,7 +27,7 @@ use crate::physics::Simulation;
 use crate::renderer::{COMPACT_PARTICLE_COUNT, DEFAULT_PARTICLE_COUNT, Renderer, VisualSettings};
 use crate::scenarios::{ScenarioId, SimConfig, StarArchitecture};
 use crate::units::{PlanetScaleMode, adaptive_zoom_scale};
-use glam::{Vec2, Vec3};
+use glam::Vec2;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -135,10 +135,7 @@ impl AccretoApp {
             } else {
                 (disp_r * 3.8).clamp(0.028, 1.5)
             };
-            (
-                Some(Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32)),
-                min_d,
-            )
+            (Some(b.pos), min_d)
         } else {
             let m_sqrt = (self.sim.host_mass_solar() as f32).sqrt();
             let cb_min = if self.sim.config.star_architecture.is_circumbinary() {
@@ -266,7 +263,7 @@ impl AccretoApp {
     }
 
     pub fn set_speed(&mut self, speed: f64) {
-        self.speed_mult = speed.clamp(0.05, 16.0);
+        self.speed_mult = speed.clamp(0.004, 16.0);
     }
 
     pub fn speed(&self) -> f64 {
@@ -580,15 +577,33 @@ impl AccretoApp {
         }
     }
 
+    /// Calm close-up inspection speed multiplier for body `id` so its co-orbiting camera
+    /// glides serenely (>= ~16 s/orbit, zero starfield streaking or seasonal ring rocking).
+    pub fn follow_calm_speed(&self, id: u32) -> f64 {
+        let Some(b) = self.sim.body_by_id(id) else {
+            return self.speed_mult;
+        };
+        if b.is_rogue || b.eccentricity >= 0.92 {
+            return self.speed_mult;
+        }
+        let a = b.semi_major_axis_au.max(0.015);
+        let m_host = self.sim.host_mass_solar().max(0.08);
+        let period_yr = (a.powi(3) / m_host).sqrt();
+        // 2.6 orbital yr/s at 1x -> 16 s per real-time orbit gives <= 22.5 deg/s camera pan!
+        (period_yr / (2.6 * 16.0)).clamp(0.004, 16.0)
+    }
+
     pub fn select_body(&mut self, id: u32) {
+        let same_body = self.sim.selected_body_id == Some(id);
         if let Some(b) = self.sim.body_by_id(id) {
-            let pos = Vec3::new(b.pos.x as f32, b.pos.y as f32, b.pos.z as f32);
+            let pos = b.pos;
             let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
                 || b.synestia_ring_strength(self.sim.age_myr, self.sim.host_mass_solar()) > 0.05;
+            let is_bound = !b.is_rogue && b.eccentricity < 0.92;
             self.sim.selected_body_id = Some(id);
             let star_r = self
                 .sim
-                .star_visual_radius_for_mode((pos.length() * 2.5) as f64, self.visual.scale_mode);
+                .star_visual_radius_for_mode(pos.length() * 2.5, self.visual.scale_mode);
             let rad = self
                 .sim
                 .body_by_id(id)
@@ -603,7 +618,7 @@ impl AccretoApp {
                     ) as f32
                 })
                 .unwrap_or(0.05);
-            self.camera.focus_body(pos, rad, has_r);
+            self.camera.focus_body(pos, rad, has_r, is_bound, same_body);
         }
     }
 
