@@ -189,7 +189,11 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
     let vig = 1.0 - 0.14 * dot(centered, centered);
     col *= max(vig, 0.76);
 
-    col = agx_tonemap(col * 1.15);
+    // Use the broad bloom level as a local light meter around bright
+    // photospheres and impact flashes, leaving the faint disk untouched.
+    let surrounds = dot(b_eighth, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let exposure = mix(1.15, 0.87, smoothstep(0.08, 2.5, surrounds));
+    col = agx_tonemap(col * exposure);
 
     // Scale IGN dither cleanly to sRGB vs linear hardware-sRGB output (avoids 13x dark-space amplification!)
     let dither_amp = select(1.0 / 3000.0, 1.0 / 255.0, post.params.w > 0.5);

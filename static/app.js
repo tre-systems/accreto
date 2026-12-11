@@ -2908,6 +2908,179 @@ function setupInfoButtons(panelCtrl) {
   };
 }
 
+function createFormationHistory(app, dirty, signal) {
+  const panel = document.getElementById('formation-history');
+  const events = document.getElementById('history-events');
+  const step = document.getElementById('history-step');
+  const ctx = document.getElementById('history-plot').getContext('2d');
+  const note = document.getElementById('history-note');
+  const pairs = document.getElementById('history-pairs');
+  const mass = (m) => `${m < 0.01 ? m.toPrecision(2) : Number(m.toPrecision(3))} M⊕`;
+  let id = null;
+  let points = [];
+  let cursor = null;
+  let optionsKey = '';
+
+  panel.addEventListener('toggle', () => {
+    cursor = null;
+    dirty();
+  }, { signal });
+  function choose(index) {
+    cursor = index < points.length - 1 ? points[index] : null;
+    dirty();
+  }
+  events.addEventListener('change', () => {
+    choose(events.value === 'now' ? points.length - 1 : Number(events.value));
+  }, { signal });
+  step.addEventListener('input', () => choose(Number(step.value)), { signal });
+
+  function draw(index) {
+    const latest = Math.max(points.at(-1).age, 1e-9);
+    const x = (p) => 4 + 236 * p.age / latest;
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
+    ctx.clearRect(0, 0, 244, 80);
+    function trace(y, color, dashed = false) {
+      ctx.beginPath();
+      ctx.setLineDash(dashed ? [3, 3] : []);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = dashed ? 1 : 1.5;
+      for (const p of points) ctx.lineTo(x(p), y(p));
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = color;
+      for (const p of points) {
+        if (p !== points[index] && (dashed || !p.encounter)) continue;
+        ctx.beginPath();
+        ctx.arc(x(p), y(p), p === points[index] ? 2.8 : 1.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    const logMass = (p) => Math.log10(Math.max(1e-12, p.mass));
+    const lo = Math.min(...points.map(logMass));
+    const span = Math.max(0.1, Math.max(...points.map(logMass)) - lo);
+    const far = Math.max(0.1, ...points.map(p => Math.max(p.orbit, p.snow)));
+    ctx.fillStyle = 'rgba(210,222,255,0.2)';
+    ctx.fillRect(4, 39, 236, 1);
+    ctx.fillRect(x(points[index]), 2, 1, 76);
+    trace(p => 34 - (logMass(p) - lo) * 29 / span, '#ffc97a');
+    trace(p => 75 - p.snow * 30 / far, '#b3c9ff', true);
+    trace(p => 75 - Math.max(0, p.orbit) * 30 / far, '#80e2d9');
+  }
+
+  return (tel) => {
+    const sel = tel.selected_body;
+    panel.hidden = !sel || sel.is_rogue;
+    if (id !== sel?.id || panel.hidden) {
+      id = sel?.id;
+      cursor = null;
+      optionsKey = '';
+      if (panel.hidden) panel.open = false;
+    }
+    if (!panel.open || panel.hidden) return null;
+    const track = JSON.parse(app.formation_history_json());
+    if (!track) return null;
+    points = [...track.points, track.now];
+    // Keep the selected event fixed as new samples arrive. A thinned sample
+    // falls back to the nearest remaining time on the same branch.
+    const last = points.length - 1;
+    let index = last;
+    if (cursor) {
+      index = points.findIndex(p => p.age === cursor.age && p.event === cursor.event &&
+        p.encounter?.other === cursor.encounter?.other);
+      if (index < 0) {
+        index = points.reduce((best, p, i) =>
+          Math.abs(p.age - cursor.age) < Math.abs(points[best].age - cursor.age) ? i : best, 0);
+      }
+    }
+    // Avoid rebuilding a native dropdown while the user is choosing an event.
+    const key = track.points.flatMap((p, i) => p.event ? [`${i}/${p.age}/${p.event}`] : []).join('|');
+    if (key !== optionsKey) {
+      optionsKey = key;
+      const options = [new Option('Now', 'now')];
+      track.points.forEach((p, i) => {
+        if (p.event) options.push(new Option(`${p.age.toFixed(3)} Myr · ${p.event}`, String(i)));
+      });
+      const sample = new Option('Recorded sample', '');
+      sample.disabled = true;
+      options.push(sample);
+      events.replaceChildren(...options);
+    }
+    const p = points[index];
+    events.value = index === last ? 'now' : p.event ? String(index) : '';
+    step.max = String(last);
+    step.value = String(index);
+    const age = `${p.age.toFixed(3)} Myr`;
+    step.setAttribute('aria-valuetext', `${age}, ${mass(p.mass)}, ${formatAuLabel(p.orbit)}`);
+    document.getElementById('history-mass').textContent = `Mass ${mass(p.mass)}`;
+    document.getElementById('history-orbit').textContent = `Orbit ${formatAuLabel(p.orbit)}`;
+    document.getElementById('history-age').textContent = age;
+    document.getElementById('history-snow').textContent = `┄ Snow line ${formatAuLabel(p.snow)}`;
+    const hit = p.encounter;
+    const seed = points[0];
+    if (hit) {
+      const delta = p.mass - hit.previous_mass;
+      const change = delta === 0 ? 'Mass stayed constant.' :
+        `${delta > 0 ? 'Gained' : 'Lost'} ${mass(Math.abs(delta))} from a starting mass of ${mass(hit.previous_mass)}.`;
+      note.textContent = `Encounter with #${hit.other} (${mass(hit.other_mass)}). ${change}`;
+    } else if (p.event === 'First disk gas captured') {
+      note.textContent = `This body began gathering gas directly from the disk. Envelope mass at this step was ${mass(p.gas)}.`;
+    } else if (p.event === 'Gas giant threshold') {
+      note.textContent = 'Mass reached at least 30 M⊕ with at least 30% hydrogen and helium.';
+    } else {
+      note.textContent = `Seed #${track.id} formed at ${formatAuLabel(seed.orbit)}, ${track.beyond_snow ? 'beyond' : 'inside'} the snow line. Events follow this seed only.`;
+      if (track.omitted_impacts) note.textContent += ' Showing the last 32 encounters.';
+    }
+    pairs.hidden = index !== last || !track.pairs.length;
+    if (!pairs.hidden) {
+      pairs.textContent = track.pairs.map(pair => {
+        const other = pair.inner === id ? pair.outer : pair.inner;
+        const label = tel.chart_bodies.find(b => b.id === other)?.label || `#${other}`;
+        const status = pair.orbits === 0 ? 'Waiting for usable angles' :
+          !pair.spans_deg ? `Tracking angles · ${Math.floor(pair.orbits)}/48 orbits` :
+          pair.librating.some(Boolean) ? 'Possible resonance' : 'No libration detected';
+        return `${label} · near ${pair.j}:${pair.j - 1} (${pair.ratio.toFixed(3)})\n${status} ↗`;
+      }).join('\n');
+    }
+    draw(index);
+    return p;
+  };
+}
+
+function createBudgetReadings(app, dirty, signal) {
+  const panel = document.getElementById('system-budget');
+  const readings = document.getElementById('budget-readings');
+  const guide = document.getElementById('epoch-guide');
+  panel.addEventListener('toggle', dirty, { signal });
+  guide.addEventListener('toggle', dirty, { signal });
+  const number = (v) => v == null ? '—' : Number(v.toPrecision(4)).toLocaleString('en', { maximumSignificantDigits: 4 });
+  return () => {
+    if (!panel.open || !guide.matches(':popover-open')) return;
+    const b = JSON.parse(app.budget_json());
+    const t = b.transfers;
+    const rows = [
+      ['Sample age', formatAge(b.age_myr)], ['Initial mass', number(b.initial_me)],
+      ['Disk', number(b.disk_me)], ['Bodies', number(b.bodies_me)],
+      ['Disk losses', number(t.disk_transport_me + t.tidal_me)],
+      ['Ejected or accreted by stars', number(t.ejected_me + t.stellar_me)],
+      ['Gas lost by bodies', number(t.stripped_me + t.evaporated_me)],
+      ['Injected − replaced', number(t.injected_me - t.replaced_me)],
+      ['Mass residual', b.residual_me.toExponential(1)],
+      ['Energy ΔE / |E₀|', number(b.energy_change)],
+      ['Angular change |ΔL| / |L₀|', number(b.angular_change)],
+    ];
+    if (readings.childElementCount !== rows.length) {
+      readings.replaceChildren(...rows.map(([title]) => {
+        const row = document.createElement('div');
+        const dt = document.createElement('dt');
+        dt.textContent = title;
+        row.append(dt, document.createElement('dd'));
+        return row;
+      }));
+    }
+    rows.forEach(([, value], i) => { readings.children[i].lastChild.textContent = value; });
+  };
+}
+
 function createMassChart(canvasEl, onPickBodyId) {
   const ctx = canvasEl.getContext('2d');
   let plottedPoints = [];
@@ -3619,6 +3792,7 @@ async function boot() {
       const slowFor3d = app.is_paused() || app.speed() < 0.18;
       if (!slowFor3d) {
         savedSpeedBeforeMoons = app.speed();
+        app.frame_moons();
         setSpeedUi(0.1);
         markTelemetryDirty();
         toast('Slowed to 0.10× for 3D moons');
@@ -4282,8 +4456,12 @@ async function boot() {
     };
     expandInspector.addEventListener('click', () => {
       setInspectorExpanded(expandInspector.getAttribute('aria-expanded') !== 'true');
+      markTelemetryDirty();
     });
 
+    const updateHistory = createFormationHistory(app, markTelemetryDirty, signal);
+    const updateBudget = createBudgetReadings(app, markTelemetryDirty, signal);
+    const hzRange = (inner, outer) => `${inner.toFixed(2)}–${outer.toFixed(2)} AU`;
     let lastInspectedId = null;
     let lastInspectedImpacts = 0;
 
@@ -4298,6 +4476,9 @@ async function boot() {
 
     const updateTelemetryUi = () => {
       const tel = JSON.parse(app.telemetry_json());
+      updateBudget();
+      document.getElementById('hz-mature').textContent = hzRange(tel.hz_inner_au, tel.hz_outer_au);
+      document.getElementById('hz-current').textContent = hzRange(...tel.current_flux_au);
       const dotColor = EPOCH_COLORS[tel.epoch] || '#ffc97a';
       const gasPct = `${Math.round(tel.gas_fraction * 100)}%`;
 
@@ -4370,6 +4551,7 @@ async function boot() {
       }
 
       const sel = tel.selected_body;
+      const point = updateHistory(tel);
       if (sel) {
         if (window.innerWidth <= 640 && !chartCard.hidden) {
           setChartVisible(false);
@@ -4387,7 +4569,8 @@ async function boot() {
         if (inspectorCard.hidden) setInspectorExpanded(false);
         inspectorCard.hidden = false;
         inspName.textContent = sel.label;
-        inspKind.textContent = compactScreen.matches
+        const showingHistory = point && (!compactScreen.matches || expandInspector.getAttribute('aria-expanded') === 'true');
+        inspKind.textContent = showingHistory ? `Now · ${sel.kind_label}` : compactScreen.matches
           ? `${sel.kind_label} · ${formatMass(sel.mass_me, sel.mass_mj)} · ${formatAuLabel(sel.semi_major_axis_au)}`
           : sel.kind_label;
         inspHzBadge.hidden = !sel.in_habitable_zone;
@@ -4424,7 +4607,12 @@ async function boot() {
         inspTemp.textContent = `${Math.round(sel.temperature_k)} K`;
         inspImpacts.textContent = String(sel.impact_count);
 
-        const [fe, si, h2o, gas] = roundPercentagesTo100([
+        const [fe, si, h2o, gas] = roundPercentagesTo100(point ? [
+          point.iron,
+          point.mass - point.iron - point.volatiles - point.gas,
+          point.volatiles,
+          point.gas,
+        ] : [
           sel.iron_pct,
           sel.silicate_pct,
           sel.water_pct,

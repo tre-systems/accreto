@@ -96,7 +96,13 @@ impl Camera {
 
     pub fn set_aspect(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
-            self.aspect = width as f32 / height as f32;
+            let aspect = width as f32 / height as f32;
+            if self.pre_focus_distance.is_some() {
+                let factor = self.aspect.clamp(0.32, 1.) / aspect.clamp(0.32, 1.);
+                self.target_distance =
+                    (self.target_distance * factor).clamp(self.min_distance, 115.);
+            }
+            self.aspect = aspect;
         }
     }
 
@@ -200,6 +206,8 @@ impl Camera {
         } else {
             (body_vis_radius * 6.8).clamp(min_d, 4.8)
         };
+        // Keep the same fraction of the shorter viewport axis in portrait.
+        let ideal_dist = ideal_dist / self.aspect.clamp(0.32, 1.);
         if !same_body
             || self.target_distance > ideal_dist * 1.85
             || self.target_distance < min_d * 1.05
@@ -236,6 +244,11 @@ impl Camera {
         if let Some(prev) = self.pre_focus_distance.take() {
             self.target_distance = prev.clamp(self.min_distance, 115.0);
         }
+    }
+
+    pub fn frame_radius(&mut self, radius: f32) {
+        let half_angle = (self.fov_y * 0.5).tan() * self.aspect.clamp(0.32, 1.);
+        self.pull_out_to(radius / half_angle);
     }
 
     pub fn pull_out_to(&mut self, min_target_dist: f32) {
@@ -455,6 +468,20 @@ mod tests {
     use super::*;
     use crate::physics::Simulation;
     use crate::scenarios::{ScenarioId, SimConfig};
+
+    #[test]
+    fn portrait_focus_preserves_apparent_width_and_restores_system_view() {
+        let mut camera = Camera::new(1.6);
+        let system = camera.target_distance;
+        camera.focus_body(DVec3::X, 0.08, true, true, false);
+        let initial = camera.target_distance;
+        camera.set_aspect(390, 844);
+        assert!((camera.target_distance * camera.aspect - initial).abs() < 1e-6);
+        camera.frame_radius(0.48);
+        assert!(camera.target_distance * camera.aspect > initial);
+        camera.clear_focus();
+        assert_eq!(camera.target_distance, system);
+    }
 
     #[test]
     fn camera_picks_projected_body_and_ignores_behind_camera() {

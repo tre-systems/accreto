@@ -53,6 +53,7 @@ pub fn align_particle_count(raw: u32) -> u32 {
 pub struct SceneUniforms {
     pub view_proj: [[f32; 4]; 4],
     pub inv_view_proj: [[f32; 4]; 4],
+    /// xyz = camera position (AU), w = close-up focus blend
     pub camera_pos: [f32; 4],
     /// xyz = camera_right, w = silicate dust sublimation radius (AU)
     pub camera_right: [f32; 4],
@@ -148,6 +149,7 @@ pub struct GpuPlanet {
     pub thermal_spin: [f32; 4],
     /// x = kind (0..8 = BodyKind, 9 = protostar, 10 = impact flash), y = seed/age_t, z = ring_strength/intensity, w = selected
     pub props: [f32; 4],
+    pub scar: [f32; 4],
 }
 
 #[repr(C)]
@@ -1040,10 +1042,19 @@ impl Renderer {
             if m < 5.0 {
                 break;
             }
-            let rp = b.pos.xz().length().max(0.1) as f32;
-            let pang = (b.pos.z as f32).atan2(b.pos.x as f32);
-            let mass_w = (((1.0 + m as f32 * 0.05).ln()) * 0.30).clamp(0.0, 1.05);
-            let inv_w = 1.0 / (rp * 0.34).max(0.30);
+            if b.is_rogue || b.eccentricity >= 1.0 {
+                continue;
+            }
+            let pos = b.display_position(sim.display_dt());
+            let radius = pos.xz().length().max(0.1);
+            let rp = radius as f32;
+            let pang = pos.z.atan2(pos.x) as f32;
+            // Illustrative wake strength scales with planet mass in units of
+            // the local thermal mass. Hotter, thicker disks open the spiral.
+            let h = sim.disk.sample_h_over_r(radius).clamp(0.022, 0.12);
+            let thermal_ratio = b.total_mass_solar() / (sim.host_mass_solar() * h.powi(3));
+            let mass_w = (0.40 * thermal_ratio.ln_1p()).min(1.05) as f32;
+            let inv_w = 1.0 / (rp * (2. * h.sqrt() as f32).clamp(0.26, 0.55)).max(0.06);
             wakes[wake_count] = GpuGiantWake {
                 wake_params: [pang, rp, mass_w, inv_w],
             };
@@ -1311,7 +1322,7 @@ impl Renderer {
         let scene_u = SceneUniforms {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: inv_vp.to_cols_array_2d(),
-            camera_pos: [eye.x, eye.y, eye.z, 1.0],
+            camera_pos: [eye.x, eye.y, eye.z, camera.scale_blend],
             camera_right: [right.x, right.y, right.z, r_sub_vis],
             camera_up: [up.x, up.y, up.z, nebula_steps],
             camera_forward: [forward.x, forward.y, forward.z, compact_flag],
@@ -1365,6 +1376,7 @@ impl Renderer {
             self.planet_scratch.push((
                 (sp - eye).length_squared(),
                 GpuPlanet {
+                    scar: [0.; 4],
                     pos_rad: [sp.x, sp.y, sp.z, st_rad],
                     comp: [st_rgb[0], st_rgb[1], st_rgb[2], corona_tight],
                     thermal_spin: [
@@ -1398,6 +1410,7 @@ impl Renderer {
             self.planet_scratch.push((
                 (fp - eye).length_squared(),
                 GpuPlanet {
+                    scar: [0.; 4],
                     pos_rad: [fp.x, fp.y, fp.z, fly_rad],
                     comp: [fly_rgb[0], fly_rgb[1], fly_rgb[2], 1.0],
                     thermal_spin: [
@@ -1449,6 +1462,7 @@ impl Renderer {
             self.planet_scratch.push((
                 (pos - eye).length_squared(),
                 GpuPlanet {
+                    scar: b.impact_scar,
                     pos_rad: [pos.x, pos.y, pos.z, disp_rad],
                     comp: [
                         (b.iron_me / total) as f32,
@@ -1523,6 +1537,7 @@ impl Renderer {
                     self.planet_scratch.push((
                         (m_pos - eye).length_squared(),
                         GpuPlanet {
+                            scar: [0.; 4],
                             pos_rad: [m_pos.x, m_pos.y, m_pos.z, m_rad],
                             // Pass host planet center & display radius for exact analytic eclipse shadows!
                             comp: [pos.x, pos.y, pos.z, disp_rad],
@@ -1548,6 +1563,7 @@ impl Renderer {
                 self.planet_scratch.push((
                     tail_sort_key,
                     GpuPlanet {
+                        scar: [0.; 4],
                         pos_rad: [pos.x, pos.y, pos.z, disp_rad],
                         comp: [anti_star.x, anti_star.y, anti_star.z, tail_len],
                         thermal_spin: [vel_dir.x, vel_dir.y, vel_dir.z, b.temperature_k as f32],
@@ -1574,6 +1590,7 @@ impl Renderer {
             self.planet_scratch.push((
                 plume_sort_key,
                 GpuPlanet {
+                    scar: [0.; 4],
                     pos_rad: [pos.x, pos.y, pos.z, plume_rad],
                     comp: [
                         ev.impact_axis.x as f32,

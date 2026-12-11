@@ -255,19 +255,24 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
             // Trailing spiral Lindblad density wakes (hoisted azimuths!)
             var wake_boost = 0.0;
+            var wake_contrast = 0.0;
             for (var g = 0u; g < giant_count; g = g + 1u) {
                 let gw = giants[g].wake_params;
                 let dr = (r - gw.y) * gw.w;
                 if (abs(dr) < 2.6) {
-                    let dtheta = ang - gw.x - dr * 2.85;
+                    let bend = dr * (0.82 + 1.36 * min(abs(dr), 1.6));
+                    let dtheta = ang - gw.x - bend;
                     let c = max(0.0, cos(dtheta));
                     let c2 = c * c;
                     let arm = c2 * c2 * c2 * c; // c^7 without expensive pow()
-                    wake_boost += arm * exp(-dr * dr * 0.65) * gw.z;
+                    let weight = exp(-dr * dr * 0.75) * gw.z * smoothstep(1.3 * dt, 4.0 * dt, gw.y);
+                    let crest = arm * arm;
+                    wake_boost += crest * weight;
+                    wake_contrast += (0.65 * crest - 0.38 * c2) * weight;
                 }
             }
 
-            let density = radial_base * vert * deep_gap * rim_boost * filaments * micro_rings * gas_vis;
+            let density = radial_base * vert * deep_gap * rim_boost * filaments * micro_rings * gas_vis * clamp(1.0 + wake_contrast, 0.64, 1.45);
             if (density < 1e-4) {
                 continue;
             }

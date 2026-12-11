@@ -82,13 +82,16 @@ fn vs_main(
     }
 
     let is_ejecta = comp > 1.5;
+    // Keep nearby debris in scale when the camera moves in to follow a planet.
+    let focus = clamp(scene.camera_pos.w, 0.0, 1.0);
+    let spark_limit = mix(0.014, 0.005, focus);
     let world_size = p.vel_size.w * select(mix(0.44, 0.54, gas), 1.38, is_ejecta);
     let min_world = clip_center.w * select(0.0017, 0.0020, is_ejecta);
     // Crisp sub-pixel pinpoint cosmic grains & asteroid belts (tighter in cleared systems!)
-    let max_world = clip_center.w * select(mix(0.0026, 0.0032, gas), 0.014, is_ejecta);
+    let max_world = clip_center.w * select(mix(0.0026, 0.0032, gas), spark_limit, is_ejecta);
     var size = clamp(max(world_size, min_world), min_world, max_world);
     let area_comp = clamp(world_size / size, 0.34, 1.0);
-    let near_lens_fade = select(smoothstep(0.18, 0.85, clip_center.w), 1.0, is_ejecta);
+    let near_lens_fade = select(smoothstep(0.18, 0.85, clip_center.w), mix(1.0, smoothstep(0.06, 0.38, clip_center.w), focus), is_ejecta);
 
     // Subtle velocity-aligned micro-streaking for blazing hot impact ejecta sparks (capped in screen space!)
     var basis_r = scene.camera_right.xyz;
@@ -106,7 +109,7 @@ fn vs_main(
             basis_u = -scene.camera_right.xyz * dir2.y + scene.camera_up.xyz * dir2.x;
             sx = 1.0 + 1.55 * clamp(heat - 0.42, 0.0, 1.0);
             sy = 0.82;
-            size = min(size, clip_center.w * 0.018 / sx);
+            size = min(size, clip_center.w * (1.28 * spark_limit) / sx);
         }
     }
 

@@ -28,13 +28,16 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 - **Solids come from a 128-bin radial disk.** Up to 141 sub-lunar seeds draw mass from nearby bins. Pebble capture, gas accretion, gap formation, migration, impacts and atmospheric escape use simplified prescriptions. The tens of thousands of visible GPU dust tracers carry no additional mass.
 - **The green band is a main-sequence reference.** A young planet in this band can still be hot. The temperature estimate includes disk and growth heating. The simulator does not calculate a surface climate or ocean coverage.
 - **The pictures use illustrative scales.** Adaptive mode enlarges planets. True Scale uses physical radii in the system view. Close-ups can magnify bodies. Moon properties follow growth and collision rules, and their orbits are illustrative.
-- **Presets are experiments.** The compact system uses a spacing rule near selected period ratios. The Grand Tack diagnostic measures reversals in disk torque. Neither establishes resonance. The [benchmark](https://accreto.tre.systems/physics#benchmark) reports outcomes for specific seeds and sampling assumptions.
+- **Follow a seed.** Select a planet and open **Formation history** to scrub through mass, orbit, the snow line and composition. Milestones track direct disk gas capture, the gas giant threshold and the last 32 direct encounters. The scene stays at the current age.
+- **Check a possible resonance.** At **Now**, the inspector screens nearby 2:1, 3:2 and 4:3 pairs for oscillating resonant angles over 48–96 outer orbits. These candidates are tentative. The compact spacing rule and Grand Tack torque diagnostic are separate.
+- **Check the model.** Open the epoch indicator for the mass budget and changes in mechanical energy and angular momentum. The [benchmark](https://accreto.tre.systems/physics#benchmark) compares projected giant counts with survey data and shows how timestep choices affect the results. Compact systems remain especially sensitive.
 
 ## Architecture
 
 | Layer | Technology | Responsibility |
 | --- | --- | --- |
 | Astrophysics & 1D Disk | Rust (`src/disk.rs`, `src/physics.rs`, `src/units.rs`) | `f64` N-body Verlet, 128-bin `DiskGrid`, accretion, migration, collisions, XUV |
+| Diagnostics | Rust (`src/history.rs`, `src/resonance.rs`, `src/diagnostics.rs`) | Sampled planet histories, resonant angles and mass accounting |
 | GPU Compute & HDR Render | `wgpu` 29 + WGSL (`src/renderer.rs`, `src/postprocess.rs`, `src/shaders/*.wgsl`) | 20k–100k (60k default) tracers, half-res volumetric disk, raycast worlds, Karis bloom, AgX Punchy |
 | Minimalist HUD & Docs | Vanilla ES modules + HTML/CSS (`static/`) | Pointer-reveal `⚙` glass drawer, bottom lineup + poster, Mass Plot, `/physics` illustrated article |
 | Hosting | Cloudflare Workers Static Assets (`wrangler.jsonc`) | Edge-cached hashed bundles with modulepreload + clean `/physics` routing on `accreto.tre.systems` |
@@ -49,6 +52,10 @@ npm test
 
 # Run 42 preset and 60 population simulations plus speed and deep-time checks
 cargo run --release --example population_benchmark
+
+# Repeat the same systems with lighter disks and compare three timestep resolutions
+cargo run --release --example population_benchmark -- --sensitivity
+cargo run --release --example convergence
 
 # Type-check wasm32 target, run strict Clippy, and run JS syntax + static hygiene checks
 npm run check && npm run lint && npm run lint:js

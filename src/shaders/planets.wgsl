@@ -35,6 +35,7 @@ struct GpuPlanet {
     thermal_spin: vec4<f32>,
     // x = kind (0..8 = planet, 9 = protostar, 10 = impact, 11 = moon, 12 = xuv tail), y = seed/age_t, z = ring_strength/intensity, w = selected
     props: vec4<f32>,
+    scar: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> scene: SceneUniforms;
@@ -999,7 +1000,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     let radial_fall = exp(-r_aniso * r_aniso * 2.95) * (1.0 - smoothstep(0.35, 1.08, r_aniso));
                     // Hollowing shell core as vapor expands outward!
                     let shell_mod = mix(1.0, smoothstep(0.08, 0.52, r_aniso) + 0.35, smoothstep(0.15, 0.72, age_t));
-                    let dens = (radial_fall * shell_mod * (0.28 + 1.25 * ridged) + polar_jet * 0.65) * fade_env;
+                    // Sheared streams of debris break away from the cooling shell.
+                    let sheet = 1.0 - smoothstep(0.03, 0.22, abs(q_aniso.z - 0.13 * (n1 - 0.5)));
+                    let fragments = sheet * smoothstep(0.32, 0.70, r_aniso) * (1.0 - smoothstep(0.78, 1.05, r_aniso))
+                        * smoothstep(0.64, 0.94, ridged) * smoothstep(0.12, 0.48, age_t);
+                    let dens = (radial_fall * shell_mod * (0.28 + 1.25 * ridged) + polar_jet * 0.65 + fragments * 0.65) * fade_env;
                     if (dens < 0.002) {
                         continue;
                     }
@@ -1063,7 +1068,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // Delicate coronal magnetic streamers + subtle chromospheric red-gold prominence glow near limb
         let corona_inner = exp(-max(r_corona - r_edge_start, 0.0) * 2.75 * c_falloff) * 1.25 * c_gain * core_boost * streamer * quad_edge_fade;
         let corona_outer = exp(-max(r_corona - r_edge_start, 0.0) * 1.48 * c_falloff) * (0.11 + 0.09 * gas) * c_gain * quad_fade;
-        let chromo_rim = exp(-pow((r_corona - 1.03) / 0.14, 2.0)) * core_ratio * 0.34 * quad_edge_fade;
+        let rim_d = (r_corona - 1.03) / 0.14;
+        let chromo_rim = exp(-rim_d * rim_d) * core_ratio * 0.34 * quad_edge_fade;
+        // Resolved limb only. Stylised loops fade with the young disk.
+        var loops = 0.0;
+        if (r_corona > 0.97 && r_corona < 1.52 && corona_rad / cam_dist_s > 0.025) {
+            let phase = time * 0.32 + 17.0 * seed;
+            let arc = vec2<f32>(sx, sy) - 0.98 * vec2<f32>(cos(phase * 0.28), sin(phase * 0.28));
+            let filament = length(arc) - (0.22 + 0.055 * sin(phase) + 0.009 * sin(ang_s * 38.0 + time));
+            let resolved = smoothstep(0.025, 0.09, corona_rad / cam_dist_s);
+            loops = resolved * (0.35 + 0.65 * gas) * (0.65 + 0.35 * cos(phase))
+                * (exp(-abs(filament) * 62.0) + 0.36 * exp(-abs(filament + 0.055) * 80.0));
+        }
         let spike_h = exp(-abs(sy) * 16.5) * exp(-abs(sx) * 0.55);
         let spike_v = exp(-abs(sx) * 16.5) * exp(-abs(sy) * 0.55);
         let spike_zoom_fade = 1.0 - smoothstep(0.04, 0.18, corona_rad / cam_dist_s);
@@ -1072,7 +1088,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let disp_w = clamp((r_corona - 1.1) * 0.32, 0.0, 1.0);
         let spike_tint = mix(star_rgb, star_rgb * vec3<f32>(1.12, 0.98, 0.90) + vec3<f32>(0.0, 0.04, 0.10) * sin(r_corona * 5.0), disp_w * 0.45);
 
-        let corona_col = (star_rgb * (corona_inner + corona_outer) + vec3<f32>(1.35, 0.45, 0.22) * chromo_rim + spike_tint * spike_mask) * flare;
+        let corona_col = (star_rgb * (corona_inner + corona_outer) + vec3<f32>(1.35, 0.45, 0.22) * (chromo_rim + 0.74 * loops) + spike_tint * spike_mask) * flare;
 
         var photo_col = vec3<f32>(0.0);
         if (disc >= 0.0 && sphere_aa > 0.001) {
@@ -2035,7 +2051,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     icy_alb *= clamp(0.94 + cr.y * 0.14 - max(-cr.x, 0.0) * 0.18, 0.78, 1.12);
                 }
 
-                let rk_alb = sil_alb * p_sil + merc_alb * p_merc + icy_alb * p_icy;
+                var rk_alb = sil_alb * p_sil + merc_alb * p_merc + icy_alb * p_icy;
                 let cr_bump = 0.038 * p_sil + 0.056 * p_merc + 0.018 * p_icy;
                 let ridge_bump = (0.016 * p_sil + 0.010 * p_merc + 0.020 * p_icy) * (0.4 + 0.6 * closeup_t);
                 var n_rk = n_geom;
@@ -2085,6 +2101,27 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     rk_atmo_s = max(rk_atmo_s, 0.62 * vapor_t);
                 }
 
+                // Cool crust develops contrasting highlands. These colours are
+                // illustrative, modulated by the bulk inventory and disk age.
+                let crust = smoothstep(0.4, 9.0, scene.time_and_disk.y) * (1.0 - glow_fiss);
+                let upland = smoothstep(0.36, 0.68, terrain * 0.75 + detail * 0.25);
+                let dry = (1.0 - smoothstep(0.02, 0.30, water_f)) * smoothstep(0.12, 0.48, iron_f);
+                let patina = mix(vec3<f32>(0.86, 0.94, 1.08), vec3<f32>(1.19, 0.92, 0.77), dry);
+                rk_alb *= mix(vec3<f32>(1.0), patina * (0.88 + upland * 0.24), crust * p_sil);
+
+                // The last impact stays fixed in the planet's rotating frame.
+                // Its luminous rim cools with the simulated thermal excess.
+                if (body.scar.w > 0.0 && bump_lod_r > 0.0) {
+                    let offset = n_local - body.scar.xyz;
+                    let d = length(offset) / body.scar.w + (detail - 0.5) * 0.16;
+                    let rim = 1.0 - smoothstep(0.015, 0.18, abs(d - 1.0));
+                    let basin = 1.0 - smoothstep(0.66, 1.02, d);
+                    let rays = smoothstep(0.97, 1.20, d) * (1.0 - smoothstep(1.23, 2.50, d))
+                        * smoothstep(0.48, 0.70, noise3(offset * (11.0 / max(length(offset), 0.001)) + seed_off));
+                    let strength = bump_lod_r * smoothstep(0.003, 0.014, body.scar.w * ang_rad);
+                    rk_alb *= 1.0 + strength * (0.36 * rim - 0.48 * basin + 0.26 * rays);
+                    rk_emit += vec3<f32>(2.6, 0.54, 0.09) * (rim + 0.36 * basin) * glow_fiss * strength;
+                }
                 core_alb += rk_alb * w_rock;
                 core_emit += rk_emit * w_rock;
                 core_n += n_rk * w_rock;

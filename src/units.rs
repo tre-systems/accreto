@@ -160,13 +160,23 @@ pub fn habitable_zone_au(star_mass_solar: f64) -> (f64, f64) {
 /// companion contributes more weighted IR heating per unit luminosity than a hotter G/F primary.
 /// Reduces identically to `habitable_zone_au` for a single star.
 pub fn multi_star_habitable_zone_au(host_star_masses: &[f64]) -> (f64, f64) {
-    if host_star_masses.is_empty() {
-        return habitable_zone_au(1.0);
-    }
+    weighted_flux_distances(host_star_masses, main_sequence_luminosity)
+}
+
+/// Flux-equivalent distances only. The spectral weights still use mature stars.
+pub fn weighted_flux_distances(
+    host_star_masses: &[f64],
+    luminosity: impl Fn(f64) -> f64,
+) -> (f64, f64) {
+    let host_star_masses = if host_star_masses.is_empty() {
+        &[1.][..]
+    } else {
+        host_star_masses
+    };
     let mut sum_in = 0.0;
     let mut sum_out = 0.0;
     for &m in host_star_masses {
-        let l_ms = main_sequence_luminosity(m);
+        let l_ms = luminosity(m);
         let (s_in, s_out) = kopparapu_s_eff(m);
         sum_in += l_ms / s_in;
         sum_out += l_ms / s_out;
@@ -437,6 +447,10 @@ mod tests {
         assert!((in1 - in_m1).abs() < 1e-12 && (out1 - out_m1).abs() < 1e-12);
 
         // Adding a secondary star pushes the circumbinary HZ strictly outward
+        let (bright_in, bright_out) =
+            weighted_flux_distances(&[0.96], |m| 4. * main_sequence_luminosity(m));
+        assert!((bright_in - 2. * in1).abs() < 1e-10);
+        assert!((bright_out - 2. * out1).abs() < 1e-10);
         let (in_cb, out_cb) = multi_star_habitable_zone_au(&[0.96, 0.46]);
         assert!(in_cb > in1 && out_cb > out1);
 

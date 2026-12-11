@@ -135,6 +135,12 @@ fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
         }
     }
 
+    assert!(
+        sim.max_sampled_residual_me() < 1e-6,
+        "body transfer imbalance for seed {}: {:?}",
+        cfg.seed,
+        sim.measure_budget()
+    );
     let mut planets: Vec<BodyRecord> = sim
         .bodies
         .iter()
@@ -691,6 +697,48 @@ fn rand_normal(rng: &mut StdRng) -> f64 {
     (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
 }
 
+// Isotropic orientations give a uniform cos(i). Integrate over viewing angle
+// instead of drawing a favourable line of sight for each synthetic system.
+fn projected_giant_weight(mass: f64) -> f64 {
+    let above = |cut: f64| (1.0 - (cut / mass).powi(2)).max(0.0).sqrt();
+    above(30.0) - above(6000.0)
+}
+
+#[test]
+fn projected_weight_respects_both_mass_limits() {
+    assert_eq!(projected_giant_weight(29.), 0.);
+    assert_eq!(projected_giant_weight(30.), 0.);
+    assert!((projected_giant_weight(50.) - 0.8).abs() < 1e-12);
+    assert!(projected_giant_weight(6000.) > 0.99);
+    assert!(projected_giant_weight(12000.) < 0.14);
+}
+
+fn report_projected_occurrence(label: &str, runs: &[RunSummary]) {
+    let rates = |lo: f64, hi: f64| {
+        let counts: Vec<f64> = runs
+            .iter()
+            .map(|system| {
+                system
+                    .planets
+                    .iter()
+                    .filter(|p| (lo..hi).contains(&p.a_au) && p.ecc < 1.)
+                    .map(|p| projected_giant_weight(p.mass_me))
+                    .sum()
+            })
+            .collect();
+        let avg = mean(&counts);
+        let n = counts.len() as f64;
+        let se = (counts.iter().map(|v| (v - avg).powi(2)).sum::<f64>() / (n * (n - 1.))).sqrt();
+        format!("{:.1} ± {:.1}", avg * 100., se * 100.)
+    };
+    println!(
+        "  Projected {label} N={} | 30–6000 Me sin i | 2–8 AU {} | 8–32 AU {} planets/100 stars (one sample SE)",
+        runs.len(),
+        rates(2., 8.),
+        rates(8., 32.)
+    );
+}
+
 fn main() {
     let t0 = Instant::now();
     let probe_mode = std::env::args().any(|a| a == "--probe");
@@ -854,7 +902,18 @@ fn main() {
     }
 
     let t2 = Instant::now();
-    let res_exp2 = run_parallel("Exp2", jobs_exp2);
+    let res_exp2 = run_parallel("Exp2", jobs_exp2.clone());
+    report_projected_occurrence("baseline", &res_exp2);
+    report_projected_occurrence("FGK", &res_exp2[..n_fgk]);
+    report_projected_occurrence("M dwarfs", &res_exp2[n_fgk..]);
+    if std::env::args().any(|a| a == "--sensitivity") {
+        // Paired experiment: vary only initial disk mass, retaining the model floor.
+        for (cfg, _, _) in &mut jobs_exp2 {
+            cfg.disk_mass_mmsn = (0.5 * cfg.disk_mass_mmsn).max(0.30);
+        }
+        let lighter = run_parallel("Lighter", jobs_exp2);
+        report_projected_occurrence("half disk mass", &lighter);
+    }
     println!(
         "\n[Exp 2] Completed {} x {:.0} Myr randomized exoplanet population runs in {:.1}s",
         res_exp2.len(),

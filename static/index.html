@@ -467,6 +467,23 @@
         ></span>
       </div>
       <div id="insp-details">
+        <details id="formation-history">
+          <summary>Formation history</summary>
+          <select id="history-events" aria-label="Jump to a formation event"></select>
+          <div class="history-key tabular">
+            <span id="history-mass"></span>
+            <span id="history-orbit"></span>
+          </div>
+          <canvas id="history-plot" width="488" height="160" aria-hidden="true"></canvas>
+          <div class="history-key tabular">
+            <span id="history-age"></span>
+            <span id="history-snow"></span>
+          </div>
+          <input id="history-step" type="range" min="0" max="1" value="1" aria-label="Formation sample" />
+          <p id="history-note"></p>
+          <a id="history-pairs" href="/physics#s06" target="_blank" rel="noopener" hidden></a>
+          <small>Mass (log), orbit and composition follow the slider. The scene stays at the current age.</small>
+        </details>
         <p id="insp-origin" class="insp-origin" hidden></p>
         <dl class="insp-grid">
           <div><dt>Orbit</dt><dd id="insp-orbit">—</dd></div>
@@ -549,12 +566,23 @@
       </dl>
       <p>One million years of growth (1 Myr) plays out in about 14 years of orbital motion. This lets you see orbits and planet formation together.</p>
       <p>The green band marks the main-sequence habitable zone (HZ). Planet sizes are exaggerated in Adaptive mode.</p>
+      <details id="system-budget">
+        <summary>Mass and motion</summary>
+        <dl id="budget-readings" class="stage-readings tabular"></dl>
+        <p>Masses are in Earth masses (M⊕). The residual checks transfers between the disk, bodies and sinks. Disk losses include changes within the grid solver.</p>
+        <p>Energy and angular momentum cover stars and bodies. Both change as the system gains or loses matter and exchanges forces with the disk.</p>
+        <a href="/physics#benchmark" target="_blank" rel="noopener">How the model is tested ↗</a>
+      </details>
       <a href="/physics#s02" target="_blank" rel="noopener">How the two clocks work ↗</a>
     </aside>
     <aside id="hz-guide" class="glass-popover science-note" popover aria-labelledby="hz-title">
       <h2 id="hz-title" class="card-title">Main-sequence habitable zone</h2>
       <p>The green band shows where an Earth-like planet could receive suitable light for liquid water once its host stars mature. The HZ badge uses the orbit’s semi-major axis.</p>
-      <p>A young star can be brighter. Disk heating, growth and impacts can also raise the model temperature. The simulation does not predict surface water or life.</p>
+      <dl class="stage-readings tabular">
+        <div><dt>Mature reference</dt><dd id="hz-mature"></dd></div>
+        <div><dt>At current luminosity</dt><dd id="hz-current"></dd></div>
+      </dl>
+      <p>The second range shows where the same light levels fall today, using mature stellar spectra. A young star can be brighter. Disk heating, growth and impacts can also raise the model temperature. The simulation does not predict surface water or life.</p>
       <a href="/physics#s03" target="_blank" rel="noopener">Temperature and the snow line ↗</a>
     </aside>
 

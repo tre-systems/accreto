@@ -11,7 +11,10 @@
 //! 5. Hill-bounded Leinhardt & Stewart (2012) giant impacts (mergers + hit-and-run mantle stripping)
 //!    and an approximate XUV envelope-loss model.
 
+use crate::diagnostics::Monitor;
 use crate::disk::{DiskBounds, DiskGrid, DiskPerturber, GRID_BINS};
+use crate::history::{Encounter, History};
+use crate::resonance::Resonances;
 use crate::scenarios::{ScenarioId, SimConfig, StarArchitecture};
 use crate::units::{
     CO2_ICE_LINE_K, CODE_TIME_PER_YEAR, EARTH_MASS_IN_SOLAR, EARTH_MASSES_PER_JUPITER,
@@ -223,6 +226,9 @@ pub struct Body {
     pub periapsis_rad: f64,
     pub true_anomaly_rad: f64,
     pub age_myr_cache: f64,
+    pub history: History,
+    /// Last impact direction in the rotating surface frame, plus a visual radius.
+    pub impact_scar: [f32; 4],
 }
 
 impl Body {
@@ -451,6 +457,20 @@ impl Body {
         }
 
         parts.join(" · ")
+    }
+
+    fn mark_impact(&mut self, direction: DVec3, ratio: f64) {
+        let Some(axis) = direction.try_normalize() else {
+            return;
+        };
+        // Inverse of the surface transform in planets.wgsl. Size is illustrative.
+        let local = glam::DQuat::from_rotation_y(-self.spin_angle)
+            * glam::DQuat::from_rotation_x(-f64::from(self.axial_tilt))
+            * axis;
+        self.impact_scar = local
+            .as_vec3()
+            .extend((0.48 * ratio.cbrt()).clamp(0.045, 0.48) as f32)
+            .to_array();
     }
 
     pub fn classify(&self) -> BodyKind {
@@ -736,6 +756,7 @@ pub struct SystemTelemetry {
     pub co2_line_au: f64,
     pub hz_inner_au: f64,
     pub hz_outer_au: f64,
+    pub current_flux_au: (f64, f64),
     pub inner_cavity_au: f64,
     pub outer_trunc_au: f64,
     pub star_mass_solar: f64,
@@ -800,6 +821,9 @@ pub struct Simulation {
     pub star_flare: f32,
     pub selected_body_id: Option<u32>,
     pub selection_merger: Option<(u32, u32)>,
+    pub(crate) monitor: Monitor,
+    pub(crate) resonances: Resonances,
+    tick_sec: f64,
     pending_sec: f64,
     tick_parts: usize,
     parts_left: usize,
@@ -1111,6 +1135,9 @@ impl Simulation {
             star_flare: 0.0,
             selected_body_id: None,
             selection_merger: None,
+            monitor: Monitor::default(),
+            resonances: Resonances::default(),
+            tick_sec: TICK_SEC,
             pending_sec: 0.0,
             tick_parts: 0,
             parts_left: 0,
@@ -1123,6 +1150,16 @@ impl Simulation {
             grav_indices_scratch: Vec::with_capacity(64),
         };
         sim.seed_system();
+        sim.sample_budget();
+        sim
+    }
+
+    /// Convergence experiments only. Halve both the disk and orbital intervals
+    /// per level while preserving the two-clock ratio and all initial conditions.
+    pub fn with_refinement(config: SimConfig, level: u8) -> Self {
+        assert!(level <= 2);
+        let mut sim = Self::new(config);
+        sim.tick_sec = TICK_SEC / (1_u32 << level) as f64;
         sim
     }
 
@@ -1163,7 +1200,10 @@ impl Simulation {
         self.parts_left = 0;
         self.next_id = 1;
         self.event_counter = 0;
+        self.monitor = Monitor::default();
+        self.resonances = Resonances::default();
         self.seed_system();
+        self.sample_budget();
     }
 
     /// Parameterized seeding shared across scenarios.
@@ -1272,6 +1312,8 @@ impl Simulation {
                 periapsis_rad: el.periapsis_rad,
                 true_anomaly_rad: el.true_anomaly_rad,
                 age_myr_cache: 0.0,
+                history: History::default(),
+                impact_scar: [0.; 4],
             });
         }
 
@@ -1374,6 +1416,8 @@ impl Simulation {
                 periapsis_rad: el.periapsis_rad,
                 true_anomaly_rad: el.true_anomaly_rad,
                 age_myr_cache: 0.0,
+                history: History::default(),
+                impact_scar: [0.; 4],
             });
         }
 
@@ -1452,9 +1496,14 @@ impl Simulation {
                 periapsis_rad: el.periapsis_rad,
                 true_anomaly_rad: el.true_anomaly_rad,
                 age_myr_cache: 0.0,
+                history: History::default(),
+                impact_scar: [0.; 4],
             });
         }
 
+        for b in &mut self.bodies {
+            b.record_birth(self.snow_line);
+        }
         self.compute_accelerations();
         self.refresh_collision_radii();
         self.sync_disk_perturbers();
@@ -1553,8 +1602,11 @@ impl Simulation {
             periapsis_rad: el.periapsis_rad,
             true_anomaly_rad: el.true_anomaly_rad,
             age_myr_cache: self.age_myr,
+            history: History::default(),
+            impact_scar: [0.; 4],
         };
 
+        self.monitor.transfers.injected_me += rogue.total_mass_me();
         if self.bodies.len() >= MAX_GPU_BODIES {
             // Strictly respect MAX_GPU_BODIES: replace lightest non-selected minor body (or oldest rogue)
             if let Some((min_idx, _)) = self
@@ -1571,12 +1623,14 @@ impl Simulation {
                         .min_by(|a, b| a.1.total_mass_me().total_cmp(&b.1.total_mass_me()))
                 })
             {
+                self.monitor.transfers.replaced_me += self.bodies[min_idx].total_mass_me();
                 self.bodies[min_idx] = rogue;
             }
         } else {
             self.bodies.push(rogue);
         }
 
+        self.resonances.refresh(&self.bodies, m_star);
         self.compute_accelerations();
         id
     }
@@ -1683,7 +1737,7 @@ impl Simulation {
                 self.tick_parts = self.orbital_subdivisions(m_star);
                 self.parts_left = self.tick_parts;
             }
-            let h = TICK_SEC / self.tick_parts as f64;
+            let h = self.tick_sec / self.tick_parts as f64;
             if self.pending_sec + 1e-12 < h {
                 break;
             }
@@ -1749,9 +1803,10 @@ impl Simulation {
         self.orbital_years += h * ORBIT_YR_PER_SEC;
         let mut mass_changed = false;
         if self.parts_left == 0 {
-            let dt_disk = TICK_SEC * MYR_PER_SEC;
+            let dt_disk = self.tick_sec * MYR_PER_SEC;
             self.sync_disk_perturbers();
             let host_lum = self.host_effective_luminosity();
+            let before = self.disk.total_gas_mass_me + self.disk.total_pebble_mass_me;
             self.disk.step_with_lum(
                 dt_disk,
                 m_star,
@@ -1761,12 +1816,16 @@ impl Simulation {
                 self.config.disk_lifetime_myr,
                 &self.perturber_scratch,
             );
+            let after = self.disk.total_gas_mass_me + self.disk.total_pebble_mass_me;
+            self.monitor.transfers.disk_transport_me += before - after;
             if self.flyby_star.active && self.gas_fraction > 0.004 {
                 self.disk.apply_flyby_tidal_truncation(
                     self.flyby_star.pos.length(),
                     self.flyby_star.mass_solar,
                     dt_disk,
                 );
+                self.monitor.transfers.tidal_me +=
+                    after - (self.disk.total_gas_mass_me + self.disk.total_pebble_mass_me);
             }
             self.gas_fraction = self.disk.gas_fraction();
             self.snow_line = self.disk.r_snow;
@@ -1797,6 +1856,7 @@ impl Simulation {
         // Compact dead bodies if any merged/escaped
         if self.bodies.iter().any(|b| !b.alive) {
             self.bodies.retain(|b| b.alive);
+            self.resonances.refresh(&self.bodies, m_star);
             if let Some(sel) = self.selected_body_id
                 && !self.bodies.iter().any(|b| b.id == sel)
             {
@@ -1805,6 +1865,8 @@ impl Simulation {
         }
 
         if self.parts_left != 0 {
+            self.resonances
+                .advance(&self.bodies, m_star, h * ORBIT_YR_PER_SEC);
             return;
         }
         // Update cached orbital elements, provenance bounds
@@ -1816,12 +1878,19 @@ impl Simulation {
             b.periapsis_rad = el.periapsis_rad;
             b.true_anomaly_rad = el.true_anomaly_rad;
             b.age_myr_cache = self.age_myr;
+            b.sample_history(self.age_myr, self.snow_line);
             if el.bound {
                 b.min_a_au = b.min_a_au.min(el.semi_major_axis_au);
                 b.max_a_au = b.max_a_au.max(el.semi_major_axis_au);
             }
         }
         self.refresh_collision_radii();
+        self.resonances.refresh(&self.bodies, m_star);
+        self.resonances
+            .advance(&self.bodies, m_star, h * ORBIT_YR_PER_SEC);
+        if self.age_myr - self.monitor.latest.age_myr >= 0.1 {
+            self.sample_budget();
+        }
         // Final GPU disk bin sync
         self.sync_disk_perturbers();
         self.disk.recompute_gaps(m_star, &self.perturber_scratch);
@@ -2172,6 +2241,7 @@ impl Simulation {
             // Cull any body plunging directly into the flyby star's photosphere (< 0.008 AU)
             for b in &mut self.bodies {
                 if b.alive && (b.pos - f_pos).length_squared() < 0.008 * 0.008 {
+                    self.monitor.transfers.ejected_me += b.total_mass_me();
                     b.alive = false;
                     self.ejected_count += 1;
                 }
@@ -2187,6 +2257,7 @@ impl Simulation {
                     let df = (b.pos - f_pos).length().max(1e-4);
                     let dv2 = (b.vel - f_vel).length_squared();
                     if 0.5 * dv2 - (f_mass + b.total_mass_solar()) / df < 0.0 {
+                        self.monitor.transfers.ejected_me += b.total_mass_me();
                         b.alive = false;
                         self.ejected_count += 1;
                     }
@@ -2726,6 +2797,7 @@ impl Simulation {
                 let lost = (loss_rate_me_per_myr * dt_myr).min(b.gas_me);
                 b.gas_me = (b.gas_me - lost).max(0.0);
                 b.photoevap_lost_me += lost;
+                self.monitor.transfers.evaporated_me += lost;
 
                 // Continuous, smooth XUV cometary tail strength (zero hard jump at 820 K or 25 M_earth!)
                 let r_tail_max = (0.45 * m_star.sqrt()).max(0.12);
@@ -2782,6 +2854,7 @@ impl Simulation {
                 }
             }
 
+            b.record_growth(self.age_myr, self.snow_line, dm_gas);
             b.eq_temp_k = t_eq_body;
             b.temperature_k = if b.excess_heat_k == 0.0 {
                 t_eq_body
@@ -2852,6 +2925,7 @@ impl Simulation {
                 }
             }
             if hit_star {
+                self.monitor.transfers.stellar_me += b.total_mass_me();
                 b.alive = false;
                 if !b.is_rogue {
                     self.accreted_by_star_count += 1;
@@ -2865,6 +2939,7 @@ impl Simulation {
                 let mu = m_tot_stars + b.total_mass_solar();
                 let energy = 0.5 * b.vel.length_squared() - mu / r;
                 if energy > 0.0 {
+                    self.monitor.transfers.ejected_me += b.total_mass_me();
                     b.alive = false;
                     if !b.is_rogue {
                         self.ejected_count += 1;
@@ -3027,6 +3102,7 @@ impl Simulation {
         self.bodies[small].silicate_me -= stripped_si;
         self.bodies[small].water_me -= stripped_h2o;
         self.bodies[small].gas_me -= stripped_gas;
+        self.monitor.transfers.stripped_me += stripped_gas;
 
         // Return stripped rocky/icy mantle debris into the 1D DiskGrid pebble reservoir!
         let mid_pos = (self.bodies[big].pos * m_big + self.bodies[small].pos * m_small) / m_tot;
@@ -3060,6 +3136,25 @@ impl Simulation {
         self.bodies[big].last_giant_impact_age_myr = self.age_myr;
         self.bodies[small].last_giant_impact_age_myr = self.age_myr;
 
+        let host = self.host_mass_solar();
+        self.bodies[big].mark_impact(rel_pos, m_small / m_big);
+        self.bodies[small].mark_impact(-rel_pos, m_big / m_small);
+        for (i, j, previous_mass, other_mass) in
+            [(big, small, m_big, m_small), (small, big, m_small, m_big)]
+        {
+            let other = self.bodies[j].id;
+            self.bodies[i].record_encounter(
+                self.age_myr,
+                self.snow_line,
+                host,
+                ImpactRegime::HitAndRun,
+                Encounter {
+                    other,
+                    previous_mass,
+                    other_mass,
+                },
+            );
+        }
         self.hit_and_run_count += 1;
         self.total_impacts += 1;
         self.last_major_impact_myr = self.age_myr;
@@ -3174,6 +3269,7 @@ impl Simulation {
             target.iron_me += s_iron;
             target.silicate_me += s_silicate;
             target.water_me += s_water;
+            self.monitor.transfers.stripped_me += (target.gas_me + s_gas) * (1. - gas_retention);
             target.gas_me = (target.gas_me + s_gas) * gas_retention;
 
             // Leinhardt & Stewart (2012) Eq. 44 continuous Erosive Shatter remnant law (continuous at q_ratio = 1.8 -> 0.10!)
@@ -3259,6 +3355,19 @@ impl Simulation {
                 .deposit_debris(new_pos.xz().length(), ejecta_solids);
         }
 
+        let host = self.host_mass_solar();
+        self.bodies[big].mark_impact(rel_pos, mass_ratio);
+        self.bodies[big].record_encounter(
+            self.age_myr,
+            self.snow_line,
+            host,
+            regime,
+            Encounter {
+                other: small_id,
+                previous_mass: m_big,
+                other_mass: m_small,
+            },
+        );
         self.bodies[small].alive = false;
         self.total_impacts += 1;
 
@@ -3872,6 +3981,12 @@ impl Simulation {
             co2_line_au: self.disk.r_co2,
             hz_inner_au: self.hz_inner,
             hz_outer_au: self.hz_outer,
+            current_flux_au: {
+                let (masses, n) = self.host_star_masses();
+                crate::units::weighted_flux_distances(&masses[..n], |m| {
+                    effective_luminosity(m, self.age_myr, self.gas_fraction)
+                })
+            },
             inner_cavity_au: self.disk.inner_cavity_au,
             outer_trunc_au: self.disk.outer_trunc_au,
             star_mass_solar: m_star,
@@ -4326,6 +4441,14 @@ mod tests {
         let rel_pos = sim.bodies[1].pos - sim.bodies[0].pos;
         let rel_vel = sim.bodies[1].vel - sim.bodies[0].vel;
         sim.apply_hit_and_run(0, 1, rel_pos, rel_vel, 0.35, 0.18, 0.78, 0.002);
+        for (body, direction) in sim.bodies.iter().zip([rel_pos, -rel_pos]) {
+            let local = glam::Vec4::from_array(body.impact_scar);
+            assert!(local.w > 0.);
+            let world = glam::DQuat::from_rotation_x(f64::from(body.axial_tilt))
+                * glam::DQuat::from_rotation_y(body.spin_angle)
+                * local.truncate().as_dvec3();
+            assert!(world.dot(direction.normalize()) > 0.99999);
+        }
 
         let fe_after = sim.bodies[1].iron_me / sim.bodies[1].total_mass_me();
         assert!(
@@ -4380,6 +4503,11 @@ mod tests {
         // Follow-cam seamlessly transferred to surviving planet!
         assert_eq!(sim.selected_body_id, Some(big_id));
         assert_eq!(sim.selection_merger, Some((small_id, big_id)));
+        let branch = sim.formation_track(big_id).unwrap();
+        let impact = branch.points.last().unwrap();
+        assert_eq!(impact.encounter.as_ref().unwrap().other, small_id);
+        assert_eq!(impact.mass, branch.now.mass);
+        assert!(sim.formation_track(small_id).is_none());
         assert_eq!(sim.impact_events.len(), 1);
         assert_eq!(sim.impact_events[0].regime, ImpactRegime::ObliqueGiant);
         let p0 = sim.impact_events[0].pos;

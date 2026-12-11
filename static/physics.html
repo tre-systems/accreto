@@ -256,7 +256,10 @@
             the runaway and maximum greenhouse limits for an Earth-mass planet
             <a href="#r7">[7]</a>. Young stars can be brighter
             <a href="https://arxiv.org/abs/1412.1764" target="_blank" rel="noopener">during contraction</a>.
-            The snow line follows the evolving disk temperature, so it can move through the band.
+            Open <strong>HZ</strong> to compare the mature band with the distances that receive
+            the same weighted flux at the current luminosity. The second estimate keeps the
+            mature spectral weights and treats the disk hosts as co-located. The snow line
+            follows the evolving disk temperature, so it can move through either range.
           </p>
           <p>
             A solid planet receives the HZ badge when its semi-major axis lies in this band.
@@ -713,7 +716,27 @@
           while its neighbour completes two. To establish resonance, astronomers also track
           whether a combination of orbital angles oscillates within bounds
           (<a href="https://www.aanda.org/articles/aa/pdf/2022/02/aa42377-21.pdf#page=3" target="_blank" rel="noopener">libration</a>).
-          Accreto does not test those angles.
+          Select a planet and open <strong>Formation history → Now</strong> to see whether
+          the model finds this pattern with a nearby planet.
+        </p>
+        <p>
+          Accreto orders bound planets of at least 0.12&nbsp;M⊕ by semi-major axis, excluding
+          injected visitors. It checks adjacent pairs within 3.5% of 2:1, 3:2 or 4:3.
+          For each pair it tracks two
+          <a href="https://academic.oup.com/mnras/article/517/3/4472/6764734" target="_blank" rel="noopener">resonant angles</a>,
+          <var>jλ</var><sub>outer</sub> − (<var>j</var> − 1)<var>λ</var><sub>inner</sub> − <var>ϖ</var><sub>k</sub>.
+          Here <var>j</var> is the larger integer, <var>λ</var> is mean longitude and
+          <var>ϖ</var><sub>k</sub> is either planet’s longitude of periapsis.
+          This uses instantaneous Kepler ellipses around the combined host mass.
+        </p>
+        <p>
+          The test uses the last 96 outer orbits and needs at least 48. For a candidate,
+          at least one unwrapped angle must span 10° to under 300° and travel between
+          the outer quarters of its range at least four times. Impacts, loss of the pair,
+          inadequate time resolution, eccentricity below 0.001 or at least 0.4, or inclination
+          above 10° interrupt sampling. These are screening choices. Slow oscillations can
+          be missed and a brief oscillation can be temporary, particularly during migration.
+          The result never feeds back into the forces.
         </p>
         <p>
           All ten presets evaluate the same migration routine with no scenario-ID branches.
@@ -898,6 +921,23 @@
       <!-- 08 -->
       <section id="s08">
         <h2><span class="num">08</span>Giant impacts, moons, planetary interiors, and XUV escape</h2>
+        <div class="note key">
+          <span class="tag">Read a planet’s history</span>
+          <p>
+            Select a planet and open <strong>Formation history</strong>. Compare its starting
+            orbit with the moving snow line. Jump to its first direct capture of disk gas or
+            to a collision and look for a change in mass or composition. The gold curve
+            shows mass on a logarithmic scale. The lower curve and dashed snow line share a
+            linear distance scale. Time runs from birth on the left to the present on the right.
+          </p>
+          <p>
+            The slider visits recorded samples while the scene remains at the current age.
+            The record follows the surviving seed. A merger can add mass, gas and earlier
+            impacts from another body. The event list includes only this seed’s own encounters
+            (up to the most recent 32). Routine samples start about 0.1&nbsp;Myr apart and
+            become less frequent during long runs.
+          </p>
+        </div>
         <p>
           Once gas clears, eccentricity damping stops and tightly packed embryos perturb one another
           onto crossing orbits. Accreto governs the post-gas collision era with two mechanisms:
@@ -1124,6 +1164,16 @@
             a 5-pass Karis/tent progressive bloom pyramid and an AgX Punchy filmic tone curve.
           </li>
         </ul>
+
+        <p>
+          The surface palette responds to bulk composition and age. An impact marks a spot on
+          the rotating rocky surface in the direction of the collision, and its glow fades
+          as excess heat falls. Stellar loops, debris filaments and the shape of spiral wakes
+          are illustrative. Planetary wake contrast depends on planet mass relative to the
+          <a href="https://academic.oup.com/mnras/article/519/4/5800/6979806" target="_blank" rel="noopener">local thermal mass</a>
+          <var>M</var><sub>★</sub>(<var>H</var>/<var>r</var>)³. These effects and the exposure
+          adjustment around bright objects change only the rendering.
+        </p>
 
         <!-- Diagram 5: Hybrid Pipeline + Log-AU Scale Ruler -->
         <figure class="diagram">
@@ -1492,13 +1542,69 @@
             </tbody>
           </table>
         </div>
+        <h3 id="occurrence">How often do giant planets form?</h3>
+        <p>
+          A star with three giants contributes three planets to the count. To compare with radial
+          velocity measurements we average over random viewing directions and count planets
+          with projected mass <var>M</var> sin <var>i</var> between 30 and 6,000&nbsp;M⊕.
+          The table shows planets per 100 stars. Add <code>-- --sensitivity</code> to the
+          population command to repeat the same 60 systems at half their initial disk mass,
+          with a floor of 0.30 minimum-mass solar nebulae.
+        </p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Planets per 100 stars</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
+            <tbody>
+              <tr><td>Model at 45 Myr</td><td>34.7 ± 8.1</td><td>23.4 ± 7.3</td></tr>
+              <tr><td>Same seeds, lighter disks</td><td>9.0 ± 4.3</td><td>1.5 ± 1.5</td></tr>
+              <tr><td>California Legacy Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The default population produces more giants than the survey in both bands.
+          Lighter disks bring both estimates below the survey values. The model errors
+          are one standard error across simulated systems. The survey reports its own
+          uncertainty intervals. The samples differ in stellar properties, age and selection,
+          and the simulation lacks the survey’s observing and recovery process. The comparison
+          shows why the disk mass distribution matters. It cannot determine a unique calibration.
+        </p>
+        <h3 id="convergence">What changes with smaller timesteps?</h3>
+        <p>
+          <code>cargo run --release --example convergence</code> repeats each preset’s
+          default seed at 9.25&nbsp;Myr, halving the disk and orbital timesteps twice.
+          Each column gives the total mass of surviving bodies in M⊕, followed by the
+          planet count in parentheses.
+        </p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Disk step</th><th>1,850 yr</th><th>925 yr</th><th>462.5 yr</th></tr></thead>
+            <tbody>
+              <tr><td>Solar System Analog</td><td>1,038.02 (14)</td><td>1,052.29 (13)</td><td>1,047.69 (13)</td></tr>
+              <tr><td>Compact Super-Earths</td><td>10.23 (5)</td><td>18.12 (5)</td><td>15.50 (8)</td></tr>
+              <tr><td>Grand Tack</td><td>1,893.46 (14)</td><td>1,898.33 (14)</td><td>1,900.58 (12)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Giant counts stay at three, zero and four respectively. The compact system’s
+          mass and planet count vary substantially. Even the solar run records 7, 12 and 13
+          impacts. These results do not establish convergence of individual planetary histories.
+        </p>
         <div class="note honesty">
-          <span class="tag">Reading the numbers</span>
+          <span class="tag">Mass and motion</span>
           <p>
-            A host fraction counts each system once, even if it has several giants.
-            The California Legacy Survey reports planets per 100 stars in specific orbital
-            ranges <a href="#r46">[46]</a>. Comparing those measures requires matching mass
-            and orbit cuts, stellar samples and detection sensitivity.
+            Open the epoch indicator to see a sample taken about every 0.1&nbsp;Myr.
+            The mass residual starts with the initial disk plus injected mass, then subtracts
+            the remaining disk, surviving bodies and recorded losses. Its magnitude stays
+            below 1.2 × 10<sup>−10</sup>&nbsp;M⊕ in these nine runs. This checks transfers
+            between components. Disk losses include the net change inside the grid solver,
+            so this check cannot isolate numerical losses within that solver.
+          </p>
+          <p>
+            The energy and angular momentum readings compare the stars and bodies with
+            their initial values in the centre-of-mass frame. The disk and passing star
+            are external. As tiny seeds accrete matter these ratios can become very large.
           </p>
           <p>
             At a displayed age of 100&nbsp;Myr, only about 1,405 orbital years elapse.

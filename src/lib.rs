@@ -3,17 +3,23 @@
 #[forbid(unsafe_code)]
 pub mod camera;
 #[forbid(unsafe_code)]
+pub mod diagnostics;
+#[forbid(unsafe_code)]
 pub mod disk;
 #[forbid(unsafe_code)]
 pub mod error;
 #[forbid(unsafe_code)]
 pub mod graphics;
 #[forbid(unsafe_code)]
+pub mod history;
+#[forbid(unsafe_code)]
 pub mod physics;
 #[forbid(unsafe_code)]
 pub mod postprocess;
 #[forbid(unsafe_code)]
 pub mod renderer;
+#[forbid(unsafe_code)]
+pub mod resonance;
 #[forbid(unsafe_code)]
 pub mod scenarios;
 #[forbid(unsafe_code)]
@@ -243,6 +249,19 @@ impl AccretoApp {
             snap.selected_visual_scale = Some((disp_r / phys_r).max(1.0));
         }
         serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    /// Only serialize the requested branch while its inspector is open.
+    pub fn formation_history_json(&self) -> String {
+        let branch = self
+            .sim
+            .selected_body_id
+            .and_then(|id| self.sim.formation_track(id));
+        serde_json::to_string(&branch).unwrap_or_else(|_| "null".into())
+    }
+
+    pub fn budget_json(&self) -> String {
+        serde_json::to_string(&self.sim.monitor.latest).unwrap_or_default()
     }
 
     /// Return current simulation configuration as JSON.
@@ -638,6 +657,31 @@ impl AccretoApp {
         }
     }
 
+    /// Frame the illustrative moon orbits on explicit entry into moon view.
+    pub fn frame_moons(&mut self) {
+        let Some(b) = self
+            .sim
+            .selected_body_id
+            .and_then(|id| self.sim.body_by_id(id))
+        else {
+            return;
+        };
+        if b.moons.is_empty() {
+            return;
+        }
+        let star_r = self
+            .sim
+            .star_visual_radius_for_mode(b.pos.length() * 2.5, self.visual.scale_mode);
+        let rings = b.has_rings(self.sim.gas_fraction) > 0.05
+            || b.synestia_ring_strength(self.sim.age_myr, self.sim.host_mass_solar()) > 0.05;
+        let radius =
+            b.display_radius_for_view(star_r, rings, 1., self.visual.scale_mode, true, 1.) as f32;
+        let extent = if rings { 3.25 } else { 2.05 }
+            + 0.78 * b.moons.len().min(4).saturating_sub(1) as f32
+            + 0.6;
+        self.camera.frame_radius(radius * extent);
+    }
+
     pub fn clear_selection(&mut self) {
         self.sim.selected_body_id = None;
         self.sim.selection_merger = None;
@@ -662,7 +706,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<GpuGravBody>(), 32);
         assert_eq!(std::mem::size_of::<GpuGiantWake>(), 16);
         assert_eq!(std::mem::size_of::<GpuParticle>(), 48);
-        assert_eq!(std::mem::size_of::<GpuPlanet>(), 64);
+        assert_eq!(std::mem::size_of::<GpuPlanet>(), 80);
         assert_eq!(std::mem::size_of::<OverlayVertex>(), 28);
     }
 
