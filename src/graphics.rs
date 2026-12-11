@@ -22,7 +22,10 @@ pub struct Graphics {
 
 impl Graphics {
     pub async fn new(canvas: web_sys::HtmlCanvasElement) -> Result<Self, AppError> {
-        console_log!("Accreto: initializing WebGPU...");
+        console_log!(
+            "Accreto v{}: initializing WebGPU...",
+            env!("CARGO_PKG_VERSION")
+        );
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::BROWSER_WEBGPU,

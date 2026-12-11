@@ -2,7 +2,7 @@
   "name": "accreto",
   "private": true,
   "type": "module",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Real-time 3D solar system formation simulation in Rust, WebAssembly, and WebGPU",
   "homepage": "https://accreto.tre.systems",
   "repository": {
