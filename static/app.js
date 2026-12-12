@@ -31,7 +31,7 @@ const INFO = {
   'speed-slider':
     'Simulation speed multiplier (0.05×–10×, default 0.30×). At 0.30×, planets glide smoothly at ~0.8 yr/s (~1.3 s per Earth orbit) while the disk evolves calmly (~0.055 Myr/s). Slow below 0.18× (or pause) to inspect 3D orbiting moons.',
   'autopilot-toggle':
-    'Gently orbits and breathes the camera so the formation plays like a living film. Dragging, pinching, or scrolling hands control straight back.',
+    'The camera circles at a steady angle while the simulation runs. Pause to hold the view, or drag, pinch or scroll to take control.',
   'view-select':
     'Smooth camera viewpoints across the disk, inner terrestrial zone, edge-on dust lane, and outer ice giants.',
   'star-arch-select':
@@ -111,6 +111,7 @@ function speedToSlider(speed) {
 }
 
 function formatSpeed(spd) {
+  if (spd < 0.001) return `${spd.toFixed(5)}×`;
   if (spd < 0.05) return `${spd.toFixed(3)}×`;
   if (spd < 1) return `${spd.toFixed(2)}×`;
   if (spd < 10) return `${spd.toFixed(1)}×`;
@@ -4999,6 +5000,13 @@ async function boot() {
 
     // Main animation loop with guarded error boundary, dynamic resolution governor & zero-overhead idle telemetry
     let lastTime = performance.now();
+    let prevMs = 0;
+    let olderMs = 0;
+    document.addEventListener('visibilitychange', () => {
+      lastTime = performance.now();
+      prevMs = 0;
+      olderMs = 0;
+    }, { signal });
     let lastTelPoll = 0;
     let firstFrameDone = false;
     let hasActiveImpacts = false;
@@ -5011,8 +5019,19 @@ async function boot() {
     const tick = (now) => {
       if (halted) return;
       const rawDtMs = now - lastTime;
-      const dtSec = Math.min(0.05, Math.max(0, rawDtMs / 1000));
       lastTime = now;
+
+      // Spread a late frame over three draws. Each interval contributes once
+      // in total, so the camera, disk and planets stay on the same clock.
+      // Drop background-tab gaps and keep the raw timings for the GPU governor.
+      const elapsedMs = document.hidden ? 0 : Math.min(50, Math.max(0, rawDtMs));
+      if (prevMs === 0 || elapsedMs === 0) {
+        olderMs = elapsedMs;
+        prevMs = elapsedMs;
+      }
+      const dtSec = (elapsedMs + prevMs + olderMs) / 3000;
+      olderMs = prevMs;
+      prevMs = elapsedMs;
 
       if (pendingResize) {
         const { w, h } = pendingResize;

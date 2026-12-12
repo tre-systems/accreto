@@ -3742,8 +3742,8 @@ impl Simulation {
         let m_s = star.mass_solar;
         let phys_star = star_radius_au(m_s, self.age_myr);
 
-        // Closest major planet clearance to THIS star using stable Keplerian periapsis
-        // (guarantees strict non-overlap at perihelion with zero per-orbit radius pulsation!)
+        // A selected embryo also needs clearance. In a compact disk the
+        // enlarged photosphere can otherwise enclose the inspection camera.
         let star_apo = if star.role == StarRole::OuterCompanion {
             0.0
         } else {
@@ -3751,7 +3751,10 @@ impl Simulation {
         };
         let mut r_closest_major = 2.0_f64;
         for b in &self.bodies {
-            if b.alive && !b.is_rogue && b.total_mass_me() >= 0.12 {
+            if b.alive
+                && !b.is_rogue
+                && (b.total_mass_me() >= 0.12 || self.selected_body_id == Some(b.id))
+            {
                 let r_b = if star.role == StarRole::OuterCompanion {
                     (b.pos - star.pos).length().max(0.015)
                 } else if b.eccentricity < 0.92 && b.semi_major_axis_au > 0.01 {
@@ -5108,6 +5111,23 @@ mod tests {
             !sim.bodies[0].alive && sim.ejected_count == 1,
             "planet bound to exiting flyby star must be marked stolen/ejected"
         );
+    }
+
+    #[test]
+    fn inspection_keeps_small_inner_embryos_outside_the_display_star() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        sim.bodies.truncate(1);
+        let embryo = &mut sim.bodies[0];
+        embryo.pos = DVec3::X * 0.08;
+        embryo.semi_major_axis_au = 0.10;
+        embryo.eccentricity = 0.20;
+        embryo.iron_me = 0.005;
+        embryo.silicate_me = 0.015;
+        embryo.gas_me = 0.0;
+        embryo.water_me = 0.0;
+        sim.selected_body_id = Some(embryo.id);
+        let star_r = sim.star_visual_radius(0.08);
+        assert!(star_r <= 0.08 * 0.38 + 1e-9);
     }
 
     #[test]

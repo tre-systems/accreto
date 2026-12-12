@@ -4,7 +4,7 @@
 //! 1. Compute pass (`disk_compute.wgsl`): fused inner substeps (2..16) advancing 16k-131k particles
 //!    under central star + top-32 planet gravity, live DiskGrid eta(r) drag & vertical turbulence,
 //!    and reliable giant-impact ejecta injection (substep 0, zero write_buffer overwrite race!).
-//! 2. Half-Res Volumetric Nebula Pass (`nebula_disk.wgsl`): 48-step Beer-Lambert flared disk with
+//! 2. Half-Res Volumetric Nebula Pass (`nebula_disk.wgsl`): 28–40 step Beer-Lambert flared disk with
 //!    Henyey-Greenstein forward scattering, edge-on dark dust lane, ALMA dark gaps, & HH jets.
 //! 3. Full-Res HDR Scene Pass:
 //!    a) Obsidian starfield backdrop (`backdrop.wgsl`)
@@ -24,7 +24,7 @@ use crate::units::{
     star_effective_temp_k, star_radius_au,
 };
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec3, Vec3Swizzles, Vec4};
+use glam::{DVec3, Vec3, Vec3Swizzles, Vec4};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use std::f32::consts::TAU;
@@ -34,7 +34,7 @@ const WORKGROUP_SIZE: u32 = 64;
 const MAX_GRAV_BODIES: usize = 32;
 const MAX_GIANT_WAKES: usize = 12;
 const MAX_IMPACT_BURSTS: usize = 4;
-const MAX_OVERLAY_VERTS: usize = 24_576;
+const MAX_OVERLAY_SEGMENTS: usize = 12_288;
 const MAX_PLANET_SLOTS: usize = MAX_GPU_BODIES + 4 + 16 + 64 + 12; // bodies + up to 3 bound stars & flyby + impact plumes + 3D moons + XUV tails
 
 pub const DEFAULT_PARTICLE_COUNT: u32 = 60_032; // Exact multiple of WORKGROUP_SIZE (64)
@@ -52,9 +52,12 @@ pub fn align_particle_count(raw: u32) -> u32 {
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct SceneUniforms {
     pub view_proj: [[f32; 4]; 4],
-    pub inv_view_proj: [[f32; 4]; 4],
+    /// xy = render target size in pixels, zw = half-frustum tangents
+    pub viewport: [f32; 4],
     /// xyz = camera position (AU), w = close-up focus blend
     pub camera_pos: [f32; 4],
+    /// Camera offset from the selected body (AU), computed before rounding to f32.
+    pub eye_from_focus: [f32; 4],
     /// xyz = camera_right, w = silicate dust sublimation radius (AU)
     pub camera_right: [f32; 4],
     /// xyz = camera_up, w = adaptive volumetric nebula raymarch step count (28 tablet / 40 desktop)
@@ -154,8 +157,9 @@ pub struct GpuPlanet {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-pub struct OverlayVertex {
-    pub pos: [f32; 3],
+pub struct OverlaySegment {
+    pub start: [f32; 3],
+    pub end: [f32; 3],
     pub color: [f32; 4],
 }
 
@@ -224,7 +228,7 @@ pub struct Renderer {
     orbit_indices_scratch: Vec<usize>,
     planet_scratch: Vec<(f32, GpuPlanet)>,
     planet_upload: Vec<GpuPlanet>,
-    overlay_verts: Vec<OverlayVertex>,
+    overlay_segments: Vec<OverlaySegment>,
     frame_index: u32,
     elapsed_sec: f32,
     ejecta_cursor: u32,
@@ -290,7 +294,7 @@ impl Renderer {
 
         let overlay_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Overlays Vertex Buffer"),
-            size: (MAX_OVERLAY_VERTS * std::mem::size_of::<OverlayVertex>()) as u64,
+            size: (MAX_OVERLAY_SEGMENTS * std::mem::size_of::<OverlaySegment>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -753,20 +757,9 @@ impl Renderer {
                 module: &overlay_shader,
                 entry_point: Some("vs_main"),
                 buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<OverlayVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &[
-                        wgpu::VertexAttribute {
-                            format: wgpu::VertexFormat::Float32x3,
-                            offset: 0,
-                            shader_location: 0,
-                        },
-                        wgpu::VertexAttribute {
-                            format: wgpu::VertexFormat::Float32x4,
-                            offset: 12,
-                            shader_location: 1,
-                        },
-                    ],
+                    array_stride: std::mem::size_of::<OverlaySegment>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
                 }],
                 compilation_options: Default::default(),
             },
@@ -781,7 +774,7 @@ impl Renderer {
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::LineList,
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
                 ..Default::default()
             },
             depth_stencil: None,
@@ -904,7 +897,7 @@ impl Renderer {
             orbit_indices_scratch: Vec::with_capacity(16),
             planet_scratch: Vec::with_capacity(MAX_PLANET_SLOTS),
             planet_upload: Vec::with_capacity(MAX_PLANET_SLOTS),
-            overlay_verts: Vec::with_capacity(MAX_OVERLAY_VERTS),
+            overlay_segments: Vec::with_capacity(MAX_OVERLAY_SEGMENTS),
             frame_index: 0,
             elapsed_sec: 0.0,
             ejecta_cursor: 0,
@@ -1268,7 +1261,8 @@ impl Renderer {
         // 2. Scene uniforms (including up to 3 light-casting stars for true multi-star planet & ring shading!)
         let (right, up, forward) = camera.basis_vectors();
         let vp = camera.view_proj_matrix();
-        let inv_vp = vp.inverse();
+        let (width, height) = self.post.size();
+        let tan_y = (camera.fov_y * 0.5).tan();
 
         let star_temp = sim.host_weighted_temp_k();
         let star_rgb = blackbody_rgb(star_temp);
@@ -1316,8 +1310,9 @@ impl Renderer {
 
         let scene_u = SceneUniforms {
             view_proj: vp.to_cols_array_2d(),
-            inv_view_proj: inv_vp.to_cols_array_2d(),
+            viewport: [width as f32, height as f32, camera.aspect * tan_y, tan_y],
             camera_pos: [eye.x, eye.y, eye.z, camera.scale_blend],
+            eye_from_focus: camera.eye_from_focus().extend(0.0).to_array(),
             camera_right: [right.x, right.y, right.z, r_sub_vis],
             camera_up: [up.x, up.y, up.z, nebula_steps],
             camera_forward: [forward.x, forward.y, forward.z, compact_flag],
@@ -1594,12 +1589,12 @@ impl Renderer {
 
         // 4. Optional 3D overlays (only built if toggled ON or a planet is selected!)
         self.build_overlays(sim, camera, visual, moon_vis);
-        let overlay_count = self.overlay_verts.len().min(MAX_OVERLAY_VERTS);
+        let overlay_count = self.overlay_segments.len().min(MAX_OVERLAY_SEGMENTS);
         if overlay_count > 0 {
             queue.write_buffer(
                 &self.overlay_buf,
                 0,
-                bytemuck::cast_slice(&self.overlay_verts[..overlay_count]),
+                bytemuck::cast_slice(&self.overlay_segments[..overlay_count]),
             );
         }
 
@@ -1683,11 +1678,11 @@ impl Renderer {
             rpass.draw(0..3, 0..self.particle_count);
 
             // (d) Optional 3D scientific overlays (tapered orbital wakes, Snow Line, HZ, reticle)
-            if overlay_count >= 2 {
+            if overlay_count > 0 {
                 rpass.set_pipeline(&self.overlay_pipeline);
                 rpass.set_bind_group(0, &self.overlay_bg, &[]);
                 rpass.set_vertex_buffer(0, self.overlay_buf.slice(..));
-                rpass.draw(0..overlay_count as u32, 0..1);
+                rpass.draw(0..4, 0..overlay_count as u32);
             }
 
             // (e) Premultiplied raycast protostar, planets, embryo glints, PDS 70c sub-disks & impact flashes
@@ -1712,16 +1707,13 @@ impl Renderer {
         visual: &VisualSettings,
         moon_vis: f32,
     ) {
-        self.overlay_verts.clear();
+        self.overlay_segments.clear();
 
-        let push_seg = |verts: &mut Vec<OverlayVertex>, a: Vec3, b: Vec3, col: Vec4| {
-            if verts.len() + 2 <= MAX_OVERLAY_VERTS {
-                verts.push(OverlayVertex {
-                    pos: a.to_array(),
-                    color: col.to_array(),
-                });
-                verts.push(OverlayVertex {
-                    pos: b.to_array(),
+        let push_seg = |segments: &mut Vec<OverlaySegment>, a: Vec3, b: Vec3, col: Vec4| {
+            if segments.len() < MAX_OVERLAY_SEGMENTS && col.w > 0.0 {
+                segments.push(OverlaySegment {
+                    start: a.to_array(),
+                    end: b.to_array(),
                     color: col.to_array(),
                 });
             }
@@ -1739,7 +1731,7 @@ impl Renderer {
                 let a0 = (i as f32 / segs as f32) * TAU;
                 let a1 = ((i + 1) as f32 / segs as f32) * TAU;
                 push_seg(
-                    &mut self.overlay_verts,
+                    &mut self.overlay_segments,
                     Vec3::new(r * a0.cos(), 0.0, r * a0.sin()),
                     Vec3::new(r * a1.cos(), 0.0, r * a1.sin()),
                     col,
@@ -1753,14 +1745,14 @@ impl Renderer {
                 (sim.hz_inner as f32, 0.42_f32),
                 (sim.hz_outer as f32, 0.32_f32),
             ];
-            let segs = 96;
+            let segs = 256;
             for (r, alpha) in rings {
                 let col = Vec4::new(0.24, 0.90, 0.60, alpha);
                 for i in 0..segs {
                     let a0 = (i as f32 / segs as f32) * TAU;
                     let a1 = ((i + 1) as f32 / segs as f32) * TAU;
                     push_seg(
-                        &mut self.overlay_verts,
+                        &mut self.overlay_segments,
                         Vec3::new(r * a0.cos(), 0.0, r * a0.sin()),
                         Vec3::new(r * a1.cos(), 0.0, r * a1.sin()),
                         col,
@@ -1773,7 +1765,7 @@ impl Renderer {
         if visual.show_orbits {
             // Draw delicate warm-gold ellipses for multi-star binary / trinary stellar orbits!
             if sim.stars.len() > 1 {
-                let s_segs = 96;
+                let s_segs = 256;
                 for st in &sim.stars {
                     let a_s = st.semi_major_axis_au as f32;
                     if a_s <= 0.01 {
@@ -1829,7 +1821,7 @@ impl Renderer {
                         let nu = (i as f32 / s_segs as f32) * TAU;
                         let r = p_s / (1.0 + e_s * nu.cos()).max(0.05);
                         let pt = (u_proj * nu.cos() + v_proj * nu.sin()) * r;
-                        push_seg(&mut self.overlay_verts, prev_pt, pt, col);
+                        push_seg(&mut self.overlay_segments, prev_pt, pt, col);
                         prev_pt = pt;
                     }
                 }
@@ -1857,13 +1849,9 @@ impl Renderer {
                 self.orbit_indices_scratch.push(sel_idx);
             }
 
-            let segs = 64;
             let arc_span = 225.0_f32.to_radians();
             for &idx in &self.orbit_indices_scratch {
                 let b = &sim.bodies[idx];
-                let a = b.semi_major_axis_au as f32;
-                let e = b.eccentricity as f32;
-                let p = a * (1.0 - e * e);
                 let is_sel = sim.selected_body_id == Some(b.id);
                 let kind = b.classify();
                 let base_col = match kind {
@@ -1883,30 +1871,27 @@ impl Renderer {
                     continue;
                 }
 
-                // Construct orthonormal orbital plane basis from true 3D angular momentum & eccentricity vector
-                let h = b.pos.cross(b.vel);
-                let plane_n = Vec3::new(h.x as f32, h.y as f32, h.z as f32).normalize_or_zero();
-                if plane_n.length_squared() < 0.5 {
+                // The cached elements only change on disk ticks. Evaluate the
+                // trail at the same fractional Verlet drift as the planet.
+                let dt = sim.display_dt();
+                let pos = b.display_position(dt);
+                let Some(orbit) = OrbitArc::new(
+                    pos,
+                    b.vel + b.acc * dt,
+                    sim.host_mass_solar() + b.total_mass_solar(),
+                ) else {
                     continue;
-                }
-                // Local radial direction at planet's live position & exact 3D tangential direction
-                let pos_f = b.display_position(sim.display_dt()).as_vec3();
-                let nu0 = b.true_anomaly_rad as f32;
-                // Rotate pos_f backwards by nu0 around plane_n to recover exact 3D periapsis axis u_proj!
-                let r_hat0 = pos_f.normalize_or_zero();
-                let t_hat0 = plane_n.cross(r_hat0).normalize_or_zero();
-                let u_proj = (r_hat0 * nu0.cos() - t_hat0 * nu0.sin()).normalize_or_zero();
-                let v_proj = plane_n.cross(u_proj).normalize_or_zero();
+                };
 
-                let mut prev = pos_f;
+                // Fine angular spacing keeps zoomed-in arcs round as their heads advance.
+                let segs = if is_sel { 384 } else { 192 };
+                let mut prev = pos.as_vec3();
                 for i in 1..=segs {
                     let frac = i as f32 / segs as f32;
-                    let nu = nu0 - frac * arc_span;
-                    let r = p / (1.0 + e * nu.cos()).max(0.05);
-                    let pt = (u_proj * nu.cos() + v_proj * nu.sin()) * r;
-                    let alpha = peak_alpha * (1.0 - frac).powf(1.65);
+                    let pt = orbit.trailing_point(frac * arc_span);
+                    let alpha = peak_alpha * (1.0 - frac + 0.5 / segs as f32).powf(1.65);
                     let col = Vec4::new(base_col.x, base_col.y, base_col.z, alpha);
-                    push_seg(&mut self.overlay_verts, prev, pt, col);
+                    push_seg(&mut self.overlay_segments, prev, pt, col);
                     prev = pt;
                 }
             }
@@ -1934,10 +1919,10 @@ impl Renderer {
             let ring_mult = if has_r { 3.15 } else { 2.15 };
             let r_ret = (disp_rad * ring_mult).max(0.025);
             // Retire the locator when the body itself fills the view.
-            let locator = ((camera.distance / r_ret - 3.0) / 6.0).clamp(0.0, 1.0);
+            let locator = ((camera.distance / r_ret - 4.0) / 5.0).clamp(0.0, 1.0);
             let col = Vec4::new(0.48, 0.88, 1.18, 0.82 * locator);
             let arc_half = 0.25_f32; // ~29° delicate corner arcs so planetary rings breathe cleanly!
-            let arc_segs = 8;
+            let arc_segs = 16;
             for q in 0..4 {
                 let mid = (q as f32 + 0.5) * std::f32::consts::FRAC_PI_2;
                 for s in 0..arc_segs {
@@ -1947,14 +1932,14 @@ impl Renderer {
                     let a1 = mid - arc_half + 2.0 * arc_half * t1;
                     let p0 = center + (right * a0.cos() + up * a0.sin()) * r_ret;
                     let p1 = center + (right * a1.cos() + up * a1.sin()) * r_ret;
-                    push_seg(&mut self.overlay_verts, p0, p1, col);
+                    push_seg(&mut self.overlay_segments, p0, p1, col);
                 }
             }
             for k in 0..4 {
                 let a = (k as f32) * std::f32::consts::FRAC_PI_2;
                 let dir = right * a.cos() + up * a.sin();
                 push_seg(
-                    &mut self.overlay_verts,
+                    &mut self.overlay_segments,
                     center + dir * (r_ret * 1.04),
                     center + dir * (r_ret * 1.28),
                     col,
@@ -1975,18 +1960,50 @@ impl Renderer {
                 let u_eq = Vec3::X;
                 let v_eq = Vec3::new(0.0, -tilt_plane.sin(), tilt_plane.cos());
                 let moon_col = Vec4::new(0.62, 0.84, 1.15, 0.22 * moon_vis);
-                let m_segs = 48;
+                let m_segs = 128;
                 for (_, m_orb_r) in moon_radii(&b.moons, disp_rad, max_moon_r, has_r) {
                     for s in 0..m_segs {
                         let a0 = (s as f32 / m_segs as f32) * TAU;
                         let a1 = ((s + 1) as f32 / m_segs as f32) * TAU;
                         let p0 = center + (u_eq * a0.cos() - v_eq * a0.sin()) * m_orb_r;
                         let p1 = center + (u_eq * a1.cos() - v_eq * a1.sin()) * m_orb_r;
-                        push_seg(&mut self.overlay_verts, p0, p1, moon_col);
+                        push_seg(&mut self.overlay_segments, p0, p1, moon_col);
                     }
                 }
             }
         }
+    }
+}
+
+/// Instantaneous Kepler ellipse in a body-centred radial/tangential basis.
+/// The vector form stays continuous through circular orbits and angle wraps.
+struct OrbitArc {
+    radial: Vec3,
+    tangent: Vec3,
+    eccentricity: Vec3,
+    semi_latus_rectum: f32,
+}
+
+impl OrbitArc {
+    fn new(pos: DVec3, vel: DVec3, mu: f64) -> Option<Self> {
+        let h = pos.cross(vel);
+        let radial = pos.try_normalize()?;
+        let eccentricity = vel.cross(h) / mu - radial;
+        if eccentricity.length_squared() >= 0.92 * 0.92 {
+            return None;
+        }
+        Some(Self {
+            radial: radial.as_vec3(),
+            tangent: h.try_normalize()?.cross(radial).as_vec3(),
+            eccentricity: eccentricity.as_vec3(),
+            semi_latus_rectum: (h.length_squared() / mu) as f32,
+        })
+    }
+
+    fn trailing_point(&self, angle: f32) -> Vec3 {
+        let (sin, cos) = angle.sin_cos();
+        let dir = self.radial * cos - self.tangent * sin;
+        dir * (self.semi_latus_rectum / (1.0 + self.eccentricity.dot(dir)))
     }
 }
 
@@ -2158,6 +2175,23 @@ fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
 mod tests {
     use super::*;
     use crate::scenarios::{ScenarioId, SimConfig};
+
+    #[test]
+    fn trail_stays_on_the_same_ellipse_as_its_head_advances() {
+        // Inclined orbit with p = 1, e = 0.6 and mu = 1.
+        let x = DVec3::X;
+        let y = DVec3::new(0.0, 0.6, -0.8);
+        for angle in [-0.01_f64, 0.0, 0.74, 3.26, 5.4] {
+            let (sin, cos) = angle.sin_cos();
+            let pos = (x * cos + y * sin) / (1.0 + 0.6 * cos);
+            let vel = -x * sin + y * (0.6 + cos);
+            let arc = OrbitArc::new(pos, vel, 1.0).unwrap();
+            assert!(arc.trailing_point(0.0).distance(pos.as_vec3()) < 1e-6);
+            assert!(arc.trailing_point(angle as f32).distance(Vec3::X / 1.6) < 1e-6);
+        }
+        assert!(OrbitArc::new(x, y * 2.0, 1.0).is_none());
+        assert!(OrbitArc::new(x, x, 1.0).is_none());
+    }
 
     #[test]
     fn particle_count_is_workgroup_aligned_and_seeded_particles_are_finite() {

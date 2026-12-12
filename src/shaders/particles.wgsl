@@ -7,8 +7,9 @@
 
 struct SceneUniforms {
     view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
+    viewport: vec4<f32>, // size in pixels, half-frustum tangents
     camera_pos: vec4<f32>,
+    eye_from_focus: vec4<f32>,
     camera_right: vec4<f32>,
     camera_up: vec4<f32>,
     camera_forward: vec4<f32>,
@@ -32,7 +33,8 @@ struct Particle {
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    @location(1) color: vec3<f32>,
+    @location(1) @interpolate(flat) color: vec3<f32>,
+    @location(2) @interpolate(flat) core_gain: f32,
 };
 
 // Analytic Planckian blackbody ramp for hot silicate impact plasma -> molten gold -> crimson ember -> dark ash
@@ -114,7 +116,7 @@ fn vs_main(
     }
 
     let offset = (basis_r * (corner.x * sx) + basis_u * (corner.y * sy)) * size;
-    let clip = scene.view_proj * vec4<f32>(world_pos + offset, 1.0);
+    let clip = clip_center + scene.view_proj * vec4<f32>(offset, 0.0);
 
     // Scientifically grounded dust & asteroid-belt palette harmonized to host star spectral color
     let star_tint = mix(vec3<f32>(1.0), scene.star_color_rad.rgb, 0.52);
@@ -170,6 +172,9 @@ fn vs_main(
     out.clip_pos = clip;
     out.uv = corner;
     out.color = col * intensity;
+    // Gaussian core in particle coordinates, broadened by one pixel.
+    let pixel = 2.0 * scene.viewport.w * clip_center.w / (scene.viewport.y * size);
+    out.core_gain = 1.0 / (1.0 + (34.0 / 6.0) * pixel * pixel);
     return out;
 }
 
@@ -180,7 +185,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     let d = sqrt(d2);
-    let core = exp(-d2 * 34.0);
+    let core = in.core_gain * exp(-d2 * 34.0 * in.core_gain);
     let halo = pow(1.0 - d, 3.2) * 0.24;
     return vec4<f32>(in.color * (core + halo), 0.0);
 }

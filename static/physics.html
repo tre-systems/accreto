@@ -1216,14 +1216,18 @@
           </li>
           <li>
             <strong>GPU HDR Rendering (<code>Rg11b10ufloat</code> / <code>Rgba16Float</code>):</strong>
-            Uses a pre-baked Milky Way LUT backdrop and composites a tight flared-envelope
-            half-resolution Beer–Lambert volumetric gas disk (40 adaptive steps on desktop, 28 on
-            tablets, with 3D vertically stratified turbulence, host-star spectral scattering, a
+            The renderer samples the gas more densely near the disk plane and the inner cavity.
+            It integrates light and extinction along each ray at half resolution (40 steps on
+            desktop, 28 on tablets), then combines the result with the Milky Way backdrop.
+            The disk includes vertically stratified turbulence, host-star spectral scattering, a
             feathered inner dust cavity anchored to the 1450&nbsp;K silicate sublimation front or
-            circumbinary tidal cavity, tidal wakes, and an edge-on dark equatorial lane),
-            anti-aliased dust and ejecta sprites, and raycast planets with analytic polar
-            flattening (up to 9.2% on Saturn-class giants), multi-star illumination (summing up to
-            three luminous stars per fragment for dual/triple crescents, spectral tints, GGX ocean
+            circumbinary tidal cavity, tidal wakes, and an edge-on dark equatorial lane.
+            Each planetary trail traces 225° of the Kepler ellipse that fits the planet’s current
+            position and velocity. Encounters can change the actual path.
+            The renderer smooths thin lines and dust grains by estimating how much of each pixel
+            they cover. It draws planets by raycasting, with analytic polar flattening (up to
+            9.2% on Saturn-class giants), multi-star illumination (summing up to three luminous
+            stars per fragment for dual/triple crescents, spectral tints, GGX ocean
             sun-glints, Cassini ring shadows, and analytic moon eclipses), Oren–Nayar/Lommel–Seeliger
             regolith photometry, C¹-smooth gas-giant limb darkening, Claret limb-darkened protostars,
             and 3D orbiting moons (shown when paused or below 0.18× speed). HDR buffers pass through

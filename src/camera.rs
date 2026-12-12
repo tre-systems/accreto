@@ -46,7 +46,6 @@ pub struct Camera {
     // Smooth damping goals
     target_yaw: f32,
     target_pitch: f32,
-    base_pitch: f32,
     target_distance: f32,
     /// Exact f64 residual offset from the active focus target (decays straight to 0 so
     /// following fast orbiting planets has zero velocity-lag spiral from frame 0).
@@ -59,7 +58,6 @@ pub struct Camera {
     pub aspect: f32,
     pub fov_y: f32,
     pub auto_orbit: bool,
-    autopilot_phase: f32,
     pub scale_blend: f32,
     min_distance: f32,
     pre_focus_distance: Option<f32>,
@@ -74,7 +72,6 @@ impl Camera {
             target: DVec3::ZERO,
             target_yaw: 0.58,
             target_pitch: 0.46,
-            base_pitch: 0.46,
             target_distance: 29.5,
             focus_offset: DVec3::ZERO,
             follow_rel_yaw: None,
@@ -82,7 +79,6 @@ impl Camera {
             aspect: aspect.max(0.1),
             fov_y: 42.0_f32.to_radians(),
             auto_orbit: true,
-            autopilot_phase: 0.0,
             scale_blend: 0.0,
             min_distance: 1.65,
             pre_focus_distance: None,
@@ -108,7 +104,6 @@ impl Camera {
 
     pub fn set_auto_orbit(&mut self, enabled: bool) {
         self.auto_orbit = enabled;
-        self.base_pitch = self.target_pitch;
     }
 
     pub fn is_auto_orbit(&self) -> bool {
@@ -129,7 +124,7 @@ impl Camera {
         match preset {
             CameraPreset::ObliqueDisk => {
                 // Pulled back so the entire protoplanetary disk frames cleanly against obsidian space
-                self.target_yaw = 0.58;
+                self.target_yaw = self.yaw + wrap_pi_f32(0.58 - self.yaw);
                 self.target_pitch = 0.46;
                 self.target_distance = (29.5 * m_scale).clamp(6.8, 36.0);
             }
@@ -151,7 +146,6 @@ impl Camera {
                 self.target_distance = (58.0 * m_scale).clamp(14.0, 68.0);
             }
         }
-        self.base_pitch = self.target_pitch;
     }
 
     pub fn orbit(&mut self, delta_x: f32, delta_y: f32) {
@@ -163,7 +157,6 @@ impl Camera {
         }
         self.target_pitch =
             (self.target_pitch + delta_y * 0.0055).clamp(-FRAC_PI_2 + 0.04, FRAC_PI_2 - 0.03);
-        self.base_pitch = self.target_pitch;
     }
 
     pub fn set_min_distance(&mut self, min_dist: f32) {
@@ -219,16 +212,17 @@ impl Camera {
         // bottom-left inspector card!) and prevents rapid day/night/star-eclipse strobing.
         let r_xz2 = body_pos.x * body_pos.x + body_pos.z * body_pos.z;
         if is_bound_orbit && r_xz2 > 1.0e-4 {
-            let theta = body_pos.z.atan2(body_pos.x) as f32;
-            let cur_rel = wrap_pi_f32(self.yaw - theta);
-            self.follow_rel_yaw = Some(cur_rel);
-            if !same_body {
+            // Re-selecting a body keeps the existing unwrapped angle. Wrapping
+            // only the current yaw can put its goal a full turn away.
+            if !same_body || self.follow_rel_yaw.is_none() {
+                let theta = body_pos.z.atan2(body_pos.x) as f32;
+                let cur_rel = wrap_pi_f32(self.yaw - theta);
+                self.follow_rel_yaw = Some(cur_rel);
                 let ideal_rel = PI + 0.88;
                 let delta = wrap_pi_f32(ideal_rel - cur_rel);
                 self.target_follow_rel_yaw = cur_rel + delta;
                 if self.target_pitch < 0.16 || self.target_pitch > 0.92 {
                     self.target_pitch = 0.34;
-                    self.base_pitch = self.target_pitch;
                 }
             }
         } else {
@@ -268,25 +262,20 @@ impl Camera {
         self.target_distance = target_dist.clamp(self.min_distance, 115.0);
     }
 
-    pub fn update(&mut self, dt_sec: f32, followed_pos: Option<DVec3>) {
+    pub fn update(&mut self, dt_sec: f32, followed_pos: Option<DVec3>, paused: bool) {
         let is_following = followed_pos.is_some();
 
-        if self.auto_orbit {
-            // Serene Galacto-style slow orbital drift harmonized to 0.30x default orbital cadence
-            // (damp breathing amplitude near EdgeOn / TopDown so those viewpoints stay crisp!)
-            if self.follow_rel_yaw.is_some() {
-                self.target_follow_rel_yaw += dt_sec * 0.034;
+        if self.auto_orbit && !paused {
+            // Apply equal angular travel to the current view and its goal.
+            // Damping then acts only on user input and preset transitions.
+            let turn = dt_sec * 0.034;
+            if let Some(rel) = &mut self.follow_rel_yaw {
+                *rel += turn;
+                self.target_follow_rel_yaw += turn;
             } else {
-                self.target_yaw += dt_sec * 0.034;
+                self.yaw += turn;
+                self.target_yaw += turn;
             }
-            self.autopilot_phase += dt_sec * 0.090;
-            let breathe = if self.base_pitch < 0.14 || self.base_pitch > FRAC_PI_2 - 0.18 {
-                0.010
-            } else {
-                0.056
-            };
-            self.target_pitch = (self.base_pitch + self.autopilot_phase.sin() * breathe)
-                .clamp(0.03, FRAC_PI_2 - 0.03);
         }
 
         self.target_distance = self.target_distance.clamp(self.min_distance, 115.0);
@@ -360,6 +349,12 @@ impl Camera {
 
     pub fn eye_position_f64(&self) -> DVec3 {
         self.target + self.dir_to_eye_f64() * (self.distance as f64)
+    }
+
+    /// Preserve subpixel detail when the selected body's orbit is many
+    /// orders of magnitude larger than the inspection distance.
+    pub fn eye_from_focus(&self) -> Vec3 {
+        (self.focus_offset + self.dir_to_eye_f64() * self.distance as f64).as_vec3()
     }
 
     pub fn eye_position(&self) -> Vec3 {
@@ -516,6 +511,49 @@ mod tests {
     }
 
     #[test]
+    fn autopilot_holds_pitch_and_stops_on_pause() {
+        let mut cam = Camera::new(1.5);
+        let (start, pitch) = (cam.yaw, cam.pitch);
+        for _ in 0..300 {
+            cam.update(0.012, None, false);
+            cam.update(0.028, None, false);
+        }
+        assert_eq!(cam.pitch, pitch);
+        assert!((cam.yaw - start - 0.034 * 12.0).abs() < 2e-5);
+        let still = cam.view_proj_matrix();
+        cam.update(0.05, None, true);
+        assert_eq!(cam.view_proj_matrix(), still);
+
+        // Presets and manual input must still work on a frozen frame.
+        cam.apply_preset(CameraPreset::EdgeOn);
+        cam.update(2.0, None, true);
+        assert!((cam.pitch - 0.06).abs() < 1e-5);
+        cam.orbit(4.0, 2.0);
+        cam.update(0.05, None, true);
+        assert!(cam.pitch > 0.06);
+    }
+
+    #[test]
+    fn oblique_preset_returns_by_the_short_arc_after_multiple_turns() {
+        let mut cam = Camera::new(1.5);
+        cam.yaw = TAU + 0.60;
+        cam.apply_preset(CameraPreset::ObliqueDisk);
+        assert!((cam.target_yaw - cam.yaw).abs() < 0.03);
+    }
+
+    #[test]
+    fn reselecting_a_body_does_not_spin_the_camera() {
+        let mut cam = Camera::new(1.5);
+        let pos = DVec3::Z * -2.0;
+        cam.focus_body(pos, 0.05, false, true, false);
+        cam.update(2.0, Some(pos), true);
+        let yaw = cam.yaw;
+        cam.focus_body(pos, 0.05, false, true, true);
+        cam.update(0.02, Some(pos), true);
+        assert!((cam.yaw - yaw).abs() < 1e-5);
+    }
+
+    #[test]
     fn camera_orbit_and_zoom_disable_autopilot() {
         let mut cam = Camera::new(1.5);
         assert!(cam.is_auto_orbit());
@@ -533,7 +571,7 @@ mod tests {
         for _ in 0..40 {
             cam.zoom(-600.0);
         }
-        cam.update(2.0, None);
+        cam.update(2.0, None, false);
         assert!(
             cam.distance >= 1.64,
             "free camera must not zoom inside star clearance floor: {}",
@@ -550,7 +588,7 @@ mod tests {
         for _ in 0..40 {
             cam.zoom(-600.0);
         }
-        cam.update(2.0, Some(DVec3::new(5.2, 0.0, 0.0)));
+        cam.update(2.0, Some(DVec3::new(5.2, 0.0, 0.0)), false);
         assert!(
             cam.distance >= ring_min - 0.01,
             "focused camera penetrated ringed giant zoom floor: {} < {ring_min}",
@@ -562,7 +600,7 @@ mod tests {
     fn camera_trappist_framing_and_closeup_floor_and_restore() {
         let mut cam = Camera::new(16.0 / 9.0);
         cam.apply_preset_for_star(CameraPreset::InnerSystem, 0.12);
-        cam.update(4.0, None);
+        cam.update(4.0, None, false);
         assert!(
             cam.distance < 1.2 && cam.distance > 0.7,
             "TRAPPIST-1 InnerSystem should frame compactly around 0.85-1.1 AU, got {}",
@@ -600,7 +638,7 @@ mod tests {
             let t = step as f64 * dt;
             let ang = -omega * t; // prograde (+X -> -Z)
             let p = DVec3::new(r * ang.cos(), 0.0, r * ang.sin());
-            cam.update(dt as f32, Some(p));
+            cam.update(dt as f32, Some(p), false);
         }
 
         // Now trace a full revolution: planet must stay dead-center (NDC ~ 0,0) and sunlit right-3/4 phase constant!
@@ -609,7 +647,7 @@ mod tests {
             let t = step as f64 * dt;
             let ang = -omega * t;
             let p = DVec3::new(r * ang.cos(), 0.0, r * ang.sin());
-            cam.update(dt as f32, Some(p));
+            cam.update(dt as f32, Some(p), false);
 
             let vp = cam.view_proj_matrix();
             let clip = vp * Vec4::new(p.x as f32, p.y as f32, p.z as f32, 1.0);
@@ -641,10 +679,16 @@ mod tests {
         }
 
         // Verify analytical f64 view_matrix matches DMat4::look_at_rh even at 35 AU close-up!
-        cam.focus_body(DVec3::new(35.0, 0.2, -12.0), 0.008, false, true, false);
-        for _ in 0..90 {
-            cam.update(dt as f32, Some(DVec3::new(35.0, 0.2, -12.0)));
+        let outer = DVec3::new(35.0, 0.2, -12.0);
+        cam.focus_body(outer, 0.008, false, true, false);
+        for _ in 0..120 {
+            cam.update(dt as f32, Some(outer), false);
+            // During the glide the eye still includes the decaying offset.
+            let expected_offset = (cam.eye_position_f64() - outer).as_vec3();
+            assert_eq!(cam.eye_from_focus(), expected_offset);
         }
+        let relative = cam.eye_from_focus();
+        assert!((relative + cam.basis_vectors().2 * cam.distance).length() < 1e-7);
         let expected =
             glam::DMat4::look_at_rh(cam.eye_position_f64(), cam.target, DVec3::Y).as_mat4();
         let actual = cam.view_matrix();

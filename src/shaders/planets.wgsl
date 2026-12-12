@@ -7,8 +7,9 @@
 
 struct SceneUniforms {
     view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
+    viewport: vec4<f32>, // size in pixels, half-frustum tangents
     camera_pos: vec4<f32>,
+    eye_from_focus: vec4<f32>,
     camera_right: vec4<f32>,
     camera_up: vec4<f32>,
     camera_forward: vec4<f32>,
@@ -43,9 +44,8 @@ struct GpuPlanet {
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
-    @location(0) ray_vec: vec3<f32>,
-    @location(1) @interpolate(flat) instance_id: u32,
-    @location(2) quad_uv: vec2<f32>,
+    @location(0) @interpolate(flat) instance_id: u32,
+    @location(1) quad_uv: vec2<f32>,
 };
 
 fn safe_norm3(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
@@ -142,7 +142,6 @@ fn vs_main(
     if (cull) {
         var culled: VsOut;
         culled.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        culled.ray_vec = vec3<f32>(0.0, 0.0, 1.0);
         culled.instance_id = ii;
         culled.quad_uv = vec2<f32>(0.0);
         return culled;
@@ -163,8 +162,6 @@ fn vs_main(
 
     var out: VsOut;
     out.clip_pos = scene.view_proj * vec4<f32>(quad_pos, 1.0);
-    // Camera-relative ray vector avoids f32 cancellation when inspecting distant outer worlds!
-    out.ray_vec = c_rel + quad_rel;
     out.instance_id = ii;
     out.quad_uv = corner;
     return out;
@@ -368,25 +365,38 @@ fn ocean_ggx_glint(ndoth: f32, ndotv: f32, ndotl: f32, vdoth: f32) -> f32 {
     return min((d1 * 0.11 + d2 * 0.32) * f_schlick * g_vis * ndotl, 2.8);
 }
 
+// Fade a periodic feature before its phase advances by pi per pixel.
+fn ring_filter(frequency: f32, footprint: f32) -> f32 {
+    return 1.0 - smoothstep(1.5, 3.14, frequency * footprint);
+}
+
+fn ring_band(delta: f32, width: f32, footprint: f32) -> f32 {
+    let variance = width * width + footprint * footprint / 6.0;
+    return width * inverseSqrt(variance) * exp(-delta * delta / variance);
+}
+
 // Shared Cassini-grade aperiodic radial ring optical-depth profile (C, B, Cassini Div, A, Encke, Keeler, F)
 // Guarantees identical ringlet & Cassini Division geometry on BOTH the rings and the shadow cast onto clouds!
-fn cassini_ring_profile(r_ring: f32, seed: f32) -> vec2<f32> {
+fn cassini_ring_profile(r_ring: f32, seed: f32, footprint: f32) -> vec2<f32> {
     let s1 = sin(r_ring * 46.0 + seed * 15.0);
     let s2 = cos(r_ring * 23.7 - seed * 9.3);
     let s3 = sin(r_ring * 118.0 + seed * 31.0);
     let s4 = cos(r_ring * 215.0 + s1 * 1.4);
-    let ringlets = clamp(0.62 + 0.24 * s1 * s2 + 0.11 * s3 + 0.07 * s4, 0.18, 1.15);
+    let ringlets = 0.62
+        + 0.24 * s1 * s2 * ring_filter(70.0, footprint)
+        + 0.11 * s3 * ring_filter(118.0, footprint)
+        + 0.07 * s4 * ring_filter(215.0, footprint);
 
     let c_ring = smoothstep(1.25, 1.33, r_ring) * mix(0.24, 1.0, smoothstep(1.47, 1.54, r_ring));
     let b_boost = 1.0 + 0.32 * smoothstep(1.52, 1.62, r_ring) * (1.0 - smoothstep(1.82, 1.88, r_ring));
     let a_shelf = mix(1.0, 0.72, smoothstep(1.94, 2.02, r_ring));
     let outer_edge = 1.0 - smoothstep(2.31, 2.36, r_ring);
 
-    let cassini = 1.0 - 0.94 * exp(-pow((r_ring - 1.895) / 0.048, 2.0));
-    let huygens = 0.26 * exp(-pow((r_ring - 1.862) / 0.008, 2.0));
-    let encke = 1.0 - 0.82 * exp(-pow((r_ring - 2.225) / 0.015, 2.0));
-    let keeler = 1.0 - 0.65 * exp(-pow((r_ring - 2.312) / 0.009, 2.0));
-    let f_ring = 0.42 * exp(-pow((r_ring - 2.415) / 0.014, 2.0));
+    let cassini = 1.0 - 0.94 * ring_band(r_ring - 1.895, 0.048, footprint);
+    let huygens = 0.26 * ring_band(r_ring - 1.862, 0.008, footprint);
+    let encke = 1.0 - 0.82 * ring_band(r_ring - 2.225, 0.015, footprint);
+    let keeler = 1.0 - 0.65 * ring_band(r_ring - 2.312, 0.009, footprint);
+    let f_ring = 0.42 * ring_band(r_ring - 2.415, 0.014, footprint);
 
     let tau = max(c_ring * b_boost * a_shelf * outer_edge * ringlets * max(cassini, huygens) * encke * keeler, f_ring);
     let b_warmth = smoothstep(1.48, 1.64, r_ring) * (1.0 - smoothstep(1.86, 1.96, r_ring));
@@ -615,15 +625,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let gas = scene.time_and_disk.z;
 
     let ro = scene.camera_pos.xyz;
-    let rd = normalize(in.ray_vec);
-    let oc = ro - center;
-
+    // The billboard only bounds the draw. Derive the ray from the pixel
+    // centre so moving its corners cannot shake close-up surface detail.
+    let slope = (in.clip_pos.xy / scene.viewport.xy - 0.5) * vec2<f32>(2.0, -2.0) * scene.viewport.zw;
+    let rd = normalize(scene.camera_forward.xyz
+        + scene.camera_right.xyz * slope.x + scene.camera_up.xyz * slope.y);
+    let oc = select(ro - center, scene.eye_from_focus.xyz, kind < 8.5 && selected > 0.5);
     let b = dot(oc, rd);
-    let c = dot(oc, oc) - rad * rad;
-    let disc = b * b - c;
-
     let t_closest = max(-b, 0.0);
     let p_closest = oc + rd * t_closest;
+    let disc = rad * rad - dot(p_closest, p_closest);
     let d_perp = length(p_closest);
     let r_norm = d_perp / max(rad, 1e-6);
     let fw = max(fwidth(r_norm), 0.0025);
@@ -1132,15 +1143,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
         // Premultiplied output: opaque antialiased photosphere + PURE ADDITIVE corona (alpha = sphere_aa)!
         let out_rgb = (photo_col * sphere_aa + corona_col * (1.0 - sphere_aa * 0.85)) * dust_lane_t;
-        if (sphere_aa < 0.002 && dot(out_rgb, out_rgb) < 1e-5) {
-            discard;
-        }
+        // Keep the faint end of the corona continuous against the disk.
+        // A hard RGB cutoff exposes the billboard boundary on dark skies.
         return vec4<f32>(out_rgb, sphere_aa);
     }
 
     // === CASE 2: CONTINUOUS DISTANCE-LOD GLINT-TO-SPHERE EMERGENCE & TRUE-SCALE PHOTOMETRIC GLINTS ===
     let cam_dist = max(length(oc), 0.05);
     let ang_rad = rad / cam_dist;
+    let pixel_radius = 2.0 * scene.viewport.w / (scene.viewport.y * max(ang_rad, 1e-6));
     let ang_off = d_perp / cam_dist;
     let h1 = fract(seed * 13.37 + 0.19);
     let h2 = fract(seed * 37.91 + 0.43);
@@ -1219,9 +1230,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let rd_e = vec3<f32>(rd_tilt.x, rd_tilt.y * inv_b_axis, rd_tilt.z);
     let a_e = dot(rd_e, rd_e);
     let b_e = dot(oc_e, rd_e);
-    let c_e = dot(oc_e, oc_e) - rad * rad;
-    let disc_e = b_e * b_e - a_e * c_e;
-    let d2_e = max(dot(oc_e, oc_e) - (b_e * b_e) / max(a_e, 1e-8), 0.0);
+    // Measure the miss distance directly. Subtracting squared camera
+    // distances loses the silhouette of a distant, small planet.
+    let closest_e = oc_e - rd_e * (b_e / a_e);
+    let d2_e = dot(closest_e, closest_e);
+    let disc_e = a_e * (rad * rad - d2_e);
     let r_ellip = sqrt(d2_e) / max(rad, 1e-6);
     let ellip_aa = 1.0 - smoothstep(1.0 - fw * 1.45, 1.0, r_ellip);
 
@@ -1287,7 +1300,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
                     var shadow_avg = 0.0;
                     var ring_lit_rgb = vec3<f32>(0.0);
-                    let prof_ring = cassini_ring_profile(r_ring, seed);
+                    // Project one pixel onto the tilted ring plane. Only the
+                    // radial component stretches the spacing of the bands.
+                    let radial = rp / length(rp);
+                    let footprint = pixel_radius * (tr / cam_dist)
+                        * length(radial - ring_n * (dot(rd, radial) / denom));
+                    let prof_ring = cassini_ring_profile(r_ring, seed, footprint);
                     for (var si = 0u; si < 3u; si = si + 1u) {
                         let sl = scene.star_col_lum[si].w;
                         if (sl <= 1.0e-5) {
@@ -1321,7 +1339,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                         ) + vec3<f32>(seed * 13.1);
                         let syn_f = fbm3_lod(syn_p, ring_lod);
                         let syn_streams = ridged3_lod(vec3<f32>(cos(syn_ang) * 2.4, r_ring * 11.5, sin(syn_ang) * 2.4) + vec3<f32>(seed * 7.7), ring_lod);
-                        let fine_ringlets = 0.72 + 0.28 * sin(r_ring * 64.0 + syn_f * 5.0 + seed * 19.0);
+                        let fine_ringlets = 0.72 + 0.28 * ring_filter(64.0, footprint) * sin(r_ring * 64.0 + syn_f * 5.0 + seed * 19.0);
                         let shear = 0.48 + 0.52 * sin(r_ang * 3.0 + time * 1.4 - r_ring * 7.2 + syn_f * 2.2 + seed * 14.0);
                         let syn_fade = smoothstep(1.22, 1.36, r_ring) * exp(-(r_ring - 1.22) * 1.32)
                             * (1.0 - smoothstep(2.24, 2.68, r_ring));
@@ -1335,7 +1353,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     } else {
                         // 1. Cassini-grade icy Saturnian rings (Epoch IV-V): crisp aperiodic C/B/Cassini/A/Encke/Keeler/F
                         // Close-up micro-ringlet & azimuthal icy clump texture adds photorealistic Cassini grain!
-                        let micro_ring = 1.0 + ring_detail * (
+                        let micro_ring = 1.0 + ring_detail * ring_filter(380.0, footprint) * (
                             0.14 * sin(r_ring * 380.0 + seed * 41.0)
                             + 0.09 * (noise3(vec3<f32>(cos(r_ang) * 9.0, r_ring * 48.0, sin(r_ang) * 9.0)) - 0.5)
                         );
@@ -1360,7 +1378,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                             ring_lod,
                         );
                         let spiral_arm = 0.50 + 0.50 * sin(r_ang * 2.0 + time * 1.2 - r_ring * 5.4 + cpd_warp * 2.6 + seed * 9.0);
-                        let cpd_ringlets = 0.76 + 0.24 * sin(r_ring * 54.0 + cpd_warp * 4.2 + seed * 11.0);
+                        let cpd_ringlets = 0.76 + 0.24 * ring_filter(54.0, footprint) * sin(r_ring * 54.0 + cpd_warp * 4.2 + seed * 11.0);
                         let cpd_fade = smoothstep(1.24, 1.44, r_ring) * exp(-(r_ring - 1.24) * 1.32)
                             * (1.0 - smoothstep(2.55, 3.05, r_ring));
                         let inner_glow = 1.0 - smoothstep(1.26, 2.05, r_ring);
@@ -2190,7 +2208,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     if (tl > 0.0) {
                         let r_hit = length(hit_rel + l_dir * tl) / max(rad, 1.0e-5);
                         if (r_hit > 1.24 && r_hit < r_out_sh) {
-                            let sh_prof = cassini_ring_profile(r_hit, seed);
+                            let sh_prof = cassini_ring_profile(r_hit, seed, pixel_radius / max(abs(d_l), 0.05));
                             let cpd_tau = smoothstep(1.24, 1.45, r_hit) * (1.0 - smoothstep(r_out_sh - 0.35, r_out_sh, r_hit)) * 0.65;
                             let ring_tau = mix(sh_prof.x, cpd_tau, cpd_sh);
                             ring_shadow_i = 1.0 - clamp(ring_tau * ring_s * ring_fade_in * mix(0.86, 0.52, cpd_sh), 0.0, 0.88);

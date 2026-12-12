@@ -1,17 +1,12 @@
-// Physically based volumetric 3D protoplanetary disk rendered at HALF-RES HDR into a
-// premultiplied-alpha buffer, then composited cleanly onto the full-res scene:
-// - Exact Beer-Lambert energy-conserving radiative transfer (zero 3.3x fog blowout!)
-// - Henyey-Greenstein Mie forward scattering + self-shadowed JWST/Hubble edge-on dark dust lane
-// - Hue-preserving ALMA blackbody-amber / velvet-sapphire palette (zero chalky white cancellation!)
-// - Tight flared-envelope raymarch (28-40 adaptive steps + IGN dither) with 3D vertically stratified
-//   turbulence (eliminates 2D vertical wing curtains and radial moiré!)
-// - Live 1D DiskGrid Sigma_g_eff + crisp pressure-bump dust rings + hoisted spiral wakes
-// - Epoch I tightly collimated Herbig-Haro plasma jets & Epoch IV inside-out clearing cavity
+// Half-resolution volumetric disk. Sample in a flattened distance metric to
+// resolve the midplane and the inner cavity even at grazing angles. Integrate
+// premultiplied scattered light and extinction over each world-space interval.
 
 struct SceneUniforms {
     view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
+    viewport: vec4<f32>, // size in pixels, half-frustum tangents
     camera_pos: vec4<f32>,
+    eye_from_focus: vec4<f32>,
     camera_right: vec4<f32>,
     camera_up: vec4<f32>,
     camera_forward: vec4<f32>,
@@ -58,10 +53,6 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
     return out;
 }
 
-fn ign(pixel: vec2<f32>) -> f32 {
-    return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
-}
-
 fn sample_disk_pre(r_au: f32, r_in: f32, r_out: f32, ln_r_in: f32, inv_ln_span_127: f32) -> vec4<f32> {
     let rc = clamp(r_au, r_in, r_out);
     let u = (log(rc) - ln_r_in) * inv_ln_span_127;
@@ -87,7 +78,7 @@ fn noise2(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-// Fast 2-octave smooth value-noise FBM (8 hashes instead of 12, zero high-frequency moiré aliasing)
+// Two octaves of smooth value noise.
 fn fbm2_fast(p_in: vec2<f32>) -> f32 {
     let n0 = noise2(p_in);
     let n1 = noise2(p_in * 2.03 + vec2<f32>(7.3, 13.1));
@@ -101,7 +92,7 @@ fn hg_phase(cos_t: f32, g: f32) -> f32 {
 }
 
 fn intersect_cylinder_slab(ro: vec3<f32>, rd: vec3<f32>, r_max: f32, y_max: f32) -> vec2<f32> {
-    var t_min = 0.05;
+    var t_min = 0.001;
     var t_max = 220.0;
     if (abs(rd.y) > 1e-5) {
         let ty1 = (-y_max - ro.y) / rd.y;
@@ -137,10 +128,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
 
-    let far_clip = scene.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
-    let world_far = far_clip.xyz / far_clip.w;
+    // Construct directions without subtracting the camera translation at the far plane.
+    let slope = in.ndc * scene.viewport.zw;
     let ro = scene.camera_pos.xyz;
-    let rd = normalize(world_far - ro);
+    let rd = normalize(scene.camera_forward.xyz
+        + scene.camera_right.xyz * slope.x + scene.camera_up.xyz * slope.y);
 
     let time = scene.time_and_disk.x;
     let r_snow = scene.time_and_disk.w;
@@ -152,39 +144,31 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var accum = vec3<f32>(0.0);
     var transmittance = 1.0;
 
-    // 1. Raymarch flared 3D protoplanetary disk inside a tight ray-adaptive vertical envelope!
-    // Concentrates samples inside the actual flared gas instead of marching through empty vacuum.
     let r_in_disk = max(scene.flags.y, 0.015);
     let r_out_disk = max(scene.flags.z, r_in_disk + 1.0);
     let ln_r_in = log(r_in_disk);
     let inv_ln_span_127 = 127.0 / max(log(r_out_disk) - ln_r_in, 1e-4);
 
     let y_ceil = clamp(3.15 * 0.056 * pow(max(r_disk_max, 1.0), 1.22), 1.6, 5.2);
-    var bounds = intersect_cylinder_slab(ro, rd, r_disk_max, y_ceil);
+    let bounds = intersect_cylinder_slab(ro, rd, r_disk_max, y_ceil);
     if (bounds.y > bounds.x) {
-        let view_face = abs(rd.y); // 0 = edge-on dark dust lane, 1 = top-down
-        // Tighten slab height to the flared disk envelope at the ray's midplane crossing for oblique/top-down views
-        if (view_face > 0.14) {
-            let t_mid = clamp(-ro.y / rd.y, bounds.x, bounds.y);
-            let p_mid = ro + rd * t_mid;
-            let r_mid = length(p_mid.xz);
-            let h_mid = 0.056 * pow(max(r_mid, 0.4), 1.22);
-            let r_env = min(r_mid + 2.4 * h_mid / view_face, r_disk_max);
-            let y_flared = clamp(3.15 * 0.056 * pow(max(r_env, 0.4), 1.22) + 0.16, 0.34, y_ceil);
-            let y_tight = mix(y_ceil, y_flared, smoothstep(0.14, 0.28, view_face));
-            let ty1 = (-y_tight - ro.y) / rd.y;
-            let ty2 = (y_tight - ro.y) / rd.y;
-            bounds.x = max(bounds.x, min(ty1, ty2));
-            bounds.y = min(bounds.y, max(ty1, ty2));
-        }
-    }
-    if (bounds.y > bounds.x) {
-        let steps = select(i32(clamp(scene.camera_up.w, 24.0, 48.0)), 40, scene.camera_up.w < 1.0);
-        let t_span = min(bounds.y - bounds.x, 56.0);
-        let dt = t_span / f32(steps);
-        // Subtle per-frame temporal phase rotation on IGN eliminates static half-res stipple lock
-        let jitter = fract(ign(in.pos.xy) + fract(time * 0.618034)) * dt;
+        let steps = i32(clamp(scene.camera_up.w, 24.0, 48.0));
         let view_face = abs(rd.y);
+        let pixel_angle = 4.0 * scene.viewport.w / scene.viewport.y;
+
+        // A uniform step in s = asinh((t - pivot) / scale) gives short
+        // intervals near the star and disk plane, longer ones in diffuse gas.
+        // The vertical stretch approximates the disk's aspect ratio.
+        let stretch = vec3<f32>(1.0, 14.0, 1.0);
+        let origin = ro * stretch;
+        let dir = rd * stretch;
+        let inv_speed = inverseSqrt(dot(dir, dir));
+        let pivot = -dot(origin, dir) * inv_speed * inv_speed;
+        let scale = max(length(origin + pivot * dir), r_in_disk) * inv_speed;
+        let limits = (bounds - pivot) / scale;
+        let s = sign(limits) * asinh(abs(limits));
+        let ds = (s.y - s.x) / f32(steps);
+        var front = bounds.x;
         let star_rgb = scene.star_color_rad.rgb;
         // Blend host-star spectral tint into scattered disk light (warm mahogany for M-dwarfs, ivory-steel for G-stars, silver-blue for A-stars!)
         let scatter_star = mix(vec3<f32>(1.0), star_rgb, 0.72);
@@ -195,19 +179,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let r_clear = mix(r_sub * 0.78, max(r_snow * 2.4, 0.8), pow(clamp((0.26 - gas) / 0.26, 0.0, 1.0), 1.65));
 
         for (var i = 0; i < steps; i = i + 1) {
-            let t = bounds.x + (f32(i) + 0.5) * dt + jitter;
-            if (t > bounds.y) {
-                break;
-            }
+            let back = pivot + scale * sinh(s.x + f32(i + 1) * ds);
+            let dt = max(back - front, 0.0);
+            let t = 0.5 * (front + back);
+            front = back;
             let p = ro + rd * t;
             let r = length(p.xz);
-            if (r < r_clear || r > r_disk_max) {
+            if (r < r_clear * 0.55 || r > r_disk_max) {
                 continue;
             }
 
             // Flared scale height H(r) with energy-conserving vertical thickness filter
             let h = 0.056 * pow(r, 1.22);
-            let h_eff = max(h, dt * 0.34 * view_face);
+            let pixel = t * pixel_angle;
+            let h_eff = max(h, max(dt * view_face, pixel) * 0.34);
             let y_norm = p.y / h_eff;
             if (abs(y_norm) > 3.1) {
                 continue;
@@ -233,9 +218,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let deep_gap = pow(gap, 1.75);
             let rim_boost = 1.0 + pressure_rim * 1.45;
 
-            // True 3D vertically stratified Keplerian spiral turbulence (right-handed +Y prograde shear):
-            // Settled midplane holds delicate spiral filaments while flared upper/lower scattering haze
-            // is smooth and vertically sheared — completely eliminating 2D vertical wing curtains!
+            // Filter unresolved spiral turns in both the pixel and ray directions.
+            // Differential rotation winds up the inner filaments over time.
             let y_strat = exp(-0.48 * y_norm * y_norm);
             let ang = atan2(p.z, p.x);
             let log_r = log(r + 0.22);
@@ -245,12 +229,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let y_shift = vec2<f32>(y_norm * 0.58, -y_norm * 0.44);
             let n1 = fbm2_fast(uv_a + vec2<f32>(log_r * 2.8, 0.0) + y_shift * 0.45);
             let n2 = noise2(uv_a * 1.85 + vec2<f32>(n1 * 1.15, -log_r * 1.4) + y_shift);
-            let swirl = 0.58 * n1 + 0.42 * n2;
+            let footprint = max(pixel, dt * length(rd.xz));
+            let phase_span = footprint * (3.8 / (r + 0.22) + time * omega * 1.15 / (r + 0.3));
+            let cells = phase_span * (1.25 + 0.58 * log_r);
+            let fine = 1.0 - smoothstep(0.18, 0.55, cells);
+            let coarse = 1.0 - smoothstep(0.45, 1.1, cells);
+            let swirl = mix(0.5, mix(n1, n2, 0.42 * fine), coarse);
             let filaments = mix(1.0, mix(0.58, 1.34, swirl), 0.30 + 0.70 * y_strat);
 
-            // Strictly ascending WGSL/Metal-safe Nyquist filter for gentle midplane radial ripples (zero moiré!)
+            // Fade radial texture before a cycle spans fewer than two samples.
             let ring_wavelength = r * 0.66;
-            let ring_aa = smoothstep(dt * 2.6, dt * 5.6, ring_wavelength) * y_strat;
+            let ring_aa = smoothstep(footprint * 2.6, footprint * 5.6, ring_wavelength) * y_strat;
             let micro_rings = mix(1.0, 0.93 + 0.07 * sin(log_r * 9.5 + n1 * 1.3), ring_aa);
 
             // Trailing spiral Lindblad density wakes (hoisted azimuths!)
@@ -265,7 +254,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     let c = max(0.0, cos(dtheta));
                     let c2 = c * c;
                     let arm = c2 * c2 * c2 * c; // c^7 without expensive pow()
-                    let weight = exp(-dr * dr * 0.75) * gw.z * smoothstep(1.3 * dt, 4.0 * dt, gw.y);
+                    let weight = exp(-dr * dr * 0.75) * gw.z * smoothstep(1.3 * footprint, 4.0 * footprint, gw.y);
                     let crest = arm * arm;
                     wake_boost += crest * weight;
                     wake_contrast += (0.65 * crest - 0.38 * c2) * weight;
@@ -283,7 +272,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let abs_y = abs(y_norm);
             let surface_lit = smoothstep(0.28, 1.42, abs_y);
             // Flared upper & lower disk surfaces intercept direct grazing starlight; inner dense midplane self-shadows!
-            let rim_grazing = exp(-pow((abs_y - 1.28) / 0.62, 2.0)) * 0.42;
+            let rim_grazing = exp(-pow(abs(abs_y - 1.28) / 0.62, 2.0)) * 0.42;
             let dust_lane = mix(mix(0.035, 1.08, surface_lit), mix(0.50, 1.04, surface_lit), view_face) + rim_grazing * (1.0 - view_face * 0.55);
 
             // Physically grounded thermal + scattered-light disk palette (all smoothstep bounds strictly ascending!)
@@ -291,7 +280,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let hot_hi = max(r_snow * 0.48, hot_lo + 0.08);
             let inner_hot = 1.0 - smoothstep(hot_lo, hot_hi, r);
             let snow_t = smoothstep(r_snow * 0.68, max(r_snow * 1.45, r_snow * 0.68 + 0.05), r);
-            let frost_band = exp(-pow((r - r_snow * 1.02) / max(r_snow * 0.34, 0.12), 2.0));
+            let frost_band = exp(-pow(abs(r - r_snow * 1.02) / max(r_snow * 0.34, 0.12), 2.0));
             let outer_lo = r_snow * 1.28;
             let outer_hi = max(r_disk_max * 0.78, outer_lo + 0.5);
             let outer_t = smoothstep(outer_lo, outer_hi, r);

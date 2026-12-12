@@ -184,7 +184,7 @@ impl AccretoApp {
             (None, star_min)
         };
         self.camera.set_min_distance(min_cam_dist);
-        self.camera.update(dt as f32, followed_pos);
+        self.camera.update(dt as f32, followed_pos, self.paused);
 
         let mut needs_reconfigure = false;
         let output = match self.graphics.surface.get_current_texture() {
@@ -313,7 +313,7 @@ impl AccretoApp {
     }
 
     pub fn set_speed(&mut self, speed: f64) {
-        self.speed_mult = speed.clamp(0.004, 16.0);
+        self.speed_mult = speed.clamp(0.00001, 16.0);
     }
 
     pub fn speed(&self) -> f64 {
@@ -658,8 +658,7 @@ impl AccretoApp {
         }
     }
 
-    /// Calm close-up inspection speed multiplier for body `id` so its co-orbiting camera
-    /// glides serenely (>= ~16 s/orbit, zero starfield streaking or seasonal ring rocking).
+    /// Inspection speed targeting at most 22.5 degrees per second on a bound orbit.
     pub fn follow_calm_speed(&self, id: u32) -> f64 {
         let Some(b) = self.sim.body_by_id(id) else {
             return self.speed_mult;
@@ -670,8 +669,11 @@ impl AccretoApp {
         let a = b.semi_major_axis_au.max(0.015);
         let m_host = self.sim.host_mass_solar().max(0.08);
         let period_yr = (a.powi(3) / m_host).sqrt();
-        // 2.6 orbital yr/s at 1x -> 16 s per real-time orbit gives <= 22.5 deg/s camera pan!
-        (period_yr / (2.6 * 16.0)).clamp(0.004, 16.0)
+        // Bound angular speed at periapsis, where a short-period or
+        // eccentric orbit moves fastest across the background.
+        let e = b.eccentricity.clamp(0.0, 0.92);
+        let periapsis_factor = ((1.0 - e).powi(3) / (1.0 + e)).sqrt();
+        (period_yr * periapsis_factor / (2.6 * 16.0)).clamp(0.00001, 16.0)
     }
 
     pub fn select_body(&mut self, id: u32) {
@@ -739,13 +741,13 @@ impl AccretoApp {
 #[cfg(test)]
 mod tests {
     use crate::renderer::{
-        GpuGiantWake, GpuGravBody, GpuImpactBurst, GpuParticle, GpuPlanet, OverlayVertex,
+        GpuGiantWake, GpuGravBody, GpuImpactBurst, GpuParticle, GpuPlanet, OverlaySegment,
         SceneUniforms, SimComputeUniforms,
     };
 
     #[test]
     fn gpu_buffer_structs_have_valid_alignment() {
-        assert_eq!(std::mem::size_of::<SceneUniforms>(), 352);
+        assert_eq!(std::mem::size_of::<SceneUniforms>(), 320);
         assert_eq!(std::mem::size_of::<SceneUniforms>() % 16, 0);
         assert_eq!(std::mem::size_of::<GpuImpactBurst>(), 96);
         assert_eq!(std::mem::size_of::<SimComputeUniforms>(), 512);
@@ -754,7 +756,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<GpuGiantWake>(), 16);
         assert_eq!(std::mem::size_of::<GpuParticle>(), 48);
         assert_eq!(std::mem::size_of::<GpuPlanet>(), 80);
-        assert_eq!(std::mem::size_of::<OverlayVertex>(), 28);
+        assert_eq!(std::mem::size_of::<OverlaySegment>(), 40);
     }
 
     #[test]

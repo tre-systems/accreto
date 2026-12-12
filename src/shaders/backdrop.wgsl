@@ -3,8 +3,9 @@
 
 struct SceneUniforms {
     view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
+    viewport: vec4<f32>, // size in pixels, half-frustum tangents
     camera_pos: vec4<f32>,
+    eye_from_focus: vec4<f32>,
     camera_right: vec4<f32>,
     camera_up: vec4<f32>,
     camera_forward: vec4<f32>,
@@ -116,7 +117,7 @@ fn star_spectral_tint(u: f32) -> vec3<f32> {
     return mix(vec3<f32>(1.02, 0.70, 0.42), vec3<f32>(0.98, 0.52, 0.32), (u - 0.84) / 0.16);
 }
 
-fn star_layer_oct(uv: vec2<f32>, scale: f32, density_cut: f32, boost: f32) -> vec3<f32> {
+fn star_layer_oct(uv: vec2<f32>, pixel: f32, scale: f32, density_cut: f32, boost: f32) -> vec3<f32> {
     let p = uv * scale;
     let cell = floor(p);
     let f = fract(p) - 0.5;
@@ -126,9 +127,12 @@ fn star_layer_oct(uv: vec2<f32>, scale: f32, density_cut: f32, boost: f32) -> ve
     }
     let offset = (rnd.yz - 0.5) * 0.66;
     let d = length(f - offset);
-    // Razor-sharp telescope pinpoint cores (never blobby circles!) + delicate Airy wing on brightest stars
+    // Convolve a subpixel core with the pixel footprint, preserving its
+    // integrated brightness as it moves between neighbouring pixels.
     let radius = mix(0.018, 0.068, pow(rnd.y, 3.4));
-    let core = exp(-(d * d) / max(radius * radius * 0.22, 1e-5));
+    let width2 = radius * radius * 0.22;
+    let filtered = width2 + (pixel * scale) * (pixel * scale) / 6.0;
+    let core = exp(-d * d / filtered) * (width2 / filtered);
     let halo = exp(-d * 24.0) * 0.14 * (1.0 - smoothstep(0.06, 0.16, d)) * pow(rnd.z, 2.0);
     let mag = pow(rnd.z, 3.8) * boost;
     let tint = star_spectral_tint(fract(rnd.y * 1.73 + rnd.x * 0.61));
@@ -164,9 +168,10 @@ fn fs_bake_mw(in: VsOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let far_clip = scene.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
-    let world_far = far_clip.xyz / far_clip.w;
-    let dir = normalize(world_far - scene.camera_pos.xyz);
+    // Construct directions without subtracting the camera translation at the far plane.
+    let slope = in.ndc * scene.viewport.zw;
+    let dir = normalize(scene.camera_forward.xyz
+        + scene.camera_right.xyz * slope.x + scene.camera_up.xyz * slope.y);
 
     // True deep obsidian void (stays ~3-8/255 in sRGB after AgX — pure space photography contrast!)
     var col = vec3<f32>(0.00022, 0.00034, 0.00072);
@@ -178,14 +183,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     col += mw.rgb;
 
     let oct_uv = oct_encode(dir);
+    let pixel = min(max(length(dpdx(oct_uv)), length(dpdy(oct_uv))), 0.01);
     // Fine unresolved Milky Way stellar dust layer on desktop tier (skipped on compact tablet GPUs)
     if (scene.camera_forward.w < 0.5 && mw.a > 0.08) {
-        col += star_layer_oct(oct_uv + vec2<f32>(5.7, 13.4), 260.0, 0.925, 0.34 * mw.a);
+        col += star_layer_oct(oct_uv + vec2<f32>(5.7, 13.4), pixel, 260.0, 0.925, 0.34 * mw.a);
     }
 
     // Crisp multi-scale octahedral starfield (fine background stars + rare spectral hero stars)
-    col += star_layer_oct(oct_uv, 175.0, 0.955, 0.88);
-    col += star_layer_oct(oct_uv + vec2<f32>(17.3, 9.1), 84.0, 0.985, 1.75);
+    col += star_layer_oct(oct_uv, pixel, 175.0, 0.955, 0.88);
+    col += star_layer_oct(oct_uv + vec2<f32>(17.3, 9.1), pixel, 84.0, 0.985, 1.75);
 
     return vec4<f32>(col, 1.0);
 }

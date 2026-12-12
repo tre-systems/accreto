@@ -477,6 +477,10 @@ impl PostProcess {
         self.upload_level_uniforms(queue, bloom_strength);
     }
 
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
     pub fn scene_view(&self) -> &wgpu::TextureView {
         &self.targets.scene_view
     }
