@@ -118,6 +118,8 @@ body {
   left: 50%;
   transform: translate(-50%, -50%);
   width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
   padding: 22px 24px;
   border-radius: 16px;
   background: rgba(8, 11, 22, 0.94);
@@ -141,13 +143,10 @@ body {
   color: var(--danger);
 }
 
-.error-banner ul {
-  margin: 10px 0 16px;
-  padding-left: 1.25em;
-}
-
-.error-banner li {
-  margin: 4px 0;
+.error-banner summary {
+  margin-top: 12px;
+  color: var(--ink-dim);
+  cursor: pointer;
 }
 
 .error-banner pre {
@@ -1946,7 +1945,7 @@ kbd {
   #lineup-tooltip,
   .info-popover,
   .glass-popover,
-  .error-card {
+  .error-banner {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }

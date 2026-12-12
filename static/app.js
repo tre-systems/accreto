@@ -43,7 +43,7 @@ const INFO = {
   'binary-sep-slider':
     'Binary semi-major axis: 0.15–0.65 AU sets the inner pair and circumbinary cavity width (P-type); 10–36 AU sets Star B’s orbit and outer disk truncation (S-type).',
   'binary-ecc-slider':
-    'Binary orbital eccentricity (0.00–0.40). Higher eccentricity widens the Holman–Wiegert unstable zone and carves deeper tidal cavities.',
+    'Higher eccentricity can widen the unstable zone. The maximum is 0.38 for close binaries, 0.40 for wide binaries and 0.35 for triples.',
   'outer-mass-slider':
     'Outer third star (Star C) mass (0.10–1.20 M☉) patrolling the perimeter of a hierarchical trinary system.',
   'outer-sep-slider':
@@ -112,6 +112,7 @@ function speedToSlider(speed) {
 
 function formatSpeed(spd) {
   if (spd < 0.001) return `${spd.toFixed(5)}×`;
+  if (spd < 0.01) return `${spd.toFixed(4)}×`;
   if (spd < 0.05) return `${spd.toFixed(3)}×`;
   if (spd < 1) return `${spd.toFixed(2)}×`;
   if (spd < 10) return `${spd.toFixed(1)}×`;
@@ -138,9 +139,8 @@ function formatAuShort(au) {
 }
 
 function formatAuLabel(au) {
-  if (au < 1.0) return `${au.toFixed(2)} AU`;
-  if (au < 10.0) return `${au.toFixed(1)} AU`;
-  return `${au.toFixed(1)} AU`;
+  if (au == null) return '—';
+  return `${au.toFixed(au < 0.1 ? 3 : au < 1 ? 2 : 1)} AU`;
 }
 
 function formatMoonComp(comp) {
@@ -336,13 +336,10 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     }
 
     const allChart = tel.chart_bodies || [];
-    const isUnboundRogue = (b) =>
-      tel.rogue_active && tel.rogue_id === b.id && (b.eccentricity || 0) >= 0.95;
-
     let minMajor = Infinity;
     let maxMajor = 0;
     for (const b of allChart) {
-      if (b.mass_me < 0.12 || isUnboundRogue(b)) continue;
+      if (b.mass_me < 0.12) continue;
       const a = b.semi_major_axis_au;
       if (a > 0 && Number.isFinite(a)) {
         if (a < minMajor) minMajor = a;
@@ -1796,34 +1793,23 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       const { body: b, x, y, r, trueX } = item;
       const isSelected = tel.selected_id === b.id;
       const isHovered = hoveredTarget && hoveredTarget.type === 'planet' && hoveredTarget.body.id === b.id;
-      const isRogue = tel.rogue_active && (tel.rogue_id === b.id || String(b.label || '').includes('Rogue'));
 
       // Connect the packed planet to its smoothed semi-major axis.
       ctx.save();
-      ctx.strokeStyle = isRogue
-        ? 'rgba(255, 196, 108, 0.62)'
-        : isSelected
-          ? 'rgba(255, 255, 255, 0.55)'
-          : isHovered
-            ? 'rgba(122, 162, 247, 0.55)'
-            : 'rgba(199, 210, 254, 0.16)';
-      ctx.lineWidth = isSelected || isHovered || isRogue ? 1.1 : 0.8;
+      ctx.strokeStyle = isSelected
+        ? 'rgba(255, 255, 255, 0.55)'
+        : isHovered ? 'rgba(122, 162, 247, 0.55)' : 'rgba(199, 210, 254, 0.16)';
+      ctx.lineWidth = isSelected || isHovered ? 1.1 : 0.8;
       ctx.beginPath();
       ctx.moveTo(x, y + r + 2);
       ctx.lineTo(trueX, axisY - 1);
       ctx.stroke();
       ctx.restore();
 
-      // Selected / hovered / rogue luminous orbital halo
-      if (isSelected || isHovered || isRogue) {
+      if (isSelected || isHovered) {
         ctx.save();
-        ctx.strokeStyle = isRogue
-          ? 'rgba(255, 196, 108, 0.88)'
-          : isSelected
-            ? 'rgba(255, 255, 255, 0.88)'
-            : 'rgba(122, 162, 247, 0.78)';
-        ctx.lineWidth = isSelected || isRogue ? 1.5 : 1.2;
-        if (isRogue) ctx.setLineDash([3, 2]);
+        ctx.strokeStyle = isSelected ? 'rgba(255, 255, 255, 0.88)' : 'rgba(122, 162, 247, 0.78)';
+        ctx.lineWidth = isSelected ? 1.5 : 1.2;
         ctx.beginPath();
         ctx.arc(x, y, r + 3.5, 0, Math.PI * 2);
         ctx.stroke();
@@ -2148,7 +2134,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
       e.stopPropagation();
-      kbdIdx = (kbdIdx - 1 + planetTargets.length) % planetTargets.length;
+      kbdIdx = kbdIdx <= 0 ? planetTargets.length - 1 : kbdIdx - 1;
       hoveredTarget = planetTargets[kbdIdx];
       updateTooltip(true);
       if (lastTel) draw(lastTel);
@@ -2552,13 +2538,13 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     }
 
     // Footer bar
-    const totalMoons = majors.reduce((acc, b) => acc + (b.moons?.length || 0), 0);
+    const totalMoons = tel.chart_bodies.reduce((acc, b) => acc + (b.moons?.length || 0), 0);
     c.fillStyle = 'rgba(199, 210, 254, 0.58)';
     c.font = '500 12px -apple-system, BlinkMacSystemFont, sans-serif';
     c.textAlign = 'left';
     c.textBaseline = 'bottom';
     c.fillText(
-      `${tel.planet_count || majors.length} planets · ${totalMoons} moons · ${(tel.belts || []).length} belts · ${tel.total_impacts || 0} impacts`,
+      `${tel.planet_count} planets · ${totalMoons} moons · ${(tel.belts || []).length} belts · ${tel.total_impacts || 0} impacts`,
       42,
       H - 20,
     );
@@ -2606,18 +2592,6 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   return { draw, advance, setSolarRef, exportPoster };
 }
 
-function checkWebGPUSupport() {
-  const ua = navigator.userAgent || '';
-  if (/\b(FxiOS|CriOS|EdgiOS)\b/i.test(ua)) {
-    throw new Error(
-      'Accreto requires Safari on iPhone and iPad for WebGPU support. Third-party iOS browsers do not expose a stable WebGPU runtime yet.',
-    );
-  }
-  if (!navigator.gpu) {
-    throw new Error('navigator.gpu is not available in this browser.');
-  }
-}
-
 function createToast() {
   const el = document.getElementById('status-toast');
   let hideTimer = null;
@@ -2643,26 +2617,14 @@ function showErrorOverlay(title, message, detail) {
 
   if (titleEl && title) titleEl.textContent = title;
   if (msgEl && message) msgEl.textContent = message;
-  if (detEl) {
-    if (detail) {
-      detEl.textContent = String(detail);
-      detEl.hidden = false;
-    } else {
-      detEl.hidden = true;
-    }
+  detEl.textContent = detail || '';
+  detEl.parentElement.hidden = !detail;
+  // Popovers occupy the browser's top layer, above any z-index.
+  for (const popover of document.querySelectorAll(':popover-open')) popover.hidePopover();
+  for (const child of document.body.children) {
+    if (child !== banner) child.hidden = true;
   }
   banner.hidden = false;
-  for (const id of [
-    'controls',
-    'gpu-canvas',
-    'system-lineup',
-    'inspector-card',
-    'chart-card',
-    'encounter-pill',
-  ]) {
-    const el = document.getElementById(id);
-    if (el) el.inert = true;
-  }
   document.getElementById('error-reload')?.focus();
 }
 
@@ -3077,7 +3039,7 @@ function createSystemLab(app, actions, signal) {
   let intervention = false;
   let result = null;
   const snapshot = (tel, pinned) => {
-    const planets = tel.chart_bodies.filter(b => !b.is_rogue && b.mass_me >= 0.12);
+    const planets = tel.chart_bodies.filter(b => b.mass_me >= 0.12);
     return {
       tel, planets, cfg: JSON.parse(app.config_json()), intervention,
       label: pinned ? 'Pinned' : 'Current',
@@ -3147,9 +3109,9 @@ function createSystemLab(app, actions, signal) {
     byId('lab-caption').textContent = `${tel.scenario_label} · ${formatAge(tel.age_myr)} · ${planets.length} ${planets.length === 1 ? 'planet' : 'planets'}`;
     drawSystemMap(byId('lab-map'), paired ? [reference, current] : [current]);
     if (!comparing) {
-      const bodies = planets.length ? planets : tel.chart_bodies.filter(b => !b.is_rogue);
+      const bodies = planets.length ? planets : tel.chart_bodies;
       byId('discover-caption').textContent = planets.length ? 'Choose a planet to follow' :
-        bodies.length ? 'No planets yet. Follow a growing embryo.' : 'Waiting for the first embryos to grow…';
+        bodies.length ? 'No planets yet. Follow a growing body.' : 'Waiting for the first embryos to grow…';
       targets.hidden = !bodies.length;
       if (bodies.length) choices.forEach(show => show(bodies));
       return;
@@ -3182,8 +3144,13 @@ function createSystemLab(app, actions, signal) {
     byId('compare-view').hidden = !compare;
     byId('discover-view').hidden = compare;
     if (!lab.matches(':popover-open')) {
+      // The launching button disappears when the drawer closes. Give
+      // Firefox a visible return target for Escape and move into the lab.
+      if (byId('controls-body').contains(document.activeElement)) byId('controls-toggle').focus();
       actions.collapse();
       lab.showPopover();
+      lab.scrollTop = 0;
+      byId(compare ? 'lab-compare' : 'lab-discover').focus({ preventScroll: true });
     }
     update(JSON.parse(app.telemetry_json()));
   }
@@ -3348,12 +3315,19 @@ function createFormationHistory(app, dirty, signal) {
       ctx.setLineDash(dashed ? [3, 3] : []);
       ctx.strokeStyle = color;
       ctx.lineWidth = dashed ? 1 : 1.5;
-      for (const p of points) ctx.lineTo(x(p), y(p));
+      let connected = false;
+      for (const p of points) {
+        const value = y(p);
+        if (value == null) { connected = false; continue; }
+        if (connected) ctx.lineTo(x(p), value);
+        else ctx.moveTo(x(p), value);
+        connected = true;
+      }
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = color;
       for (const p of points) {
-        if (p !== points[index] && (dashed || !p.encounter)) continue;
+        if (y(p) == null || (p !== points[index] && (dashed || !p.encounter))) continue;
         ctx.beginPath();
         ctx.arc(x(p), y(p), p === points[index] ? 2.8 : 1.7, 0, Math.PI * 2);
         ctx.fill();
@@ -3368,7 +3342,7 @@ function createFormationHistory(app, dirty, signal) {
     ctx.fillRect(x(points[index]), 2, 1, 76);
     trace(p => 34 - (logMass(p) - lo) * 29 / span, '#ffc97a');
     trace(p => 75 - p.snow * 30 / far, '#b3c9ff', true);
-    trace(p => 75 - Math.max(0, p.orbit) * 30 / far, '#80e2d9');
+    trace(p => p.orbit == null ? null : 75 - p.orbit * 30 / far, '#80e2d9');
   }
 
   return (tel) => {
@@ -3546,7 +3520,7 @@ function createMassChart(canvasEl, onPickBodyId) {
     // Keep a stable reference range. Expand by decades for outliers so points
     // never pile up at a false mass or distance. Unbound objects have no orbit.
     const bodies = (tel.chart_bodies || []).filter(
-      (b) => !b.is_rogue && b.eccentricity < 1 && b.semi_major_axis_au > 0 && b.mass_me > 0,
+      (b) => b.semi_major_axis_au > 0 && b.mass_me > 0,
     );
     const distances = bodies.map((b) => b.semi_major_axis_au);
     const minA = Math.floor(Math.log10(Math.min(0.035, ...distances)));
@@ -3704,7 +3678,7 @@ async function boot() {
     (ev) => {
       haltSession(
         'Graphics session interrupted',
-        'The browser WebGPU device was reset or lost. Reload to restart the simulation.',
+        'The browser lost its graphics connection. Reload to restart the simulation.',
         ev.detail || '',
       );
     },
@@ -3720,7 +3694,13 @@ async function boot() {
   );
 
   try {
-    checkWebGPUSupport();
+    if (!navigator.gpu) {
+      haltSession(
+        'WebGPU unavailable',
+        'Accreto needs WebGPU to draw the simulation. Try a browser and device with WebGPU enabled, or explore the physics below.',
+      );
+      return;
+    }
     await init({ module_or_path: './pkg/accreto_bg.wasm' });
 
     const compactGpu = isTouchDevice();
@@ -4778,12 +4758,13 @@ async function boot() {
           return;
         }
 
-        if (isTextControl) return;
+        if (isTextControl || shortcutsPopover?.matches(':popover-open') || infoCtrl.isOpen()) return;
 
         // Never hijack Space when a button, summary, or link is focused!
         if (e.code === 'Space') {
           if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') return;
           e.preventDefault();
+          if (e.repeat) return;
           const paused = app.toggle_paused();
           syncPlayPauseUi();
           toast(paused ? 'Paused' : 'Playing');
@@ -4831,6 +4812,7 @@ async function boot() {
           }
         }
 
+        if (e.repeat) return;
         const key = e.key.toLowerCase();
         if (key === 'c' || e.key === ',') {
           e.preventDefault();
@@ -5052,9 +5034,10 @@ async function boot() {
         if (inspectorCard.hidden) setInspectorExpanded(false);
         inspectorCard.hidden = false;
         inspName.textContent = sel.label;
+        const orbit = sel.resolved_orbit ? sel.semi_major_axis_au : null;
         const showingHistory = point && (!compactScreen.matches || expandInspector.getAttribute('aria-expanded') === 'true');
         inspKind.textContent = showingHistory ? `Now · ${sel.kind_label}` : compactScreen.matches
-          ? `${sel.kind_label} · ${formatMass(sel.mass_me, sel.mass_mj)} · ${formatAuLabel(sel.semi_major_axis_au)}`
+          ? `${sel.kind_label} · ${formatMass(sel.mass_me, sel.mass_mj)}${orbit ? ' · ' + formatAuLabel(orbit) : ''}`
           : sel.kind_label;
         inspHzBadge.hidden = !sel.in_habitable_zone;
         if (inspScaleBadge) {
@@ -5081,12 +5064,12 @@ async function boot() {
             inspOrigin.hidden = true;
           }
         }
-        inspOrbit.textContent = `${sel.semi_major_axis_au.toFixed(2)} AU`;
+        inspOrbit.textContent = orbit ? `${orbit.toFixed(orbit < 0.1 ? 3 : 2)} AU` : '—';
         inspEcc.textContent = `${sel.eccentricity.toFixed(2)} / ${sel.inclination_deg.toFixed(1)}°`;
         inspMass.textContent = formatMass(sel.mass_me, sel.mass_mj);
         inspRadius.textContent = `${sel.radius_re.toFixed(2)} R⊕`;
         if (inspDensity) inspDensity.textContent = `${(sel.density_g_cm3 || 0).toFixed(2)} g/cm³`;
-        if (inspBirth) inspBirth.textContent = formatAuLabel(sel.birth_a_au || sel.semi_major_axis_au);
+        if (inspBirth) inspBirth.textContent = sel.is_rogue ? '—' : formatAuLabel(sel.birth_a_au);
         inspTemp.textContent = `${Math.round(sel.temperature_k)} K`;
         inspImpacts.textContent = String(sel.impact_count);
 
@@ -5203,7 +5186,7 @@ async function boot() {
         if (app.is_device_lost()) {
           haltSession(
             'Graphics session interrupted',
-            'The browser WebGPU device was lost. Reload to restart the simulation.',
+            'The browser lost its graphics connection. Reload to restart the simulation.',
           );
           return;
         }
@@ -5295,8 +5278,8 @@ async function boot() {
   } catch (err) {
     console.error('Accreto initialization failed:', err);
     haltSession(
-      'WebGPU unavailable',
-      'Accreto requires WebGPU to run its real-time protoplanetary disk and radiative shaders.',
+      'Simulation could not start',
+      'Reload to try again. If the problem continues, check your connection and browser graphics settings.',
       err?.message || String(err),
     );
   }

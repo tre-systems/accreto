@@ -57,20 +57,15 @@
     <!-- WebGPU unavailable / device-lost overlay -->
     <section id="error-banner" class="error-banner" role="alert" hidden>
       <h2 id="error-title">WebGPU unavailable</h2>
-      <p id="error-message">
-        Accreto computes 60,000+ disk particles and volumetric radiative scattering directly on your GPU
-        via WebGPU.
-      </p>
-      <ul id="error-hints">
-        <li><strong>Chrome / Edge:</strong> current desktop releases support WebGPU by default.</li>
-        <li><strong>Safari:</strong> macOS Sonoma+ and iOS 18+ Safari support WebGPU.</li>
-        <li><strong>Firefox:</strong> supported on current releases across most platforms.</li>
-      </ul>
+      <p id="error-message"></p>
       <div class="error-actions">
         <button id="error-reload" type="button" class="action-pill">Reload simulator</button>
         <a class="doclink" href="/physics">Read the physics</a>
       </div>
-      <pre id="error-details" hidden></pre>
+      <details hidden>
+        <summary>Technical details</summary>
+        <pre id="error-details"></pre>
+      </details>
     </section>
 
     <!-- Ephemeral top-center confirmation toast (mounted permanently for reliable aria-live) -->
@@ -519,7 +514,7 @@
         </details>
         <p id="insp-origin" class="insp-origin" hidden></p>
         <dl class="insp-grid">
-          <div><dt>Orbit</dt><dd id="insp-orbit">—</dd></div>
+          <div><dt>Semi-major axis</dt><dd id="insp-orbit">—</dd></div>
           <div><dt>Ecc / Inc</dt><dd id="insp-ecc">—</dd></div>
           <div><dt>Mass</dt><dd id="insp-mass">—</dd></div>
           <div><dt>Radius</dt><dd id="insp-radius">—</dd></div>
@@ -630,7 +625,7 @@
       </div>
       <div id="lab-caption" class="tabular"></div>
       <canvas id="lab-map" role="img" aria-label="Planet positions by orbital distance"></canvas>
-      <div class="lab-scale">Distance in AU · log scale · larger dots have more mass · green marks the mature HZ</div>
+      <div class="lab-scale">Semi-major axis in AU · log scale · larger dots have more mass · green marks the mature HZ</div>
       <div id="discover-view">
         <p id="discover-caption"></p>
         <div id="discovery-targets"></div>
@@ -638,7 +633,7 @@
           <button type="button" id="draw-disk" class="event-pill">Draw a new disk</button>
           <a href="/physics#calibration" target="_blank" rel="noopener">How disks are drawn ↗</a>
         </div>
-        <small>Starts a new single-star system. Share Seed copies its starting conditions.</small>
+        <small>Each draw starts a single-star system. The model produces more giants at 2–8 AU than the California Legacy Survey finds.</small>
       </div>
       <div id="compare-view" hidden>
         <p id="compare-prompt">Pin this moment, then change the amount of heavy elements in the disk. The second run uses the same seed and pauses at the pinned age.</p>

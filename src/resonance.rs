@@ -122,11 +122,12 @@ impl Pair {
 impl Resonances {
     pub fn refresh(&mut self, bodies: &[Body], host: f64) {
         self.order.clear();
-        self.order
-            .extend(bodies.iter().enumerate().filter_map(|(i, b)| {
-                (b.alive && !b.is_rogue && b.total_mass_me() >= 0.12 && b.eccentricity < 1.)
-                    .then_some(i)
-            }));
+        self.order.extend(
+            bodies
+                .iter()
+                .enumerate()
+                .filter_map(|(i, b)| b.is_counted_planet().then_some(i)),
+        );
         self.order.sort_unstable_by(|&i, &j| {
             bodies[i]
                 .semi_major_axis_au

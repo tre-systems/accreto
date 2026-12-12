@@ -18,7 +18,7 @@
     "build": "npm run build:wasm && npm run assemble",
     "serve": "node scripts/serve-static.mjs --dir dist --port 8787",
     "dev": "npm run build && npm run serve",
-    "test": "cargo test --release",
+    "test": "cargo test --release && cargo test --release --examples",
     "check": "cargo check --target wasm32-unknown-unknown",
     "lint": "cargo clippy --all-targets -- -D warnings",
     "lint:js": "node scripts/lint-js.mjs",

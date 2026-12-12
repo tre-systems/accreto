@@ -19,7 +19,7 @@ pub struct History {
 pub struct Point {
     pub age: f64,
     pub mass: f64,
-    pub orbit: f64,
+    pub orbit: Option<f64>,
     pub gas: f64,
     pub iron: f64,
     pub volatiles: f64,
@@ -59,7 +59,7 @@ impl Point {
         Self {
             age,
             mass: b.total_mass_me(),
-            orbit: b.semi_major_axis_au,
+            orbit: b.resolved_orbit.then_some(b.semi_major_axis_au),
             gas: b.gas_me,
             iron: b.iron_me,
             volatiles: b.water_me,
@@ -137,8 +137,8 @@ impl Body {
         }
         let mut point = Point::new(self, age, snow, Some(regime.label()));
         // Sample post-impact velocity directly, before the next element cache refresh.
-        point.orbit = compute_orbital_elements(self.pos, self.vel, host, self.total_mass_solar())
-            .semi_major_axis_au;
+        let el = compute_orbital_elements(self.pos, self.vel, host, self.total_mass_solar());
+        point.orbit = el.resolved_axis().then_some(el.semi_major_axis_au);
         point.encounter = Some(encounter);
         let h = &mut self.history;
         if h.points.iter().filter(|p| p.encounter.is_some()).count() >= 32

@@ -51,8 +51,11 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 Prerequisites: Rust (`rustup target add wasm32-unknown-unknown`), `wasm-pack`, Node.js 22+.
 
 ```bash
-# Run physics, camera, renderer and WGSL regression tests
+# Run physics, statistics, camera, renderer and WGSL regression tests
 npm test
+
+# Check all ten presets and 180 independent Discovery draws at 45 Myr
+cargo run --release --example population_benchmark -- --audit
 
 # Run 42 preset and 60 population simulations plus speed and deep-time checks
 cargo run --release --example population_benchmark
@@ -76,7 +79,12 @@ npm run build
 
 # Serve dist/ locally on http://127.0.0.1:8787
 npm run serve
+
+# In a second terminal with Firefox and WebGPU available
+uv run scripts/qa-firefox.py
 ```
+
+The [independent sample](https://accreto.tre.systems/physics#audit) tests a fixed disk prior. It produces more giant planets at 2–8 AU than the survey. The browser check exercises a same-seed replay, narrow and landscape layouts, keyboard navigation, composition history, thermal balance, a rogue encounter, recovery from simulated device loss and article links. It accepts a site URL as its optional argument.
 
 ## Deploying
 

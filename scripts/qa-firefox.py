@@ -1,0 +1,156 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["selenium>=4.40,<5"]
+# ///
+"""Run against a local build or deployed site in a fresh, WebGPU-capable Firefox."""
+
+import sys
+
+from selenium import webdriver
+from selenium.webdriver.common.action_chains import ActionChains
+from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.support import expected_conditions as expected
+from selenium.webdriver.support.ui import Select, WebDriverWait
+
+
+def check(browser, base):
+    wait = WebDriverWait(browser, 45, poll_frequency=0.12)
+    js = browser.execute_script
+
+    def element(name):
+        return browser.find_element(By.ID, name)
+
+    def click(name):
+        if name == "controls-toggle":
+            # The drawer handle fades when the pointer is idle.
+            ActionChains(browser).move_to_element(element(name)).perform()
+            wait.until(
+                lambda _: (
+                    js(
+                        "return getComputedStyle(arguments[0]).pointerEvents",
+                        element(name),
+                    )
+                    != "none"
+                )
+            )
+        wait.until(expected.element_to_be_clickable((By.ID, name))).click()
+
+    def key(value):
+        browser.switch_to.active_element.send_keys(value)
+
+    def viewport(width, height):
+        browser.browsing_context.set_viewport(
+            browser.current_window_handle, {"width": width, "height": height}
+        )
+        wait.until(lambda _: js("return window.innerWidth") == width)
+
+    viewport(1200, 810)
+    browser.get(base + "?scenario=trappist-resonant&seed=20260708")
+    wait.until(
+        lambda _: (
+            element("error-banner").is_displayed()
+            or element("stamp-age").text not in ("", "0.00 Myr")
+        )
+    )
+    assert not element("error-banner").is_displayed(), element("error-banner").text
+    element("clock-speed-slider").send_keys(Keys.END)
+    wait.until(lambda _: float(element("stamp-age").text.split()[0]) >= 1.0)
+    click("clock-play-btn")
+    click("controls-toggle")
+    click("open-compare")
+    assert browser.switch_to.active_element.id == element("lab-compare").id
+    click("pin-system")
+    wait.until(lambda _: element("trial-z").is_displayed())
+    Select(element("trial-z")).select_by_value("same")
+    click("run-trial")
+    wait.until(lambda _: "Reached" in element("compare-status").text)
+    rows = element("compare-rows").find_elements(By.TAG_NAME, "tr")
+    values = {}
+    for row in rows:
+        pinned, current = [cell.text for cell in row.find_elements(By.TAG_NAME, "td")]
+        assert pinned and pinned == current, row.text
+        values[row.find_element(By.TAG_NAME, "th").text] = pinned
+    assert values["Seed"] == "20260708" and int(values["Planets"]) > 0
+    print("Age-matched replay", values)
+
+    for width, height in [(320, 568), (844, 390), (390, 812)]:
+        viewport(width, height)
+        assert js("""
+            const lab = document.getElementById('system-lab');
+            const box = lab.getBoundingClientRect();
+            return lab.scrollWidth <= lab.clientWidth && box.left >= 0 &&
+                box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+        """), (width, height)
+    key(Keys.ESCAPE)
+    wait.until(
+        lambda _: browser.switch_to.active_element.id == element("controls-toggle").id
+    )
+    strip = element("lineup-canvas")
+    strip.send_keys(Keys.ARROW_LEFT)
+    wait.until(lambda _: element("lineup-live").get_attribute("textContent"))
+    name = element("lineup-live").get_attribute("textContent").split(",")[0]
+    strip.send_keys(Keys.ENTER)
+    wait.until(lambda _: element("insp-name").text == name)
+    click("insp-expand")
+    browser.find_element(By.CSS_SELECTOR, "#formation-history summary").click()
+    wait.until(lambda _: element("history-step").is_displayed())
+    element("history-step").send_keys(Keys.HOME)
+    wait.until(lambda _: element("history-age").text == "0.000 Myr")
+    parts = browser.find_elements(By.CSS_SELECTOR, ".comp-legend b")
+    assert sum(int(p.text.rstrip("%")) for p in parts) == 100
+    browser.find_element(By.CSS_SELECTOR, "#formation-history summary").click()
+    browser.find_element(By.CSS_SELECTOR, "#light-heat summary").click()
+    element("emissivity").send_keys(Keys.HOME)
+    wait.until(
+        lambda _: (
+            element("bare-temp").text == element("layer-temp").text
+            and "K" in element("bare-temp").text
+        )
+    )
+    assert "NaN" not in element("inspector-card").text
+    key(Keys.ESCAPE)
+    wait.until(lambda _: not element("inspector-card").is_displayed())
+    print("Responsive layout, keyboard selection, history and thermal balance passed")
+
+    viewport(1200, 810)
+    element("clock-speed-slider").send_keys(Keys.HOME)
+    click("controls-toggle")
+    click("btn-rogue-planet")
+    click("encounter-follow-btn")
+    wait.until(lambda _: element("insp-name").text == "Rogue Intruder")
+    assert element("insp-orbit").text == "—"
+    assert not element("insp-hz-badge").is_displayed()
+    assert not element("error-banner").is_displayed()
+    print("Rogue inspection passed")
+    viewport(844, 390)
+    ActionChains(browser).send_keys("d").perform()
+    wait.until(lambda _: element("system-lab").is_displayed())
+    # Exercise the app's device-loss handler without resetting real hardware.
+    js(
+        "window.dispatchEvent(new CustomEvent('accreto-device-lost', {detail: 'Test reset'}))"
+    )
+    wait.until(lambda _: element("error-banner").is_displayed())
+    assert not element("system-lab").is_displayed()
+    assert browser.switch_to.active_element.id == element("error-reload").id
+    click("error-reload")
+    wait.until(lambda _: element("stamp-age").text not in ("", "0.00 Myr"))
+    browser.get(base + "physics#benchmark")
+    assert js("""
+        return document.getElementById("benchmark") !== null &&
+            [...document.querySelectorAll('a[href^="#"]')].every(
+                a => document.getElementById(a.hash.slice(1)));
+    """), "Missing article anchor"
+    print("Device-loss recovery and physics article links passed")
+
+
+if __name__ == "__main__":
+    options = webdriver.FirefoxOptions()
+    options.enable_bidi = True
+    with webdriver.Firefox(options=options) as driver:
+        check(
+            driver,
+            sys.argv[1].rstrip("/") + "/"
+            if len(sys.argv) > 1
+            else "http://127.0.0.1:8787/",
+        )

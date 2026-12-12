@@ -7,7 +7,7 @@ use std::f64::consts::TAU;
 const DAYS_PER_YEAR: f64 = 365.25;
 const DISPLAY_SLOWDOWN: f64 = 1000.;
 
-fn period_days(a_au: f64, host_me: f64) -> f64 {
+pub(crate) fn period_days(a_au: f64, host_me: f64) -> f64 {
     DAYS_PER_YEAR * (a_au.powi(3) / (host_me * EARTH_MASS_IN_SOLAR)).sqrt()
 }
 

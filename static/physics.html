@@ -1648,7 +1648,12 @@
           each of seven single-star presets to 40&nbsp;Myr. A separate sample of 40 FGK-like stars
           (0.70–1.35&nbsp;M☉) and 20 M dwarfs (0.20–0.55&nbsp;M☉) runs to 45&nbsp;Myr.
           The sample varies disk mass, metallicity, lifetime and viscosity using fixed random
-          seed 42202609. The benchmark counts bodies at or above 0.12&nbsp;M⊕ as planets. There is no telescope detection filter.
+          seed 42202609. The benchmark and simulator use the same planet definition.
+          A planet must come from the disk, weigh at least 0.12&nbsp;M⊕
+          and have a usable orbit around the host. The charts also show growing bodies
+          below this mass. The model excludes injected visitors, unbound trajectories,
+          near-parabolic orbits (<var>e</var> ≥ 0.995) and axes clipped at 0.008 or 500&nbsp;AU.
+          It applies no telescope detection filter.
         </p>
         <div class="table-wrap">
           <table class="audit-table">
@@ -1657,7 +1662,11 @@
               <tr>
                 <td>Which systems host a gas giant?</td>
                 <td>27 of 40 FGK systems and 0 of 20 M-dwarf systems have at least one planet
-                  with mass ≥30&nbsp;M⊕ and gas fraction ≥30%. Across increasing metallicity
+                  with mass ≥30&nbsp;M⊕ and gas fraction ≥30%. The 95%
+                  <a href="https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm">Wilson intervals</a>
+                  for these host fractions are 52.0–79.9% and 0–16.1%.
+                  Zero detections in a small sample still allow a range of rates.
+                  Across increasing metallicity
                   bins (boundaries at 0.71 and 1.41 times solar), the FGK counts are 0/7,
                   14/18 and 13/15.</td>
               </tr>
@@ -1697,17 +1706,22 @@
           <table class="audit-table">
             <thead><tr><th>Planets per 100 stars</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
             <tbody>
-              <tr><td>Model at 45 Myr</td><td>50.7 ± 12.6</td><td>20.1 ± 7.6</td></tr>
-              <tr><td>Same seeds, lighter disks</td><td>8.9 ± 4.3</td><td>1.5 ± 1.5</td></tr>
+              <tr><td>Model at 45 Myr</td><td>50.7 ± 11.8</td><td>20.1 ± 7.4</td></tr>
+              <tr><td>Same seeds, lighter disks</td><td>8.9 ± 4.2</td><td>1.5 ± 1.5</td></tr>
               <tr><td>California Legacy Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
             </tbody>
           </table>
         </div>
         <p>
-          The default population produces more giants than the survey in both bands.
-          Lighter disks bring both estimates below the survey values. The model errors
-          are one standard error across simulated systems. The survey reports its own
-          uncertainty intervals. The samples differ in stellar properties, age and selection,
+          Halving the disk mass lowers the projected counts by 41.8 ± 11.2 and
+          18.6 ± 6.5 planets per 100 stars for these seeds. Each difference compares
+          the same star and seed. The simulation uncertainties give one standard error.
+          Each star contributes its total projected count, including zero. We estimate the
+          <a href="https://online.stat.psu.edu/stat506/Lesson06">variance within each host group</a>
+          and combine the estimates using the fixed shares of FGK stars and M dwarfs.
+          A group with no detections contributes zero sample variance, so uncertainty
+          can be understated for rare events. The survey reports its own intervals.
+          The samples differ in stellar properties, age and selection,
           and the simulation lacks the survey’s observing and recovery process. The comparison
           shows why the disk mass distribution matters. It cannot determine a unique calibration.
         </p>
@@ -1742,15 +1756,15 @@
         </div>
         <p>
           The test repeats the baseline and selected multiplier on 180 independent seeds
-          beginning at 60000000. Uncertainties for the simulations are one standard error
-          across systems. The paired change uses the difference for each seed.
+          beginning at 60000000. The same host weights and error calculation apply.
+          The paired change uses the difference for each seed.
         </p>
         <div class="table-wrap">
           <table class="audit-table">
             <thead><tr><th>Independent seeds</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
             <tbody>
-              <tr><td>Baseline</td><td>31.1 ± 4.9</td><td>16.5 ± 4.0</td></tr>
-              <tr><td>Discovery</td><td>23.7 ± 4.1</td><td>9.8 ± 3.0</td></tr>
+              <tr><td>Baseline</td><td>31.1 ± 4.7</td><td>16.5 ± 3.9</td></tr>
+              <tr><td>Discovery</td><td>23.7 ± 3.9</td><td>9.8 ± 2.9</td></tr>
               <tr><td>Paired change</td><td>−7.4 ± 3.2</td><td>−6.7 ± 2.2</td></tr>
               <tr><td>Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
             </tbody>
@@ -1774,10 +1788,41 @@
           The simulated stars cover a narrower mass range and the benchmark omits
           observing cadence and detection completeness.
         </p>
+        <h3 id="audit">Does Discovery reproduce the survey on fresh seeds?</h3>
+        <p>
+          With the disk multiplier fixed at 0.85, a second sample of 180 systems
+          (seeds 90000000–90000179) yields 1,176 planets at 45&nbsp;Myr.
+          The rates use the same projected mass range and include stars without giants.
+        </p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Planets per 100 stars</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
+            <tbody>
+              <tr><td>Fresh Discovery sample</td><td>28.2 ± 4.9</td><td>3.4 ± 1.8</td></tr>
+              <tr><td>Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Both independent samples produce too many giants at 2–8&nbsp;AU relative to
+          the survey. At 8–32&nbsp;AU the estimate varies considerably between samples.
+          The model helps explore how planets form. Its planet frequencies remain
+          unreliable as predictions for real stars.
+        </p>
+        <p>
+          Run <code>cargo run --release --example population_benchmark -- --audit</code>
+          to check this sample and three seeds for each of the ten presets. Presets stay
+          outside the population statistics. The checks sample the disk, orbits, body
+          properties, water inventory and moon periods. They also compare the final chart
+          with the planet census. Across all 210 runs the mass budget monitor
+          records a maximum discrepancy of about 2.1 × 10<sup>−10</sup>&nbsp;M⊕.
+          This checks how accurately the model tracks mass transfers. It cannot
+          establish long-term orbital stability.
+        </p>
         <h3 id="convergence">What changes with smaller timesteps?</h3>
         <p>
-          <code>cargo run --release --example convergence</code> repeats each preset’s
-          default seed at 9.25&nbsp;Myr, halving the disk and orbital timesteps twice.
+          <code>cargo run --release --example convergence</code> repeats the three presets below
+          with their default seeds at 9.25&nbsp;Myr, halving the disk and orbital timesteps twice.
           Each column gives the total mass of surviving bodies in M⊕, followed by the
           planet count in parentheses.
         </p>

@@ -57,6 +57,7 @@ struct RunSummary {
     age_at_min_giant_a_myr: f64,
     final_innermost_giant_a_au: Option<f64>,
     max_giant_outward_tack_au: f64,
+    max_residual_me: f64,
     wall_sec: f64,
     steps_called: usize,
     planets: Vec<BodyRecord>,
@@ -87,6 +88,87 @@ fn body_to_record(b: &Body, hz_in: f64, hz_out: f64) -> BodyRecord {
     }
 }
 
+// Sample the physical state independently of the rendered frame rate.
+fn check_state(sim: &Simulation) {
+    let seed = sim.config.seed;
+    let age = sim.age_myr;
+    let budget = sim.measure_budget();
+    assert!(
+        sim.max_sampled_residual_me() < 1e-6
+            && budget.residual_me.abs() < 1e-6
+            && budget.energy.is_finite()
+            && budget.angular_momentum.iter().all(|v| v.is_finite()),
+        "seed {seed} invalid budget {budget:?}"
+    );
+    let disk = &sim.disk;
+    assert!(
+        (0.0..=1.0).contains(&sim.gas_fraction)
+            && sim.snow_line.is_finite()
+            && sim.snow_line > 0.
+            && sim.hz_inner > 0.
+            && sim.hz_outer.is_finite()
+            && sim.hz_outer > sim.hz_inner,
+        "seed {seed} invalid disk or reference distances at {age} Myr"
+    );
+    assert!(
+        disk.sigma_g
+            .iter()
+            .chain(&disk.sigma_p)
+            .chain(&disk.sigma_g_eff)
+            .all(|v| v.is_finite() && *v >= 0.)
+            && disk.temp_k.iter().all(|v| v.is_finite() && *v > 0.),
+        "seed {seed} invalid disk at {age} Myr"
+    );
+    for b in sim.bodies.iter().filter(|b| b.alive) {
+        let id = b.id;
+        assert!(
+            b.pos.is_finite()
+                && b.vel.is_finite()
+                && [
+                    b.total_mass_me(),
+                    b.physical_radius_earth(),
+                    b.density_g_cm3(),
+                    b.semi_major_axis_au,
+                    b.temperature_k,
+                    b.eq_temp_k
+                ]
+                .iter()
+                .all(|v| v.is_finite() && *v > 0.)
+                && b.eccentricity.is_finite()
+                && b.eccentricity >= 0.
+                && (0.0..=180.).contains(&b.inclination_deg),
+            "seed {seed} invalid orbit or body {id} at {age} Myr"
+        );
+        let p = sim.formation_track(id).unwrap().now;
+        assert!(
+            [
+                b.iron_me,
+                b.silicate_me,
+                b.water_me,
+                b.gas_me,
+                p.ice,
+                p.vapor
+            ]
+            .iter()
+            .all(|v| v.is_finite() && *v >= 0.)
+                && p.ice <= p.volatiles + 1e-10
+                && p.vapor <= p.gas + 1e-10,
+            "seed {seed} invalid composition for {id} at {age} Myr: {p:?}"
+        );
+        for moon in &b.moons {
+            assert!(
+                moon.orbit_rp > 1.
+                    && moon.orbit_rp.is_finite()
+                    && moon.radius_re > 0.
+                    && moon.radius_re.is_finite()
+                    && moon.period_days > 0.
+                    && moon.period_days.is_finite(),
+                "seed {seed} invalid moon of {id} at {age} Myr: {moon:?}"
+            );
+        }
+    }
+}
+
 fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
     let wall_t0 = Instant::now();
     let mut sim = Simulation::new(cfg.clone());
@@ -97,6 +179,8 @@ fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
     let mut min_giant_a_au = f64::INFINITY;
     let mut age_at_min_giant_a_myr = 0.0;
 
+    check_state(&sim);
+    let mut next_check = 1.;
     let max_iters = 250_000_usize;
     let mut steps_called = 0usize;
     for _ in 0..max_iters {
@@ -107,13 +191,17 @@ fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
         let dt = (remaining_myr / (MYR_PER_SEC * speed_mult)).min(0.05);
         remaining_myr -= sim.step(dt, speed_mult).1;
         steps_called += 1;
+        if sim.age_myr >= next_check {
+            check_state(&sim);
+            next_check += 1.;
+        }
 
         if post_gas_start_impacts.is_none() && sim.gas_fraction < 0.05 {
             post_gas_start_impacts = Some(sim.total_impacts);
         }
 
         for b in &sim.bodies {
-            if b.alive && b.total_mass_me() >= 30.0 {
+            if b.is_counted_planet() && b.total_mass_me() >= 30.0 {
                 let a = b.semi_major_axis_au;
                 if a < min_giant_a_au {
                     min_giant_a_au = a;
@@ -126,7 +214,7 @@ fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
     assert!(remaining_myr < 1e-9, "benchmark ended short of target");
     let mut final_innermost_giant_a: Option<f64> = None;
     for b in &sim.bodies {
-        if b.alive && b.total_mass_me() >= 30.0 {
+        if b.is_counted_planet() && b.total_mass_me() >= 30.0 {
             let a = b.semi_major_axis_au;
             final_innermost_giant_a = Some(match final_innermost_giant_a {
                 Some(prev) => prev.min(a),
@@ -136,17 +224,44 @@ fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
     }
 
     assert!(
-        sim.max_sampled_residual_me() < 1e-6,
-        "body transfer imbalance for seed {}: {:?}",
+        // At least three orbital steps per 1850-year disk tick.
+        (sim.age_myr - target_myr).abs() < 0.00185 / 3. + 1e-8,
+        "seed {} reached {} Myr",
         cfg.seed,
-        sim.measure_budget()
+        sim.age_myr
     );
+    check_state(&sim);
     let mut planets: Vec<BodyRecord> = sim
         .bodies
         .iter()
-        .filter(|b| b.alive && b.total_mass_me() >= 0.12)
+        .filter(|b| b.is_counted_planet())
         .map(|b| body_to_record(b, sim.hz_inner, sim.hz_outer))
         .collect();
+    let snap = sim.snapshot();
+    assert_eq!(snap.planet_count, planets.len());
+    assert_eq!(
+        snap.gas_giant_count,
+        planets
+            .iter()
+            .filter(|p| p.kind == BodyKind::GasGiant)
+            .count()
+    );
+    assert_eq!(
+        snap.planet_count,
+        snap.chart_bodies
+            .iter()
+            .filter(|b| b.mass_me >= 0.12)
+            .count()
+    );
+    for b in &snap.chart_bodies {
+        let total = b.iron_pct + b.silicate_pct + b.water_pct + b.gas_pct;
+        assert!(
+            b.resolved_orbit && !b.is_rogue && b.eccentricity < 1. && (total - 100.).abs() < 1e-8,
+            "invalid chart body {} for seed {}",
+            b.id,
+            cfg.seed
+        );
+    }
     planets.sort_by(|a, b| a.a_au.total_cmp(&b.a_au));
 
     let active_bodies = sim.bodies.iter().filter(|b| b.alive).count();
@@ -186,6 +301,9 @@ fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
         age_at_min_giant_a_myr,
         final_innermost_giant_a_au: final_innermost_giant_a,
         max_giant_outward_tack_au: max_outward_tack,
+        max_residual_me: sim
+            .max_sampled_residual_me()
+            .max(sim.measure_budget().residual_me.abs()),
         wall_sec: wall_t0.elapsed().as_secs_f64(),
         steps_called,
         planets,
@@ -241,33 +359,37 @@ fn run_parallel(label: &str, jobs: Vec<(SimConfig, f64, f64)>) -> Vec<RunSummary
         .collect()
 }
 
-fn median(mut v: Vec<f64>) -> f64 {
-    if v.is_empty() {
-        return f64::NAN;
-    }
-    v.sort_by(|a, b| a.total_cmp(b));
-    let n = v.len();
-    if n % 2 == 1 {
-        v[n / 2]
-    } else {
-        0.5 * (v[n / 2 - 1] + v[n / 2])
+struct Statistic(Option<f64>);
+
+impl std::fmt::Display for Statistic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Some(v) => v.fmt(f),
+            None => f.write_str("—"),
+        }
     }
 }
 
-fn percentile(mut v: Vec<f64>, p: f64) -> f64 {
+fn median(v: Vec<f64>) -> Statistic {
+    percentile(v, 0.5)
+}
+
+// Linear interpolation between order statistics, including for small samples.
+fn percentile(mut v: Vec<f64>, p: f64) -> Statistic {
     if v.is_empty() {
-        return f64::NAN;
+        return Statistic(None);
     }
-    v.sort_by(|a, b| a.total_cmp(b));
-    let idx = ((v.len() - 1) as f64 * p.clamp(0.0, 1.0)).round() as usize;
-    v[idx]
+    assert!(v.iter().all(|x| x.is_finite()));
+    v.sort_by(f64::total_cmp);
+    let i = (v.len() - 1) as f64 * p.clamp(0., 1.);
+    let a = v[i.floor() as usize];
+    let b = v[i.ceil() as usize];
+    Statistic(Some(a + (b - a) * i.fract()))
 }
 
 fn mean(v: &[f64]) -> f64 {
-    if v.is_empty() {
-        return f64::NAN;
-    }
-    v.iter().sum::<f64>() / v.len() as f64
+    assert!(!v.is_empty());
+    v.iter().fold(0., |sum, x| sum + x) / v.len() as f64
 }
 
 /// Laskar (1997) normalized Angular Momentum Deficit for a set of planets.
@@ -277,7 +399,7 @@ fn compute_amd(planets: &[&BodyRecord]) -> f64 {
     for p in planets {
         let lam = p.mass_me * p.a_au.max(1e-4).sqrt();
         let cos_i = p.inc_deg.to_radians().cos();
-        let factor = (1.0 - (1.0 - p.ecc.min(0.99).powi(2)).sqrt() * cos_i).max(0.0);
+        let factor = (1.0 - (1.0 - p.ecc.powi(2)).sqrt() * cos_i).max(0.0);
         num += lam * factor;
         den += lam;
     }
@@ -286,26 +408,23 @@ fn compute_amd(planets: &[&BodyRecord]) -> f64 {
 
 /// Chambers (2001) Radial Mass Concentration statistic S_c.
 /// Solar System inner terrestrial planets: S_c = 89.9.
-fn compute_mass_concentration_sc(planets: &[&BodyRecord]) -> f64 {
-    if planets.is_empty() {
-        return f64::NAN;
+fn compute_mass_concentration_sc(planets: &[&BodyRecord]) -> Option<f64> {
+    // The denominator is minimized at the mass-weighted mean of log10(a).
+    // Compact systems can lie entirely inside 0.1 AU.
+    if planets.len() < 2 {
+        return None;
     }
-    let m_tot: f64 = planets.iter().map(|p| p.mass_me).sum();
-    if m_tot <= 0.0 {
-        return f64::NAN;
-    }
-    let mut best = 0.0_f64;
-    for k in 0..400 {
-        let a_ref = 0.1 * (30.0_f64).powf(k as f64 / 399.0);
-        let denom: f64 = planets
-            .iter()
-            .map(|p| p.mass_me * (a_ref / p.a_au.max(1e-4)).log10().powi(2))
-            .sum();
-        if denom > 1e-12 {
-            best = best.max(m_tot / denom);
-        }
-    }
-    best
+    let total: f64 = planets.iter().map(|p| p.mass_me).sum();
+    let center = planets
+        .iter()
+        .map(|p| p.mass_me * p.a_au.log10())
+        .sum::<f64>()
+        / total;
+    let denom: f64 = planets
+        .iter()
+        .map(|p| p.mass_me * (center - p.a_au.log10()).powi(2))
+        .sum();
+    (denom > 0.).then(|| total / denom)
 }
 
 fn mutual_hill_k(p1: &BodyRecord, p2: &BodyRecord, m_star: f64) -> f64 {
@@ -399,26 +518,24 @@ fn print_scenario_report(label: &str, runs: &[RunSummary]) {
         let mut r_hz = 0;
 
         let inner_cut = if r.star_mass < 0.5 { 0.6 } else { 2.2 };
-        let inner_rocky: Vec<&BodyRecord> = r
-            .planets
-            .iter()
-            .filter(|p| {
-                p.a_au < inner_cut
-                    && matches!(
-                        p.kind,
-                        BodyKind::Terrestrial
-                            | BodyKind::OceanWorld
-                            | BodyKind::SuperEarth
-                            | BodyKind::MagmaWorld
-                    )
-            })
-            .collect();
+        let is_inner_rocky = |p: &BodyRecord| {
+            p.a_au < inner_cut
+                && matches!(
+                    p.kind,
+                    BodyKind::Terrestrial
+                        | BodyKind::OceanWorld
+                        | BodyKind::SuperEarth
+                        | BodyKind::MagmaWorld
+                )
+        };
+        let inner_rocky: Vec<&BodyRecord> =
+            r.planets.iter().filter(|p| is_inner_rocky(p)).collect();
 
         inner_rocky_counts.push(inner_rocky.len() as f64);
         inner_rocky_tot_mass.push(inner_rocky.iter().map(|p| p.mass_me).sum::<f64>());
         if inner_rocky.len() >= 2 {
             inner_amds.push(compute_amd(&inner_rocky));
-            inner_scs.push(compute_mass_concentration_sc(&inner_rocky));
+            inner_scs.extend(compute_mass_concentration_sc(&inner_rocky));
             for w in inner_rocky.windows(2) {
                 inner_hill_ks.push(mutual_hill_k(w[0], w[1], r.star_mass));
             }
@@ -439,7 +556,7 @@ fn print_scenario_report(label: &str, runs: &[RunSummary]) {
                 .map(|p| p.mass_me)
                 .sum();
             if m_earth_zone > 0.05 {
-                mars_vs_earth_ratios.push(m_mars_zone / m_earth_zone);
+                mars_vs_earth_ratios.push(m_mars_zone.max(0.) / m_earth_zone);
             }
         }
 
@@ -506,7 +623,7 @@ fn print_scenario_report(label: &str, runs: &[RunSummary]) {
                 n_hz += 1;
                 r_hz += 1;
             }
-            if p.a_au < inner_cut && p.gas_frac < 0.05 {
+            if is_inner_rocky(p) {
                 inner_rocky_masses.push(p.mass_me);
                 inner_rocky_ecc.push(p.ecc);
                 inner_rocky_inc.push(p.inc_deg);
@@ -554,7 +671,7 @@ fn print_scenario_report(label: &str, runs: &[RunSummary]) {
         n_rocky as f64 / n
     );
     println!(
-        "  Occurrence : GasGiant={:.0}% (HJ<0.12AU={:.0}%, WJ 0.12-1AU={:.0}%, CJ 1-10AU={:.0}%) | IceGiant={:.0}% | HZ_Rocky={:.0}% (avg {:.2}/sys)",
+        "  Seed fractions: GasGiant={:.0}% (HJ<0.12AU={:.0}%, WJ 0.12-1AU={:.0}%, CJ 1-10AU={:.0}%) | IceGiant={:.0}% | HZ_Rocky={:.0}% (avg {:.2}/sys)",
         100.0 * runs_with_gg as f64 / n,
         100.0 * runs_with_hj as f64 / n,
         100.0 * runs_with_wj as f64 / n,
@@ -570,7 +687,12 @@ fn print_scenario_report(label: &str, runs: &[RunSummary]) {
         println!(
             "  GasGiants  : med M={:.0} Me ({:.2} Mj) [p10={:.0}, p90={:.0}] | med a={:.2} AU [p10={:.2}, p90={:.2}] | med e={:.3} [p90={:.3}] | med Hill_K={:.1}",
             median(gg_masses.clone()),
-            median(gg_masses.clone()) / EARTH_MASSES_PER_JUPITER,
+            median(
+                gg_masses
+                    .iter()
+                    .map(|m| m / EARTH_MASSES_PER_JUPITER)
+                    .collect()
+            ),
             percentile(gg_masses.clone(), 0.1),
             percentile(gg_masses.clone(), 0.9),
             median(gg_a.clone()),
@@ -614,7 +736,7 @@ fn print_scenario_report(label: &str, runs: &[RunSummary]) {
         median(inner_hill_ks)
     );
     println!(
-        "  Chemistry  : Inner volatiles med={:.2}% [p90={:.1}%] | Mercury-zone Fe={:.1}% | Earth-zone Fe={:.1}% | Mars/Earth mass ratio={:.2}",
+        "  Chemistry  : Inner volatiles med={:.2}% [p90={:.2}%] | Mercury-zone Fe={:.1}% | Earth-zone Fe={:.1}% | Mars/Earth mass ratio={:.2}",
         median(inner_rocky_h2o.clone()),
         percentile(inner_rocky_h2o, 0.9),
         median(mercury_zone_fe),
@@ -720,7 +842,46 @@ fn projected_counts(runs: &[RunSummary], lo: f64, hi: f64) -> Vec<f64> {
         .collect()
 }
 
+// The sampling plan fixes the host counts. Weight within-group variances
+// by squared group shares, keeping all planets of one star together.
+fn stratified_estimate(runs: &[RunSummary], counts: &[f64]) -> (f64, f64) {
+    assert!(!runs.is_empty());
+    assert_eq!(runs.len(), counts.len());
+    let mut strata = [Vec::new(), Vec::new()];
+    for (r, &v) in runs.iter().zip(counts) {
+        strata[usize::from(r.star_mass < 0.6)].push(v);
+    }
+    let variance = strata
+        .iter()
+        .filter(|s| !s.is_empty())
+        .map(|s| (estimate(s).1 * s.len() as f64 / counts.len() as f64).powi(2))
+        .sum::<f64>();
+    (mean(counts), variance.sqrt())
+}
+
+// Wilson score interval for independent stars with a binary outcome.
+// This is not an interval for planet multiplicity or projected counts.
+fn host_fraction(k: usize, n: usize) -> String {
+    assert!(k <= n);
+    if n == 0 {
+        return "no hosts sampled".into();
+    }
+    let size = n as f64;
+    let p = k as f64 / size;
+    let z = 1.959963984540054;
+    let d = 1. + z * z / size;
+    let center = (p + z * z / (2. * size)) / d;
+    let half = z * ((p * (1. - p) + z * z / (4. * size)) / size).sqrt() / d;
+    format!(
+        "{k}/{n} ({:.1}%, {:.1}–{:.1}%)",
+        p * 100.,
+        (center - half).max(0.) * 100.,
+        (center + half).min(1.) * 100.
+    )
+}
+
 fn estimate(counts: &[f64]) -> (f64, f64) {
+    assert!(counts.len() >= 2);
     let avg = mean(counts);
     let n = counts.len() as f64;
     let se = (counts.iter().map(|v| (v - avg).powi(2)).sum::<f64>() / (n * (n - 1.))).sqrt();
@@ -729,11 +890,15 @@ fn estimate(counts: &[f64]) -> (f64, f64) {
 
 fn report_projected_occurrence(label: &str, runs: &[RunSummary]) {
     let rates = |lo, hi| {
-        let (avg, se) = estimate(&projected_counts(runs, lo, hi));
-        format!("{avg:.1} ± {se:.1}")
+        let (avg, se) = stratified_estimate(runs, &projected_counts(runs, lo, hi));
+        if se == 0. {
+            format!("{avg:.1} (no sample variation)")
+        } else {
+            format!("{avg:.1} ± {se:.1}")
+        }
     };
     println!(
-        "  Projected {label} N={} | 30–6000 Me sin i | 2–8 AU {} | 8–32 AU {} planets/100 stars (one sample SE)",
+        "  Projected {label} N={} | 30–6000 Me sin i | 2–8 AU {} | 8–32 AU {} planets/100 stars (one stratified SE)",
         runs.len(),
         rates(2., 8.),
         rates(8., 32.)
@@ -774,16 +939,26 @@ fn calibrate() {
     );
     let baseline = batch(60_000_000, 180, 1.);
     let fitted = batch(60_000_000, 180, best.1);
+    report_paired(&baseline, &fitted);
+    report_host_mix(&fitted);
+}
+
+fn report_paired(baseline: &[RunSummary], fitted: &[RunSummary]) {
+    assert!(
+        baseline
+            .iter()
+            .map(|r| r.seed)
+            .eq(fitted.iter().map(|r| r.seed))
+    );
     for (lo, hi) in [(2., 8.), (8., 32.)] {
-        let delta: Vec<_> = projected_counts(&fitted, lo, hi)
+        let delta: Vec<_> = projected_counts(fitted, lo, hi)
             .into_iter()
-            .zip(projected_counts(&baseline, lo, hi))
+            .zip(projected_counts(baseline, lo, hi))
             .map(|(a, b)| a - b)
             .collect();
-        let (avg, se) = estimate(&delta);
+        let (avg, se) = stratified_estimate(fitted, &delta);
         println!("Paired change at {lo}–{hi} AU: {avg:.1} ± {se:.1} per 100 stars");
     }
-    report_host_mix(&fitted);
 }
 
 fn report_host_mix(fitted: &[RunSummary]) {
@@ -800,6 +975,14 @@ fn report_host_mix(fitted: &[RunSummary]) {
             .cloned()
             .collect();
         report_projected_occurrence(label, &subset);
+        let hosts = subset
+            .iter()
+            .filter(|r| r.planets.iter().any(|p| p.kind == BodyKind::GasGiant))
+            .count();
+        println!(
+            "    Gas giant hosts (95% Wilson): {}",
+            host_fraction(hosts, subset.len())
+        );
         let weight = if mdwarf {
             low_fraction
         } else {
@@ -820,13 +1003,81 @@ fn report_host_mix(fitted: &[RunSummary]) {
     );
 }
 
+const PRESETS: [ScenarioId; 10] = [
+    ScenarioId::SolarAnalog,
+    ScenarioId::CompactSuperEarths,
+    ScenarioId::HotJupiter,
+    ScenarioId::HeavyMultiGiant,
+    ScenarioId::MetalPoorRocky,
+    ScenarioId::GrandTack,
+    ScenarioId::TrappistResonant,
+    ScenarioId::Circumbinary,
+    ScenarioId::WideBinary,
+    ScenarioId::HierarchicalTrinary,
+];
+
+fn audit() {
+    // Keep hand-designed examples separate from the new, fixed-prior sample.
+    let mut jobs = Vec::new();
+    for scenario in PRESETS {
+        let base = SimConfig::for_scenario(scenario);
+        for k in 0..3 {
+            jobs.push((
+                SimConfig {
+                    seed: base.seed + k * 7919,
+                    ..base.clone()
+                },
+                45.,
+                2.,
+            ));
+        }
+    }
+    let split = jobs.len();
+    for seed in 90_000_000..90_000_180 {
+        jobs.push((discovery_system(seed, DISCOVERY_SCALE), 45., 2.));
+    }
+    let runs = run_parallel("Audit", jobs);
+    let worst = runs.iter().map(|r| r.max_residual_me).fold(0., f64::max);
+    println!(
+        "{} runs at 45 Myr, max sampled mass residual {worst:.3e} Me",
+        runs.len()
+    );
+    for group in runs[..split].chunks_exact(3) {
+        println!(
+            "{:?} planets: {:?}",
+            group[0].scenario,
+            group.iter().map(|r| r.planets.len()).collect::<Vec<_>>()
+        );
+    }
+    let draws = &runs[split..];
+    println!(
+        "Discovery planets: {} in {} systems with at least one planet",
+        draws.iter().map(|r| r.planets.len()).sum::<usize>(),
+        draws.iter().filter(|r| !r.planets.is_empty()).count()
+    );
+    report_projected_occurrence("Independent Discovery", draws);
+    report_host_mix(draws);
+}
+
 fn main() {
+    if std::env::args().any(|a| a == "--audit") {
+        audit();
+        return;
+    }
     if std::env::args().any(|a| a == "--host-mix") {
         let jobs = (60_000_000..60_000_180)
             .map(|seed| (discovery_system(seed, DISCOVERY_SCALE), 45., 2.))
             .collect();
         let runs = run_parallel("Host mix", jobs);
+        let baseline = run_parallel(
+            "Baseline",
+            (60_000_000..60_000_180)
+                .map(|seed| (discovery_system(seed, 1.), 45., 2.))
+                .collect(),
+        );
+        report_projected_occurrence("Baseline", &baseline);
         report_projected_occurrence("Discovery", &runs);
+        report_paired(&baseline, &runs);
         report_host_mix(&runs);
         return;
     }
@@ -852,18 +1103,10 @@ fn main() {
     // =========================================================================
     // EXPERIMENT 0: Formation-Onset Chronology (0.00 -> 10.0 Myr across all 7 scenarios)
     // =========================================================================
-    let scenarios = [
-        ScenarioId::SolarAnalog,
-        ScenarioId::CompactSuperEarths,
-        ScenarioId::HotJupiter,
-        ScenarioId::HeavyMultiGiant,
-        ScenarioId::MetalPoorRocky,
-        ScenarioId::GrandTack,
-        ScenarioId::TrappistResonant,
-    ];
+    let scenarios = &PRESETS[..7];
     println!("================================================================================");
     println!("EXPERIMENT 0: FORMATION-ONSET CHRONOLOGY (Zero pre-formed planets at t=0.00 Myr)");
-    for sc in scenarios {
+    for &sc in scenarios {
         let mut sim = Simulation::new(SimConfig::for_scenario(sc));
         let snap0 = sim.snapshot();
         let mut t_first_planet: Option<f64> = None;
@@ -931,7 +1174,7 @@ fn main() {
         40.0
     };
     let mut jobs_exp1 = Vec::with_capacity(scenarios.len() * n_seeds);
-    for sc in scenarios {
+    for &sc in scenarios {
         let base = SimConfig::for_scenario(sc);
         for k in 0..n_seeds {
             let mut cfg = base.clone();
@@ -986,6 +1229,7 @@ fn main() {
         }
         let lighter = run_parallel("Lighter", jobs_exp2);
         report_projected_occurrence("half disk mass", &lighter);
+        report_paired(&res_exp2, &lighter);
     }
     println!(
         "\n[Exp 2] Completed {} x {:.0} Myr randomized exoplanet population runs in {:.1}s",
@@ -1004,7 +1248,7 @@ fn main() {
 
     // 2A. Giant planet occurrence vs Metallicity (Fischer & Valenti 2005; Johnson et al. 2010)
     println!(
-        "\n  [2A] Giant Planet Occurrence vs Metallicity (FGK stars, M >= 30 Me & gas >= 30%):"
+        "\n  [2A] Giant Planet Occurrence vs Metallicity (FGK stars, M >= 30 Me & gas >= 30%, 95% Wilson intervals):"
     );
     for (bin_label, lo, hi) in [
         ("Metal-poor ([Fe/H] < -0.15, Z < 0.71)", 0.0, 0.71),
@@ -1036,62 +1280,34 @@ fn main() {
             })
             .count();
         println!(
-            "       {bin_label}: N={:2} | Any GG={:5.1}% | Cold Jup(1-10AU)={:5.1}% | Hot Jup(<0.12AU)={:5.1}%",
-            sub.len(),
-            if sub.is_empty() {
-                0.0
-            } else {
-                100.0 * with_gg as f64 / sub.len() as f64
-            },
-            if sub.is_empty() {
-                0.0
-            } else {
-                100.0 * with_cj as f64 / sub.len() as f64
-            },
-            if sub.is_empty() {
-                0.0
-            } else {
-                100.0 * with_hj as f64 / sub.len() as f64
-            },
+            "       {bin_label}: Any GG={} | Cold Jup(1-10AU)={} | Hot Jup(<0.12AU)={}",
+            host_fraction(with_gg, sub.len()),
+            host_fraction(with_cj, sub.len()),
+            host_fraction(with_hj, sub.len()),
         );
     }
 
     // 2B. Overall FGK vs M-dwarf Occurrence Comparison
-    let fgk_gg = fgk
-        .iter()
-        .filter(|r| r.planets.iter().any(|p| p.kind == BodyKind::GasGiant))
-        .count();
-    let mdw_gg = mdw
-        .iter()
-        .filter(|r| r.planets.iter().any(|p| p.kind == BodyKind::GasGiant))
-        .count();
-    let fgk_se_sn = fgk
-        .iter()
-        .filter(|r| {
-            r.planets
-                .iter()
-                .any(|p| p.a_au < 1.0 && p.radius_re >= 1.0 && p.radius_re <= 4.0)
-        })
-        .count();
-    let mdw_se_sn = mdw
-        .iter()
-        .filter(|r| {
-            r.planets
-                .iter()
-                .any(|p| p.a_au < 0.5 && p.radius_re >= 1.0 && p.radius_re <= 4.0)
-        })
-        .count();
-    println!("\n  [2B] FGK vs M-Dwarf Stellar-Mass Trend:");
-    println!(
-        "       FGK (N={n_fgk:2})    : Any GasGiant={:.1}% | Inner 1-4 Re (<1 AU)={:.1}%",
-        100.0 * fgk_gg as f64 / fgk.len() as f64,
-        100.0 * fgk_se_sn as f64 / fgk.len() as f64
-    );
-    println!(
-        "       M-Dwarf (N={n_mdw:2}): Any GasGiant={:.1}%   | Inner 1-4 Re (<0.5 AU)={:.1}%",
-        100.0 * mdw_gg as f64 / mdw.len() as f64,
-        100.0 * mdw_se_sn as f64 / mdw.len() as f64
-    );
+    println!("\n  [2B] Host fractions (95% Wilson intervals):");
+    for (label, group) in [("FGK", fgk), ("M dwarf", mdw)] {
+        let giants = group
+            .iter()
+            .filter(|r| r.planets.iter().any(|p| p.kind == BodyKind::GasGiant))
+            .count();
+        let inner = group
+            .iter()
+            .filter(|r| {
+                r.planets
+                    .iter()
+                    .any(|p| p.a_au < 1. && (1.0..=4.0).contains(&p.radius_re))
+            })
+            .count();
+        println!(
+            "       {label}: Any gas giant={} | Inner 1-4 Re (<1 AU)={}",
+            host_fraction(giants, group.len()),
+            host_fraction(inner, group.len())
+        );
+    }
 
     // 2B-extra: Radial zone mass & planet distribution for FGK
     println!("\n  [2B-Radial] FGK Planet & Mass Distribution by Semi-Major Axis (per star):");
@@ -1155,7 +1371,7 @@ fn main() {
             all_fgk_giants.len()
         );
         println!(
-            "       Accreto       : <0.12AU={:.1}%, 0.12-1AU={:.1}%, 1-5AU={:.1}%, 5-10AU={:.1}%, >10AU={:.1}%",
+            "       Accreto       : <0.12AU={:.1}%, 0.12-1AU={:.1}%, 1-5AU={:.1}%, 5-10AU={:.1}%, >=10AU={:.1}%",
             100.0 * b_hj as f64 / g_n,
             100.0 * b_wj as f64 / g_n,
             100.0 * b_cj1 as f64 / g_n,
@@ -1165,7 +1381,7 @@ fn main() {
         println!(
             "       Mass & Ecc    : med M={:.0} Me ({:.2} Mj) [p10={:.0}, p90={:.0}] | med e={:.3} [p90={:.3}]",
             median(g_ms.clone()),
-            median(g_ms.clone()) / EARTH_MASSES_PER_JUPITER,
+            median(g_ms.iter().map(|m| m / EARTH_MASSES_PER_JUPITER).collect()),
             percentile(g_ms.clone(), 0.1),
             percentile(g_ms, 0.9),
             median(g_eccs.clone()),
@@ -1224,7 +1440,7 @@ fn main() {
         .flat_map(|r| {
             r.planets
                 .iter()
-                .filter(|p| p.a_au < 1.0 && p.radius_re <= 6.0)
+                .filter(|p| p.a_au < 1.0 && (0.5..6.0).contains(&p.radius_re))
         })
         .collect();
     println!("       [Also <1.0 AU, N={}]:", inner_1au.len());
@@ -1264,7 +1480,7 @@ fn main() {
         percentile(inner_dens, 0.9)
     );
     println!(
-        "       Volatile fraction: Inner (<1.8 AU) med={:.2}% [p90={:.1}%] | Outer (>4 AU) med={:.1}%",
+        "       Volatile fraction: Inner (<1.8 AU, gas<1%) med={:.2}% [p90={:.2}%] | Outer (>4 AU, gas<25%) med={:.1}%",
         median(inner_h2o_fgk.clone()),
         percentile(inner_h2o_fgk, 0.9),
         median(outer_h2o_fgk)
@@ -1274,7 +1490,7 @@ fn main() {
     // EXPERIMENT 3: Deep-Time 100 Myr Convergence & Speed-Invariance Audit
     // =========================================================================
     println!("\n================================================================================");
-    println!("EXPERIMENT 3: DEEP-TIME CONVERGENCE (5 -> 100 Myr) & SPEED INVARIANCE");
+    println!("EXPERIMENT 3: LATE EVOLUTION (2 -> 100 Myr) & SPEED INVARIANCE");
     {
         let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
         let checkpoints = [2.0, 5.0, 10.0, 25.0, 50.0, 100.0];
@@ -1389,4 +1605,59 @@ fn main() {
         "\nTotal benchmark wall-clock time: {:.1}s",
         t0.elapsed().as_secs_f64()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_and_zero_event_samples_are_distinct() {
+        assert_eq!(host_fraction(0, 0), "no hosts sampled");
+        assert_eq!(host_fraction(0, 20), "0/20 (0.0%, 0.0–16.1%)");
+        assert_eq!(host_fraction(20, 20), "20/20 (100.0%, 83.9–100.0%)");
+        assert_eq!(median(vec![]).to_string(), "—");
+        assert_eq!(median(vec![0.]).0, Some(0.));
+        assert_eq!(percentile(vec![10., 2., 4.], 0.25).0, Some(3.));
+    }
+
+    #[test]
+    fn fixed_host_mix_uses_within_group_variation() {
+        let mut hosts = vec![run_single(SimConfig::default(), 0., 1.); 6];
+        hosts[1].star_mass = 0.3;
+        hosts[4].star_mass = 0.2;
+        let (rate, se) = stratified_estimate(&hosts, &[100., 0., 100., 100., 0., 100.]);
+        assert!((rate - 200. / 3.).abs() < 1e-10);
+        assert_eq!(se, 0.);
+        let (_, se) = stratified_estimate(&hosts, &[100., 0., 100., 100., 60., 100.]);
+        assert!((se - 10.).abs() < 1e-10);
+    }
+
+    #[test]
+    fn projected_counts_keep_multiple_planets_and_half_open_bins() {
+        let mut run = run_single(SimConfig::default(), 0., 1.);
+        let sim = Simulation::new(SimConfig::default());
+        for axis in [2., 4., 8., 32.] {
+            let mut planet = body_to_record(&sim.bodies[0], 1., 2.);
+            planet.a_au = axis;
+            planet.mass_me = 50.;
+            run.planets.push(planet);
+        }
+        let runs = &[run];
+        assert_eq!(projected_counts(runs, 2., 8.), vec![160.]);
+        assert_eq!(projected_counts(runs, 8., 32.), vec![80.]);
+        let mut pair = runs[0].planets[..2].to_vec();
+        pair[0].a_au = 0.01;
+        pair[1].a_au = 0.04;
+        let sc = compute_mass_concentration_sc(&[&pair[0], &pair[1]]).unwrap();
+        assert!((sc - 1. / 2_f64.log10().powi(2)).abs() < 1e-10);
+    }
+
+    #[test]
+    fn smoke_check_every_preset_and_a_mid_step_moon_formation() {
+        for preset in PRESETS {
+            run_single(SimConfig::for_scenario(preset), 0.185, 2.);
+        }
+        run_single(discovery_system(90_000_122, DISCOVERY_SCALE), 3.1, 2.);
+    }
 }

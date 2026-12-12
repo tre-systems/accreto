@@ -340,6 +340,16 @@ pub struct OrbitalElements {
     pub bound: bool,
 }
 
+const MIN_AXIS_AU: f64 = 0.008;
+const MAX_AXIS_AU: f64 = 500.;
+
+impl OrbitalElements {
+    /// Exclude fallback distances and clipped axes from orbital statistics.
+    pub(crate) fn resolved_axis(&self) -> bool {
+        self.bound && self.semi_major_axis_au > MIN_AXIS_AU && self.semi_major_axis_au < MAX_AXIS_AU
+    }
+}
+
 pub fn compute_orbital_elements(
     pos: DVec3,
     vel: DVec3,
@@ -382,7 +392,7 @@ pub fn compute_orbital_elements(
 
     let bound = energy < -1e-9 && ecc < 0.995;
     let semi_major_axis_au = if bound {
-        (-mu / (2.0 * energy)).clamp(0.008, 500.0)
+        (-mu / (2.0 * energy)).clamp(MIN_AXIS_AU, MAX_AXIS_AU)
     } else {
         r
     };
@@ -470,6 +480,18 @@ mod tests {
             (4.5..=6.5).contains(&a_s),
             "Wide binary S-type stability boundary should be ~5.5 AU, got {a_s:.2}"
         );
+    }
+
+    #[test]
+    fn fallback_distances_are_not_orbital_axes() {
+        let orbit = |r: f64, speed: f64| {
+            compute_orbital_elements(DVec3::X * r, -DVec3::Z * (speed / r.sqrt()), 1., 0.)
+        };
+        assert!(orbit(1., 1.).resolved_axis());
+        assert!(!orbit(1., 1.5).resolved_axis()); // Hyperbolic
+        assert!(!orbit(1., 1.997_f64.sqrt()).resolved_axis()); // Near parabolic
+        assert!(!orbit(600., 1.).resolved_axis());
+        assert!(!orbit(0.006, 1.).resolved_axis());
     }
 
     #[test]

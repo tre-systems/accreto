@@ -227,6 +227,8 @@ pub struct Body {
     pub is_rogue: bool,
     /// Illustrative satellites assigned by impact and growth rules.
     pub moons: Vec<Moon>,
+    /// True when the cached axis describes an ellipse within the solver's range.
+    pub(crate) resolved_orbit: bool,
     /// Cached Keplerian orbital elements updated each disk tick.
     pub semi_major_axis_au: f64,
     pub eccentricity: f64,
@@ -268,6 +270,11 @@ impl Body {
 
     pub fn total_mass_me(&self) -> f64 {
         self.solid_mass_me() + self.gas_me
+    }
+
+    /// Native planets in the orbit charts and population diagnostics.
+    pub fn is_counted_planet(&self) -> bool {
+        self.alive && !self.is_rogue && self.resolved_orbit && self.total_mass_me() >= 0.12
     }
 
     pub fn total_mass_solar(&self) -> f64 {
@@ -449,7 +456,11 @@ impl Body {
     /// Summarize the planet’s tracked history and model classifications.
     pub fn origin_summary(&self, in_hz: bool, r_mag: f64) -> String {
         if self.is_rogue {
-            return "Free-floating interstellar rogue giant traversing the planetary system."
+            return "Injected giant. Excluded from the native planet count and orbital charts."
+                .into();
+        }
+        if !self.resolved_orbit {
+            return "No reliable semi-major axis at this step. Excluded from the orbital charts."
                 .into();
         }
         let kind = self.classify();
@@ -487,12 +498,12 @@ impl Body {
 
         // 2. Dominant evolutionary event
         if kind == BodyKind::GasGiant && a < (r_mag * 2.1).max(0.11) {
-            parts.push("runaway H₂/He capture parked at the magnetospheric cavity".into());
+            parts.push("gas giant near the inner disk edge".into());
         } else if kind == BodyKind::GasGiant {
-            parts.push(format!("accreted {:.0} M⊕ of nebular gas", self.gas_me));
+            parts.push(format!("retains {:.0} M⊕ of gas", self.gas_me));
         } else if self.photoevap_lost_me >= 0.008 && self.gas_me < 0.02 {
             parts.push(format!(
-                "XUV-stripped {:.2} M⊕ of H₂/He into a bare rocky core",
+                "lost {:.2} M⊕ of gas to XUV heating",
                 self.photoevap_lost_me
             ));
         } else if self.giant_impact_count >= 1 {
@@ -512,7 +523,7 @@ impl Body {
                 ));
             } else if fe_pct >= 37.5 && total < 1.8 {
                 parts.push(format!(
-                    "mantle-stripped to {fe_pct:.0}% Fe across {} giant impact{s}",
+                    "{fe_pct:.0}% iron by mass after {} giant impact{s}",
                     self.giant_impact_count
                 ));
             } else {
@@ -524,13 +535,16 @@ impl Body {
         } else if in_hz && kind == BodyKind::OceanWorld {
             parts.push("volatile-rich body in the main-sequence HZ".into());
         } else if kind == BodyKind::IceGiant {
-            parts.push("water/volatile-rich outer ice giant".into());
+            parts.push(format!(
+                "{:.1}% bulk volatiles by mass",
+                100. * self.water_me / total
+            ));
         } else if self.xuv_tail_strength > 0.15 {
             parts.push("actively losing H₂/He under stellar XUV radiation".into());
         }
 
         // 3. Regular moon highlight if not already mentioned
-        if !self.moons.is_empty() && !parts.iter().any(|p| p.contains("Moon")) {
+        if !self.moons.is_empty() && !parts.iter().any(|p| p.contains("impact moon")) {
             let n = self.moons.len();
             parts.push(format!(
                 "{n} illustrative moon{}",
@@ -762,6 +776,7 @@ pub struct PlanetSnapshot {
     pub seed: f32,
     pub impact_count: u32,
     pub in_habitable_zone: bool,
+    pub resolved_orbit: bool,
     pub is_rogue: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin_summary: Option<String>,
@@ -1428,6 +1443,7 @@ impl Simulation {
                 is_rogue: false,
                 moons: Vec::new(),
                 semi_major_axis_au: el.semi_major_axis_au,
+                resolved_orbit: el.resolved_axis(),
                 eccentricity: el.eccentricity,
                 inclination_deg: el.inclination_deg,
                 periapsis_rad: el.periapsis_rad,
@@ -1535,6 +1551,7 @@ impl Simulation {
                 is_rogue: false,
                 moons: Vec::new(),
                 semi_major_axis_au: el.semi_major_axis_au,
+                resolved_orbit: el.resolved_axis(),
                 eccentricity: el.eccentricity,
                 inclination_deg: el.inclination_deg,
                 periapsis_rad: el.periapsis_rad,
@@ -1618,6 +1635,7 @@ impl Simulation {
                 is_rogue: false,
                 moons: Vec::new(),
                 semi_major_axis_au: el.semi_major_axis_au,
+                resolved_orbit: el.resolved_axis(),
                 eccentricity: el.eccentricity,
                 inclination_deg: el.inclination_deg,
                 periapsis_rad: el.periapsis_rad,
@@ -1724,6 +1742,7 @@ impl Simulation {
             is_rogue: true,
             moons: Vec::new(),
             semi_major_axis_au: el.semi_major_axis_au,
+            resolved_orbit: el.resolved_axis(),
             eccentricity: el.eccentricity,
             inclination_deg: el.inclination_deg,
             periapsis_rad: el.periapsis_rad,
@@ -2028,6 +2047,7 @@ impl Simulation {
         for b in &mut self.bodies {
             let el = compute_orbital_elements(b.pos, b.vel, m_star, b.total_mass_solar());
             b.semi_major_axis_au = el.semi_major_axis_au;
+            b.resolved_orbit = el.resolved_axis();
             b.eccentricity = el.eccentricity;
             b.inclination_deg = el.inclination_deg;
             b.periapsis_rad = el.periapsis_rad;
@@ -3546,13 +3566,16 @@ impl Simulation {
                     28.0 + 16.0 * m_seed as f64
                 };
                 let clamped_orb = raw_orb.min(max_moon_rp).max(3.6);
+                // A merger can fall between disk updates. The inspector can
+                // sample this moon before its first tidal evolution step.
+                let orbit_au = clamped_orb * r_host * EARTH_RADIUS_IN_AU;
                 target.moons.push(Moon {
                     name_suffix: "I",
                     radius_re: m_rad,
                     orbit_rp: clamped_orb,
-                    free_orbit_au: Some(clamped_orb * r_host * EARTH_RADIUS_IN_AU),
+                    free_orbit_au: Some(orbit_au),
                     phase: f64::from(m_seed) * 2. * PI,
-                    period_days: 0.,
+                    period_days: crate::satellites::period_days(orbit_au, target.total_mass_me()),
                     origin: MoonOrigin::ImpactForged,
                     composition: if is_icy {
                         MoonComposition::Icy
@@ -3711,9 +3734,7 @@ impl Simulation {
 
     pub fn current_epoch(&self) -> FormationEpoch {
         let has_giant = self.bodies.iter().any(|b| {
-            b.alive
-                && !b.is_rogue
-                && matches!(b.classify(), BodyKind::GasGiant | BodyKind::IceGiant)
+            b.is_counted_planet() && matches!(b.classify(), BodyKind::GasGiant | BodyKind::IceGiant)
         });
         if self.age_myr < 0.75 && self.gas_fraction > 0.76 {
             FormationEpoch::EarlyDisk
@@ -3776,7 +3797,7 @@ impl Simulation {
                 orbit_rp,
                 free_orbit_au: None,
                 phase: f64::from(seed) * 2. * PI,
-                period_days: 0.,
+                period_days: crate::satellites::period_days(orbit_rp * r_host_au, m),
                 origin: MoonOrigin::CircumplanetaryDisk,
                 composition: comp,
                 seed,
@@ -3813,7 +3834,11 @@ impl Simulation {
             .bodies
             .iter()
             .filter(|b| {
-                b.alive && b.total_mass_me() < 0.12 && b.semi_major_axis_au < self.disk.r_out * 1.4
+                b.alive
+                    && !b.is_rogue
+                    && b.resolved_orbit
+                    && b.total_mass_me() < 0.12
+                    && b.semi_major_axis_au < self.disk.r_out * 1.4
             })
             .map(|b| {
                 let m = b.total_mass_me();
@@ -4042,7 +4067,7 @@ impl Simulation {
             .bodies
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.alive && !b.is_rogue && b.total_mass_me() >= 0.12)
+            .filter(|(_, b)| b.is_counted_planet())
             .map(|(idx, _)| idx)
             .collect();
         major_indices.sort_by(|&a, &b| {
@@ -4069,11 +4094,14 @@ impl Simulation {
                             let letter = (b'b' + r as u8) as char;
                             format!("Accreto {letter}")
                         }
+                        _ if !b.resolved_orbit => format!("Body #{:03}", b.id),
+                        _ if rank.is_some() => format!("Planet #{:03}", b.id),
+                        _ if kind == BodyKind::Planetesimal => format!("Planetesimal #{:03}", b.id),
                         _ => format!("Embryo #{:03}", b.id),
                     }
                 };
                 // Reference band for solid worlds, independent of their current model temperature.
-                let in_hz = !b.is_rogue
+                let in_hz = b.is_counted_planet()
                     && b.semi_major_axis_au >= self.hz_inner
                     && b.semi_major_axis_au <= self.hz_outer
                     && matches!(
@@ -4113,6 +4141,7 @@ impl Simulation {
                     seed: b.seed,
                     impact_count: b.impact_count,
                     in_habitable_zone: in_hz,
+                    resolved_orbit: b.resolved_orbit,
                     is_rogue: b.is_rogue,
                     origin_summary: if include_origin {
                         Some(b.origin_summary(in_hz, self.disk.r_in))
@@ -4147,7 +4176,7 @@ impl Simulation {
         let mut chart_bodies: Vec<PlanetSnapshot> = self
             .bodies
             .iter()
-            .filter(|b| b.alive && (b.is_rogue || b.total_mass_me() >= 0.015))
+            .filter(|b| b.alive && !b.is_rogue && b.resolved_orbit && b.total_mass_me() >= 0.015)
             .map(|b| make_snapshot(b, rank_map.get(&b.id).copied(), false))
             .collect();
         chart_bodies.sort_by(|a, b| a.semi_major_axis_au.total_cmp(&b.semi_major_axis_au));
@@ -4824,6 +4853,8 @@ mod tests {
             ImpactRegime::ObliqueGiant,
         );
         sim.compute_accelerations();
+        let moon = &sim.bodies[0].moons[0];
+        assert!(moon.period_days.is_finite() && moon.period_days > 0.);
         // Follow-cam seamlessly transferred to surviving planet!
         assert_eq!(sim.selected_body_id, Some(big_id));
         assert_eq!(sim.selection_merger, Some((small_id, big_id)));
@@ -5181,6 +5212,31 @@ mod tests {
     }
 
     #[test]
+    fn unresolved_orbit_stays_inspectable_but_leaves_the_planet_census() {
+        let mut sim = Simulation::new(SimConfig::default());
+        sim.bodies.truncate(1);
+        let b = &mut sim.bodies[0];
+        b.iron_me = 1.;
+        b.semi_major_axis_au = (sim.hz_inner + sim.hz_outer) / 2.;
+        b.temperature_k = 300.;
+        sim.selected_body_id = Some(b.id);
+        assert_eq!(sim.snapshot().planet_count, 1);
+        sim.bodies[0].resolved_orbit = false;
+        let snap = sim.snapshot();
+        assert!(snap.chart_bodies.is_empty());
+        assert_eq!(snap.planet_count, 0);
+        let selected = snap.selected_body.unwrap();
+        assert!(!selected.in_habitable_zone);
+        assert!(
+            sim.formation_track(selected.id)
+                .unwrap()
+                .now
+                .orbit
+                .is_none()
+        );
+    }
+
+    #[test]
     fn planet_origin_biography_and_impact_debris() {
         let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
         sim.age_myr = 12.0;
@@ -5280,6 +5336,7 @@ mod tests {
             "rogue intruder must NOT inflate native planet_count"
         );
         assert!(snap0.rogue_active && snap0.rogue_id == Some(rogue_id));
+        assert!(!snap0.chart_bodies.iter().any(|b| b.id == rogue_id));
 
         for _ in 0..45 {
             sim.step(0.04, 1.0);

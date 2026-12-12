@@ -45,7 +45,9 @@ jobs:
         run: cargo check --target wasm32-unknown-unknown
 
       - name: Run Rust & core-WebGPU WGSL test suite
-        run: cargo test --release
+        run: |
+          cargo test --release
+          cargo test --release --examples
 
   web-and-wasm-build:
     name: JS Lint & WASM Dist Build
