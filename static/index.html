@@ -134,10 +134,6 @@
       </button>
 
       <div id="controls-body" role="region" aria-label="Simulation controls">
-        <label class="control" title="Help improve the simulation. No identifiers, seeds or settings are sent.">
-          <input type="checkbox" id="usage-counts" />
-          Anonymous action counts
-        </label>
         <!-- 1-line live system pulse -->
         <div class="system-pulse" aria-live="off">
           <span id="pulse-dot" class="epoch-dot" aria-hidden="true"></span>
@@ -412,6 +408,16 @@
         </div>
 
         <!-- Quiet Footer -->
+        <details class="usage-privacy">
+          <summary>Privacy</summary>
+          <p>To improve Accreto, we count launches and features used.
+            No player IDs, seeds or settings. Cloudflare keeps counts for three months.</p>
+          <label id="usage-choice">
+            <input type="checkbox" id="usage-counts" />
+            Share anonymous counts
+          </label>
+          <p id="usage-status" hidden></p>
+        </details>
         <div class="panel-footer">
           <a class="doclink" href="/physics">The Physics of Accreto</a>
           <button

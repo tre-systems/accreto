@@ -1,6 +1,6 @@
 # Accreto
 
-**Anonymous action counts** in Controls lets you turn off feature statistics for this browser.
+**Controls → Privacy** lets you turn off anonymous feature counts for this browser. When privacy signals or storage block counts, the panel explains why instead of offering a switch.
 On the production site, a launch counts eight seconds after the first successful frame.
 Disk draws, preset changes, applied settings, comparisons and planet follows count separately.
 The same-origin endpoint accepts only fixed action names for the private Antenna dashboard,

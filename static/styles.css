@@ -344,6 +344,17 @@ body.encounter-active #status-toast {
 }
 
 /* Glass settings drawer */
+.usage-privacy {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.usage-privacy summary,
+.usage-privacy label {
+  cursor: pointer;
+  padding-block: 0.35rem;
+}
+
 #controls-body {
   display: flex;
   flex-direction: column;
