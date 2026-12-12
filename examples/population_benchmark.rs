@@ -1017,14 +1017,15 @@ const PRESETS: [ScenarioId; 10] = [
 ];
 
 fn audit() {
+    const SEEDS_PER_PRESET: usize = 3;
     // Keep hand-designed examples separate from the new, fixed-prior sample.
     let mut jobs = Vec::new();
     for scenario in PRESETS {
         let base = SimConfig::for_scenario(scenario);
-        for k in 0..3 {
+        for k in 0..SEEDS_PER_PRESET {
             jobs.push((
                 SimConfig {
-                    seed: base.seed + k * 7919,
+                    seed: base.seed + k as u64 * 7919,
                     ..base.clone()
                 },
                 45.,
@@ -1042,7 +1043,9 @@ fn audit() {
         "{} runs at 45 Myr, max sampled mass residual {worst:.3e} Me",
         runs.len()
     );
-    for group in runs[..split].chunks_exact(3) {
+    let (groups, remainder) = runs[..split].as_chunks::<SEEDS_PER_PRESET>();
+    assert!(remainder.is_empty());
+    for group in groups {
         println!(
             "{:?} planets: {:?}",
             group[0].scenario,
