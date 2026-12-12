@@ -194,7 +194,7 @@ function hash01(seed) {
  * Interactive Bottom Log-Scale Solar System Lineup Renderer.
  * Renders the host stellar limb, cosmic backdrop, Habitable Zone, Snow Line,
  * Asteroid/Kuiper belts, photorealistic day/night-lit planets with bands/rings/lava/clouds,
- * illustrative moons, and live AU distance labels.
+ * illustrative moons, and smoothed semi-major axes in AU.
  */
 function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   const ctx = canvasEl.getContext('2d');
@@ -212,6 +212,32 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   let lockedMax = null;
   let lastBoundsKey = '';
   let lastBoundsAge = -1;
+  let lastDrawMs = 0;
+  let moving = false;
+  const tracks = new Map();
+
+  // The elements are osculating. Short-period perturbations can swap two
+  // neighbours every poll. Filter log(a) in wall time, following larger
+  // changes faster, and let the packed glyphs glide into their new slots.
+  const smoothOrbits = (tel, dt) => {
+    const bodies = (tel.chart_bodies || []).filter(b => b.mass_me >= 0.02 && b.semi_major_axis_au > 0);
+    const present = new Set(bodies.map(b => b.id));
+    for (const id of tracks.keys()) if (!present.has(id)) tracks.delete(id);
+    return bodies.map(b => {
+      const target = Math.log(b.semi_major_axis_au);
+      let track = tracks.get(b.id);
+      if (!track) {
+        track = { logA: target, x: null, rank: tracks.size };
+        tracks.set(b.id, track);
+      }
+      const delta = target - track.logA;
+      const tau = 0.68 - 0.46 * smoothstep01(0.035, 0.28, Math.abs(delta));
+      track.logA += delta * -Math.expm1(-dt / tau);
+      if (Math.abs(target - track.logA) < 0.00012) track.logA = target;
+      else moving = true;
+      return { ...b, semi_major_axis_au: Math.exp(track.logA) };
+    });
+  };
 
   const PRIMARY_AU_TICKS = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100];
   const EXTENDED_AU_TICKS = [
@@ -608,7 +634,10 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         (1 - smoothstep01(185.0, 235.0, eqTempK)) *
         smoothstep01(6.0, 12.0, massMe),
     );
-    const wSubRaw = smoothstep01(0.002, 0.022, gasF) * smoothstep01(1.1, 2.5, massMe);
+    const wSubRaw = Math.max(
+      b.envelope_opacity ?? 0,
+      smoothstep01(0.002, 0.022, gasF) * smoothstep01(1.1, 2.5, massMe),
+    );
     const rem1 = 1 - wGasGiant;
     const wIceGiant = rem1 * wIceRaw;
     const rem2 = Math.max(0, rem1 - wIceGiant);
@@ -1235,6 +1264,12 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   const draw = (tel) => {
     if (!ctx || !tel) return;
     lastTel = tel;
+    const now = performance.now();
+    // The first update after a quiet spell starts a transition now. Do
+    // not charge it for time spent idle between telemetry polls.
+    const dt = Math.min(moving ? 0.05 : 1 / 60, Math.max(0, now - lastDrawMs) / 1000);
+    lastDrawMs = now;
+    moving = false;
     const W = cachedW;
     const H = cachedH;
     const dpr = Math.min(window.devicePixelRatio || 1, isTouchDevice() ? 1.5 : 2);
@@ -1259,16 +1294,22 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     const resetBounds =
       lockedMin === null ||
       boundsKey !== lastBoundsKey ||
-      (tel.age_myr || 0) < lastBoundsAge - 0.05;
+      (tel.age_myr || 0) < lastBoundsAge;
     lastBoundsKey = boundsKey;
     lastBoundsAge = tel.age_myr || 0;
     if (resetBounds) {
+      tracks.clear();
+      hoveredTarget = null;
+      kbdIdx = -1;
+      tooltipEl.hidden = true;
       lockedMin = null;
       lockedMax = null;
       smoothLogMin = null;
       smoothLogMax = null;
     }
 
+    // Keep exact telemetry for the inspector, charts and exported poster.
+    tel = { ...tel, chart_bodies: smoothOrbits(tel, dt) };
     const { aMin: nextMin, aMax: nextMax } = evaluateRungBounds(tel, lockedMin, lockedMax, showSolarRef);
     lockedMin = nextMin;
     lockedMax = nextMax;
@@ -1279,13 +1320,15 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       smoothLogMax = tLogMax;
     } else {
       // Smoothly transition only during a rare discrete rung expansion, then lock exact!
-      const ease = 0.16;
+      const ease = -Math.expm1(-dt / 0.32);
       if (Math.abs(tLogMin - smoothLogMin) > 0.001) {
+        moving = true;
         smoothLogMin += (tLogMin - smoothLogMin) * ease;
       } else {
         smoothLogMin = tLogMin;
       }
       if (Math.abs(tLogMax - smoothLogMax) > 0.001) {
+        moving = true;
         smoothLogMax += (tLogMax - smoothLogMax) * ease;
       } else {
         smoothLogMax = tLogMax;
@@ -1557,7 +1600,16 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         .toSorted((a, b) => a.semi_major_axis_au - b.semi_major_axis_au);
     }
 
-    const items = majors.map((b) => {
+    // Preserve the previous order inside a narrow crossing tolerance.
+    const trackFor = b => tracks.get(b.id);
+    majors.sort((a, b) => trackFor(a).rank - trackFor(b).rank);
+    for (let i = 1; i < majors.length; i++) {
+      for (let j = i; j > 0 && trackFor(majors[j - 1]).logA > trackFor(majors[j]).logA + 0.012; j--) {
+        [majors[j - 1], majors[j]] = [majors[j], majors[j - 1]];
+      }
+    }
+    const items = majors.map((b, rank) => {
+      trackFor(b).rank = rank;
       const re = Math.max(0.35, b.radius_re || 0.7);
       let rPx;
       if (re <= 2.2) {
@@ -1583,7 +1635,18 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       };
     });
 
-    const minGapBase = compact ? 4 : 6;
+    // Keep both edges inside the ruler on phones. Compress the glyphs
+    // together only once their total width would exceed the available plot.
+    const minGapBase = compact ? 3 : 6;
+    const diameter = items.reduce((total, item) => total + 2 * item.span, 0);
+    const fit = Math.min(1, (plotW - minGapBase * (items.length - 1)) / Math.max(1, diameter));
+    if (fit < 1) {
+      for (const item of items) {
+        item.r *= fit;
+        item.span *= fit;
+        item.x = Math.max(padL + item.span, Math.min(W - padR - item.span, item.trueX));
+      }
+    }
     // Pass 1: forward left-to-right monotonic sweep
     for (let i = 1; i < items.length; i++) {
       const prev = items[i - 1];
@@ -1604,6 +1667,20 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
           if (cur.x > maxX) cur.x = Math.max(padL + cur.span, maxX);
         }
       }
+    }
+
+    // Collisions, new rings and axis changes can move a whole cluster.
+    // Interpolate AFTER packing, using the same coordinates for input.
+    for (const item of items) {
+      const track = trackFor(item.body);
+      const target = (item.x - padL) / plotW;
+      if (track.x === null || Math.abs(track.x - target) * plotW < 0.05) {
+        track.x = target;
+      } else {
+        track.x += (target - track.x) * -Math.expm1(-dt / 0.14);
+        moving = true;
+      }
+      item.x = padL + plotW * track.x;
     }
 
     // Reserve top label slots above moons on major planets so Solar Ref & impact tags never collide with moons!
@@ -1721,7 +1798,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       const isHovered = hoveredTarget && hoveredTarget.type === 'planet' && hoveredTarget.body.id === b.id;
       const isRogue = tel.rogue_active && (tel.rogue_id === b.id || String(b.label || '').includes('Rogue'));
 
-      // Delicate leader hairline down to exact log10(a) axis tick
+      // Connect the packed planet to its smoothed semi-major axis.
       ctx.save();
       ctx.strokeStyle = isRogue
         ? 'rgba(255, 196, 108, 0.62)'
@@ -1754,7 +1831,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       }
 
       drawPlanetSphere(x, y, r, b);
-      drawMoons(x, y, r, b.moons, isSelected || isHovered);
+      if (!compact || isSelected || isHovered) drawMoons(x, y, r, b.moons, isSelected || isHovered);
 
       const target = {
         type: 'planet',
@@ -1785,7 +1862,14 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       const { body: b, x } = item;
       const isSelected = tel.selected_id === b.id;
       const isHovered = hoveredTarget && hoveredTarget.type === 'planet' && hoveredTarget.body.id === b.id;
-      const distText = `${formatAuShort(b.semi_major_axis_au)} AU`;
+      // Do not flip the last digit back and forth on a rounding boundary.
+      const track = trackFor(b);
+      const value = b.semi_major_axis_au;
+      const unit = value < 1 ? 0.01 : value < 10 ? 0.1 : 1;
+      if (track.label === undefined || Math.abs(Number(track.label) - value) > 0.58 * unit || !moving) {
+        track.label = formatAuShort(value);
+      }
+      const distText = `${track.label} AU`;
       const estW = distText.length * 5.2 + 8;
       const clampedX = Math.max(padL, Math.min(W - padR, x));
       const collides = occupiedLabels.some((l) => Math.abs(l.x - clampedX) < (l.w + estW) * 0.5);
@@ -1972,6 +2056,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       if (hoveredTarget.type === 'planet') {
         const match = planetTargets.find((p) => p.id === hoveredTarget.id);
         hoveredTarget = match || null;
+        if (kbdIdx >= 0) kbdIdx = planetTargets.indexOf(match);
       } else if (hoveredTarget.type === 'star') {
         const match = hitTargets.find(
           (t) => t.type === 'star' && t.star.id === hoveredTarget.star.id,
@@ -2515,7 +2600,10 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     });
   };
 
-  return { draw, setSolarRef, exportPoster };
+  const advance = () => {
+    if (moving && lastTel && performance.now() - lastDrawMs >= 12) draw(lastTel);
+  };
+  return { draw, advance, setSolarRef, exportPoster };
 }
 
 function checkWebGPUSupport() {
@@ -3162,17 +3250,86 @@ function createFormationHistory(app, dirty, signal) {
   const ctx = document.getElementById('history-plot').getContext('2d');
   const note = document.getElementById('history-note');
   const pairs = document.getElementById('history-pairs');
+  const water = document.getElementById('history-water');
+  const replay = document.getElementById('impact-preview');
   const mass = (m) => `${m < 0.01 ? m.toPrecision(2) : Number(m.toPrecision(3))} M⊕`;
   let id = null;
   let points = [];
   let cursor = null;
   let optionsKey = '';
+  let previewFrame = 0;
+
+  function stopPreview() {
+    cancelAnimationFrame(previewFrame);
+    previewFrame = 0;
+    replay.textContent = 'Replay impact geometry';
+  }
+
+  // Local tangent-plane sketch ending at first contact. Both radii share
+  // one scale. The relative speed sets the duration, in illustrative time.
+  replay.addEventListener('click', () => {
+    if (previewFrame) {
+      stopPreview();
+      dirty();
+      return;
+    }
+    const hit = cursor?.encounter;
+    if (!hit) return;
+    const angle = hit.angle_deg * Math.PI / 180;
+    const radius = 29 / (1 + hit.other_radius_ratio);
+    const other = 29 - radius;
+    const contactX = 82 + Math.cos(angle) * 29;
+    const contactY = 50 - Math.sin(angle) * 29;
+    const start = performance.now();
+    const duration = 1800 / Math.max(0.75, Math.min(2, hit.speed_ratio));
+    const reduce = prefersReducedMotion();
+    replay.textContent = 'Return to plot';
+    const animate = now => {
+      const t = reduce ? 1 : Math.min(1, (now - start) / duration);
+      ctx.save();
+      ctx.setTransform(2, 0, 0, 2, 0, 0);
+      ctx.clearRect(0, 0, 244, 80);
+      const x = contactX + (206 - contactX) * (1 - t);
+      // Centre line, velocity direction and grazing offset.
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#8395b8';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(82, 50);
+      ctx.lineTo(contactX, contactY);
+      ctx.lineTo(226, contactY);
+      ctx.stroke();
+      for (const [cx, cy, r, tint] of [[82, 50, radius, '#8ecfef'], [x, contactY, other, '#ffbe76']]) {
+        const light = ctx.createRadialGradient(cx - 0.34*r, cy - 0.4*r, 0, cx, cy, r);
+        light.addColorStop(0, tint);
+        light.addColorStop(1, '#131e34');
+        ctx.fillStyle = light;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#cfdaed';
+      ctx.font = '10px system-ui';
+      ctx.fillText(t < 1 ? 'Approach' : 'Contact', 4, 14);
+      ctx.fillText(Math.round(hit.angle_deg) + '°', 4, 29);
+      ctx.restore();
+      if (t < 1 || now - start < duration + 1200) previewFrame = requestAnimationFrame(animate);
+      else {
+        stopPreview();
+        dirty();
+      }
+    };
+    previewFrame = requestAnimationFrame(animate);
+  }, { signal });
+  signal.addEventListener('abort', stopPreview, { once: true });
 
   panel.addEventListener('toggle', () => {
+    stopPreview();
     cursor = null;
     dirty();
   }, { signal });
   function choose(index) {
+    stopPreview();
     cursor = index < points.length - 1 ? points[index] : null;
     dirty();
   }
@@ -3218,6 +3375,7 @@ function createFormationHistory(app, dirty, signal) {
     const sel = tel.selected_body;
     panel.hidden = !sel || sel.is_rogue;
     if (id !== sel?.id || panel.hidden) {
+      stopPreview();
       id = sel?.id;
       cursor = null;
       optionsKey = '';
@@ -3263,18 +3421,32 @@ function createFormationHistory(app, dirty, signal) {
     document.getElementById('history-age').textContent = age;
     document.getElementById('history-snow').textContent = `┄ Snow line ${formatAuLabel(p.snow)}`;
     const hit = p.encounter;
+    replay.hidden = !hit;
+    if (previewFrame && !hit) stopPreview();
+    const amount = p.ice + p.vapor;
+    water.textContent = amount > 0
+      ? `Model H₂O · ${mass(amount)} retained. ${p.ice >= p.vapor ? 'Mostly delivered in solids.' : 'Mostly carried in disk gas.'}`
+      : 'No disk water recorded at this age.';
+    if (hit?.transferred > 0) water.textContent += ` The incoming body carried ${mass(hit.transferred)} before losses.`;
     const seed = points[0];
     if (hit) {
       const delta = p.mass - hit.previous_mass;
       const change = delta === 0 ? 'Mass stayed constant.' :
         `${delta > 0 ? 'Gained' : 'Lost'} ${mass(Math.abs(delta))} from a starting mass of ${mass(hit.previous_mass)}.`;
-      note.textContent = `Encounter with #${hit.other} (${mass(hit.other_mass)}). ${change}`;
+      const geometry = hit.sampled ? 'Sampled' : 'Estimated';
+      note.textContent = `Encounter with #${hit.other} (${mass(hit.other_mass)}). ${change} ` +
+        `${geometry} angle ${hit.angle_deg.toFixed(0)}° from head-on at ${hit.speed_ratio.toFixed(2)}× mutual escape speed.`;
     } else if (p.event === 'First disk gas captured') {
       note.textContent = `This body began gathering gas directly from the disk. Envelope mass at this step was ${mass(p.gas)}.`;
     } else if (p.event === 'Gas giant threshold') {
-      note.textContent = 'Mass reached at least 30 M⊕ with at least 30% hydrogen and helium.';
+      note.textContent = 'Mass reached at least 30 M⊕ with at least 30% gas by mass.';
     } else {
       note.textContent = `Seed #${track.id} formed at ${formatAuLabel(seed.orbit)}, ${track.beyond_snow ? 'beyond' : 'inside'} the snow line. Events follow this seed only.`;
+      if (index === last) {
+        if (sel.envelope_opacity > 0.9) note.textContent += ' The estimated gas column hides the ground.';
+        else if (sel.temperature_k > 1400 && sel.excess_heat_k > sel.eq_temp_k) note.textContent += ' Retained heat drives the molten glow.';
+        else if (sel.water_pct > 5) note.textContent += ' Volatiles alone cannot establish a liquid ocean.';
+      }
       if (track.omitted_impacts) note.textContent += ' Showing the last 32 encounters.';
     }
     pairs.hidden = index !== last || !track.pairs.length;
@@ -3288,7 +3460,7 @@ function createFormationHistory(app, dirty, signal) {
         return `${label} · near ${pair.j}:${pair.j - 1} (${pair.ratio.toFixed(3)})\n${status} ↗`;
       }).join('\n');
     }
-    draw(index);
+    if (!previewFrame) draw(index);
     return p;
   };
 }
@@ -4219,6 +4391,16 @@ async function boot() {
     });
 
     // Overlays & Diagnostics switches
+    const band = document.getElementById('disk-band');
+    band.addEventListener('click', () => {
+      const mm = band.getAttribute('aria-pressed') !== 'true';
+      band.setAttribute('aria-pressed', String(mm));
+      band.textContent = mm ? '1.3 mm ⇄' : 'Starlight ⇄';
+      toggleNebula.checked = true;
+      app.set_show_nebula(true);
+      app.set_millimeter(mm);
+      toast(mm ? '1.3 mm · illustrated emission from settled dust' : 'Starlight scattered by fine dust');
+    });
     toggleNebula.addEventListener('change', () => app.set_show_nebula(toggleNebula.checked));
     toggleSnow.addEventListener('change', () => app.set_show_snow_line(toggleSnow.checked));
     toggleHz.addEventListener('change', () => app.set_show_habitable_zone(toggleHz.checked));
@@ -4663,6 +4845,8 @@ async function boot() {
           const next = app.toggle_auto_orbit();
           syncAutopilotUi();
           toast(next ? 'Autopilot on' : 'Manual camera');
+        } else if (key === 'b') {
+          band.click();
         } else if (key === 'g') {
           toggleNebula.checked = !toggleNebula.checked;
           app.set_show_nebula(toggleNebula.checked);
@@ -5100,6 +5284,8 @@ async function boot() {
         } catch (err) {
           console.warn('Telemetry update error:', err);
         }
+      } else if (systemLineup && !systemLineup.hidden) {
+        lineup.advance();
       }
 
       rafId = requestAnimationFrame(tick);

@@ -168,7 +168,9 @@
           <a href="#r1">[1]</a>. At the start of each interval, the code estimates an orbital
           period from the innermost active radius and aims for at least 18 steps per orbit,
           or 40 for a close binary. With more than 24 bodies, it ignores bodies below
-          0.006&nbsp;M⊕ for this estimate. Finite timestep floors limit resolution.
+          0.006&nbsp;M⊕ for this estimate. If a monitored pair approaches within four times
+          its combined encounter radius, the next interval gets twice as many orbital steps.
+          Finite timestep floors and coarse encounter sampling limit resolution.
         </p>
         <p>
           Frame rate and playback speed determine how many steps run, leaving the physical
@@ -252,10 +254,12 @@
           <code>DiskGrid</code>: silicate sublimation (1450&nbsp;K), H<sub>2</sub>O ice
           (170&nbsp;K), CO<sub>2</sub> ice (70&nbsp;K), and CO ice (25&nbsp;K). Outside the water
           snow line, ice condensation raises the initial solid-to-gas ratio by a factor of 1.73
-          (1.35 vs. 0.78 relative to base metallicity) and shifts accreted solid composition from
-          iron-enriched inner silicates (31% to 62% Fe between 980 and 1450&nbsp;K) through dry
-          chondritic rock (31% Fe, 68.95% silicates, 0.05% H<sub>2</sub>O) to ice-rich outer cores
-          (48–60% H<sub>2</sub>O and volatiles). The inspector groups water and other ices as <em>Volatiles</em>.
+          (1.35 vs. 0.78 relative to base metallicity). The model starts cold pebbles
+          with a 48% water ice fraction. Each seed and growing body receives the ice
+          actually removed from its feeding zone. Local temperature partitions the
+          remaining solids between iron, silicates and other volatiles. Hot silicates
+          become iron rich and the coldest zones include additional ices.
+          The inspector groups solid-borne water with other <em>Volatiles</em>.
         </p>
         <div class="note key">
           <span class="tag">Why can a planet in the green band be hot?</span>
@@ -469,10 +473,22 @@
           <li>
             <strong>Snow-line fragmentation and sublimation:</strong> Explicit condensation rules
             change grain properties at 170&nbsp;K and 1450&nbsp;K. Outside 170&nbsp;K, icy grains
-            tolerate 10&nbsp;m/s collisions and reach larger St. Pebbles drifting inward across
-            170&nbsp;K release 50% of their mass as water vapor back into Σ<sub>g</sub>, drop to the
+            tolerate 10&nbsp;m/s collisions and reach larger St. Warm pebbles release their
+            remaining ice as water vapour and drop to the
             1.5&nbsp;m/s silicate fragmentation limit, and accrete at reduced dry-silicate sticking
             efficiency (0.14×). Inside 1450&nbsp;K, silicate pebbles sublimate into gas.
+          </li>
+          <li>
+            <strong>Where the water goes.</strong> The grid tags water within each mass
+            reservoir. Vapour spreads with the same viscous transport operator as the gas.
+            It freezes back onto solids on the cold side of the moving snow line. This can
+            concentrate ice locally, as in the
+            <a href="https://doi.org/10.1051/0004-6361/201630013">diffusion and condensation model of Schoonenberg &amp; Ormel</a>.
+            The simulation assumes immediate phase changes at 170&nbsp;K and omits
+            chemical reactions and detailed vapour pressure. In <strong>Formation history</strong>,
+            the H₂O estimate tracks delivery in solids and gas, mergers, proportional loss
+            with escaping gas and return of stripped solids to the grid. These tags
+            describe delivery routes. They cannot determine the present phase of water on a planet.
           </li>
           <li>
             <strong>Emergent pressure-bump traps (pebble isolation):</strong> Once a core approaches
@@ -1002,6 +1018,19 @@
             zero once adjacent bodies exceed those thresholds.
           </li>
           <li>
+            <strong>From encounter to contact.</strong> At separation <var>r</var>, the
+            relative speed already includes some gravitational acceleration. For combined
+            physical radius <var>R</var> the two-body estimate is
+            <var>v</var>²<sub>contact</sub> = <var>v</var>² + <var>v</var>²<sub>esc</sub>
+            (1 − <var>R</var>/<var>r</var>), with no extra acceleration inside contact.
+            The angle from head-on follows from the relative specific angular momentum
+            divided by <var>R v</var><sub>contact</sub>, which gives its sine.
+            Some enlarged encounters would miss at physical scale. The model uses their
+            encounter angle as a statistical proxy and labels it <em>Sampled</em>.
+            Replay shows the local approach at the recorded angle, ending at contact.
+            It illustrates geometry and cannot predict a physical impact rate.
+          </li>
+          <li>
             <strong>Four Leinhardt &amp; Stewart (2012) impact regimes <a href="#r36">[36]</a>:</strong>
             Comparing specific impact energy <var>Q</var><sub>R</sub> to the oblique disruption
             threshold <var>Q</var><sub>RD</sub>*(<var>b</var>) branches collisions into
@@ -1244,14 +1273,19 @@
           Volatiles include several ices. A blue ocean does not establish liquid water or life.
           Atmospheric thickness scales with <var>H</var> = <var>kT</var>/(<var>μm</var><sub>u</sub><var>g</var>),
           using model temperature, surface gravity and an assumed molecular mass. The renderer
-          widens thin limbs for visibility. It cannot determine air pressure or chemistry.
+          widens thin limbs for visibility. A grey opacity of 10<sup>−6</sup>&nbsp;m²/kg
+          applied to the envelope mass per unit area gives an illustrative transmission
+          through the gas. At high optical depth, cloud tops obscure the ground.
+          Chemistry, cloud coverage and surface pressure remain uncertain.
         </p>
         <p>
           A soft disk around a growing giant represents material that could form moons.
           Narrow bands represent particles around a more mature planet. Their illustrative
           outer edge lies within the fluid Roche estimate and 30% of the Hill radius at
           periapsis. The young disk uses the Hill bound alone. The model does not predict
-          whether rings form or how long they survive.
+          whether rings form or how long they survive. The shadow calculation uses the
+          angular size of each star and physical moon orbits in planet radii. Enlarged
+          moons on compressed display orbits can appear offset from their shadows.
         </p>
         <p>
           Impact plumes follow the encounter plane. The estimated contact temperature
@@ -1263,6 +1297,22 @@
           <a href="https://academic.oup.com/mnras/article/519/4/5800/6979806" target="_blank" rel="noopener">local thermal mass</a>
           <var>M</var><sub>★</sub>(<var>H</var>/<var>r</var>)³. These effects and the exposure
           adjustment around bright objects change only the rendering.
+        </p>
+
+        <p>
+          <strong>Try comparing the disk edge-on.</strong> Press <kbd>4</kbd> in a young
+          system, pause, then press <kbd>B</kbd>. Scattered light traces suspended
+          grains. The 1.3&nbsp;mm view highlights settled material, an effect seen in
+          <a href="https://esawebb.org/videos/potm2501a/">observations of HH 30</a>.
+          The disk layer uses normalized pebble density, a thermal source function at
+          the grid temperature and an illustrative colour scale. The rest of the scene
+          stays visible for orientation. Brightness is uncalibrated and the view omits
+          telescope resolution and noise.
+        </p>
+        <p>
+          <strong>Reading the lineup.</strong> Positions and AU labels follow a short,
+          smoothed estimate of orbital semi-major axis. Thin lines connect crowded
+          planets to the ruler. The inspector shows the current orbital elements.
         </p>
 
         <!-- Diagram 5: Hybrid Pipeline + Log-AU Scale Ruler -->
@@ -1606,10 +1656,10 @@
             <tbody>
               <tr>
                 <td>Which systems host a gas giant?</td>
-                <td>23 of 40 FGK systems and 0 of 20 M-dwarf systems have at least one planet
+                <td>27 of 40 FGK systems and 0 of 20 M-dwarf systems have at least one planet
                   with mass ≥30&nbsp;M⊕ and gas fraction ≥30%. Across increasing metallicity
                   bins (boundaries at 0.71 and 1.41 times solar), the FGK counts are 0/7,
-                  11/18 and 12/15.</td>
+                  14/18 and 13/15.</td>
               </tr>
               <tr>
                 <td>Does the disk torque reverse?</td>
@@ -1620,14 +1670,14 @@
               </tr>
               <tr>
                 <td>Is there a radius gap?</td>
-                <td>Among 88 planets with periods below 100 days and radii from 0.5 to 6&nbsp;R⊕,
-                  the 1.3–1.6, 1.6–2.0 and 2.0–2.5&nbsp;R⊕ bins contain 3, 3 and 6 planets.
+                <td>Among 114 planets with periods below 100 days and radii from 0.5 to 6&nbsp;R⊕,
+                  the 1.3–1.6, 1.6–2.0 and 2.0–2.5&nbsp;R⊕ bins contain 9, 7 and 12 planets.
                   These sparse counts do not establish the observed gap <a href="#r45">[45]</a>.</td>
               </tr>
               <tr>
                 <td>Does playback change the result?</td>
-                <td>At 25&nbsp;Myr, Solar System Analog seed 20260101 yields the same 11 planet
-                  records and 19 impacts at 0.30×, 1× and 4× in the native benchmark.
+                <td>At 25&nbsp;Myr, Solar System Analog seed 20260101 yields the same 10 planet
+                  records and 32 impacts at 0.30×, 1× and 4× in the native benchmark.
                   This tests repeatability within one build. GPU dust and visual effects
                   can vary between frames.</td>
               </tr>
@@ -1647,8 +1697,8 @@
           <table class="audit-table">
             <thead><tr><th>Planets per 100 stars</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
             <tbody>
-              <tr><td>Model at 45 Myr</td><td>34.7 ± 8.1</td><td>23.4 ± 7.3</td></tr>
-              <tr><td>Same seeds, lighter disks</td><td>9.0 ± 4.3</td><td>1.5 ± 1.5</td></tr>
+              <tr><td>Model at 45 Myr</td><td>50.7 ± 12.6</td><td>20.1 ± 7.6</td></tr>
+              <tr><td>Same seeds, lighter disks</td><td>8.9 ± 4.3</td><td>1.5 ± 1.5</td></tr>
               <tr><td>California Legacy Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
             </tbody>
           </table>
@@ -1682,10 +1732,10 @@
           <table class="audit-table">
             <thead><tr><th>Disk factor</th><th>2–8 AU</th><th>8–32 AU</th><th>Score</th></tr></thead>
             <tbody>
-              <tr><td>1.00</td><td>20.8</td><td>8.2</td><td>0.230</td></tr>
-              <tr><td><strong>0.85</strong></td><td>13.8</td><td>5.4</td><td>0.154</td></tr>
-              <tr><td>0.70</td><td>10.1</td><td>4.9</td><td>0.279</td></tr>
-              <tr><td>0.55</td><td>7.7</td><td>2.3</td><td>0.758</td></tr>
+              <tr><td>1.00</td><td>23.5</td><td>7.5</td><td>0.472</td></tr>
+              <tr><td><strong>0.85</strong></td><td>17.7</td><td>4.6</td><td>0.303</td></tr>
+              <tr><td>0.70</td><td>11.4</td><td>4.1</td><td>0.325</td></tr>
+              <tr><td>0.55</td><td>9.1</td><td>1.5</td><td>0.826</td></tr>
               <tr><td>0.40</td><td>3.3</td><td>0.0</td><td>1.591</td></tr>
             </tbody>
           </table>
@@ -1699,20 +1749,30 @@
           <table class="audit-table">
             <thead><tr><th>Independent seeds</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
             <tbody>
-              <tr><td>Baseline</td><td>30.6 ± 4.7</td><td>14.8 ± 3.8</td></tr>
-              <tr><td>Discovery</td><td>24.3 ± 4.2</td><td>9.4 ± 3.1</td></tr>
-              <tr><td>Paired change</td><td>−6.3 ± 2.6</td><td>−5.4 ± 2.3</td></tr>
+              <tr><td>Baseline</td><td>31.1 ± 4.9</td><td>16.5 ± 4.0</td></tr>
+              <tr><td>Discovery</td><td>23.7 ± 4.1</td><td>9.8 ± 3.0</td></tr>
+              <tr><td>Paired change</td><td>−7.4 ± 3.2</td><td>−6.7 ± 2.2</td></tr>
               <tr><td>Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
             </tbody>
           </table>
         </div>
         <p>
           Both bands move closer to the survey. The 2–8 AU estimate still exceeds it by
-          about 72%. Much of the result depends on the host mixture. For example, the
-          selected model gives 35.7 planets per 100 FGK stars in this band and 1.6 per
+          about 68%. Much of the result depends on the host mixture. For example, the
+          selected model gives 34.8 planets per 100 FGK stars in this band and 1.6 per
           100 M dwarfs. The independent seeds test sensitivity to simulation draws. The
           observational comparison still uses the same survey and differs in age, selection
           and host distribution. Treat Discovery as an experiment with a fitted disk prior.
+        </p>
+        <p>
+          The <code>--host-mix</code> option repeats the independent Discovery runs and
+          reweights two host groups. In the
+          <a href="https://vizier.cds.unistra.fr/viz-bin/VizieR-3?-source=J/ApJS/255/8/table2">California Legacy Survey stellar catalogue</a>,
+          121 of 719 stars have catalogued masses below 0.60&nbsp;M☉. Using that fraction
+          gives 29.2 ± 4.8 and 12.2 ± 3.7 projected planets per 100 stars, respectively.
+          The mismatch at 2–8&nbsp;AU grows. This test matches only one mass split.
+          The simulated stars cover a narrower mass range and the benchmark omits
+          observing cadence and detection completeness.
         </p>
         <h3 id="convergence">What changes with smaller timesteps?</h3>
         <p>
@@ -1725,16 +1785,26 @@
           <table class="audit-table">
             <thead><tr><th>Disk step</th><th>1,850 yr</th><th>925 yr</th><th>462.5 yr</th></tr></thead>
             <tbody>
-              <tr><td>Solar System Analog</td><td>1,038.02 (14)</td><td>1,052.29 (13)</td><td>1,047.69 (13)</td></tr>
-              <tr><td>Compact Super-Earths</td><td>10.23 (5)</td><td>18.12 (5)</td><td>15.50 (8)</td></tr>
-              <tr><td>Grand Tack</td><td>1,893.46 (14)</td><td>1,898.33 (14)</td><td>1,900.58 (12)</td></tr>
+              <tr><td>Solar System Analog</td><td>1,043.42 (13)</td><td>1,045.67 (12)</td><td>1,047.67 (13)</td></tr>
+              <tr><td>Compact Super-Earths</td><td>29.68 (6)</td><td>18.26 (5)</td><td>25.10 (4)</td></tr>
+              <tr><td>Grand Tack</td><td>1,884.69 (12)</td><td>1,893.14 (14)</td><td>1,894.46 (12)</td></tr>
             </tbody>
           </table>
         </div>
         <p>
           Giant counts stay at three, zero and four respectively. The compact system’s
-          mass and planet count vary substantially. Even the solar run records 7, 12 and 13
+          mass and planet count vary substantially. Even the solar run records 11, 16 and 15
           impacts. These results do not establish convergence of individual planetary histories.
+        </p>
+        <p>
+          Add <code>-- --ensemble</code> for six matched seeds per preset, including
+          separate tests of the disk interval and the target orbital step. The orbital
+          integrator uses an integer number of steps per interval, rounded up.
+          In Compact Super-Earths the mean surviving mass is 22.42&nbsp;M⊕ at default
+          resolution, 25.07 with the disk interval halved, 25.73 with the orbital target
+          halved and 21.82 with both quartered. The mean number of encounters rises
+          from 15.0 to 24.7 between the default and finest runs. Event counts remain
+          sensitive to time resolution even when mean mass is similar.
         </p>
         <div class="note honesty">
           <span class="tag">Mass and motion</span>
@@ -1742,7 +1812,7 @@
             Open the epoch indicator to see a sample taken about every 0.1&nbsp;Myr.
             The mass residual starts with the initial disk plus injected mass, then subtracts
             the remaining disk, surviving bodies and recorded losses. Its magnitude stays
-            below 1.2 × 10<sup>−10</sup>&nbsp;M⊕ in these nine runs. This checks transfers
+            below 1.5 × 10<sup>−10</sup>&nbsp;M⊕ in these nine runs. This checks transfers
             between components. Disk losses include the net change inside the grid solver,
             so this check cannot isolate numerical losses within that solver.
           </p>

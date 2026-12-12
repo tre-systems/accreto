@@ -164,7 +164,9 @@ fn vs_main(
         lane_atten = mix(exp(-gas * view_edge * view_edge * 3.8 * y_mid), 1.0, hot);
     }
 
-    let density_balance = mix(0.28, 0.17, gas);
+    // Reduce crowding around the tracked planet. Leave fresh ejecta visible.
+    let visible_dust = mix(1.0, 0.34, focus) * select(1.0, 0.16, scene.flags.x > 1.5);
+    let density_balance = mix(0.28, 0.17, gas) * visible_dust;
     let ejecta_gain = mix(0.092, 0.24, fragment) * mix(0.72, 1.0, smoothstep(0.2, 1.4, heat));
     let intensity = bright * illum * fwd_glint * area_comp * lane_atten * near_lens_fade * sub_fade * mix(density_balance, ejecta_gain, hot);
 

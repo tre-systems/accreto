@@ -321,6 +321,9 @@
         <div class="control-group" role="group" aria-labelledby="overlays-group-label">
           <div class="group-head">
             <span class="group-label" id="overlays-group-label">Overlays &amp; Graphics</span>
+            <button id="disk-band" class="text-action" type="button" aria-pressed="false"
+              aria-label="Show simulated 1.3 millimetre dust emission"
+              title="Switch between scattered starlight and an illustrative 1.3 mm dust view (B)">Starlight ⇄</button>
           </div>
           <div class="switch-grid">
             <div class="control compact">
@@ -487,6 +490,8 @@
           </div>
           <input id="history-step" type="range" min="0" max="1" value="1" aria-label="Formation sample" />
           <p id="history-note"></p>
+          <button type="button" id="impact-preview" class="text-action" hidden>Replay impact geometry</button>
+          <small id="history-water"></small>
           <a id="history-pairs" href="/physics#s06" target="_blank" rel="noopener" hidden></a>
           <small>Mass (log), orbit and composition follow the slider. The scene stays at the current age.</small>
         </details>
@@ -534,7 +539,7 @@
             <span><i class="swatch seg-fe"></i>Fe <b id="comp-fe-lbl">0%</b></span>
             <span><i class="swatch seg-si"></i>Silicates <b id="comp-si-lbl">0%</b></span>
             <span><i class="swatch seg-h2o"></i>Volatiles <b id="comp-h2o-lbl">0%</b></span>
-            <span><i class="swatch seg-gas"></i>H/He <b id="comp-gas-lbl">0%</b></span>
+            <span><i class="swatch seg-gas"></i>Gas <b id="comp-gas-lbl">0%</b></span>
           </div>
         </div>
         <div id="insp-moons-wrap" class="insp-moons" hidden>
@@ -685,6 +690,7 @@
         <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Camera viewpoints</dd></div>
         <div><dt><kbd>D</kbd></dt><dd>Discover &amp; compare</dd></div>
         <div><dt><kbd>A</kbd></dt><dd>Toggle Autopilot</dd></div>
+        <div><dt><kbd>B</kbd></dt><dd>Disk light / 1.3 mm dust</dd></div>
         <div><dt><kbd>O</kbd> / <kbd>S</kbd> / <kbd>H</kbd> / <kbd>G</kbd></dt><dd>Orbits / Snow / HZ / Gas</dd></div>
         <div><dt><kbd>M</kbd> / <kbd>T</kbd> / <kbd>L</kbd> / <kbd>V</kbd></dt><dd>Plot / Clock / Lineup / Solar Ref</dd></div>
         <div><dt><kbd>R</kbd> / <kbd>Shift+R</kbd></dt><dd>Reset view / Restart</dd></div>
@@ -703,7 +709,7 @@
           id="lineup-canvas"
           tabindex="0"
           role="img"
-          aria-label="Logarithmic solar system planetary lineup showing host star, planets, rings, moons, and asteroid belts. Click a planet or use Left and Right arrow keys then Enter to follow."
+          aria-label="Planetary lineup on a log scale of smoothed orbital semi-major axes in AU. The inspector shows current values. Click a planet or use Left and Right arrow keys then Enter to follow."
         ></canvas>
       </div>
       <button

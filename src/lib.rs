@@ -553,6 +553,10 @@ impl AccretoApp {
         self.visual.show_nebula = show;
     }
 
+    pub fn set_millimeter(&mut self, enabled: bool) {
+        self.visual.millimeter = enabled;
+    }
+
     pub fn set_show_snow_line(&mut self, show: bool) {
         self.visual.show_snow_line = show;
     }
@@ -751,7 +755,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<GpuGravBody>(), 32);
         assert_eq!(std::mem::size_of::<GpuGiantWake>(), 16);
         assert_eq!(std::mem::size_of::<GpuParticle>(), 48);
-        assert_eq!(std::mem::size_of::<GpuPlanet>(), 224);
+        assert_eq!(std::mem::size_of::<GpuPlanet>(), 288);
         assert_eq!(std::mem::size_of::<OverlaySegment>(), 40);
     }
 

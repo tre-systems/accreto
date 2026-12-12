@@ -1297,6 +1297,17 @@ body.lineup-open #controls-body {
 #history-orbit { color: #80e2d9; }
 #history-snow { color: #b3c9ff; }
 #history-note { margin: 2px 0; }
+.text-action {
+  background: transparent;
+  border: 0;
+  color: #b3c9ff;
+  padding: 3px 0;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.text-action:hover, .text-action[aria-pressed="true"] { color: var(--gold); }
+#history-water { margin: 4px 0; color: #b3c9ff; }
 #history-pairs { display: block; margin: 5px 0; white-space: pre-line; text-underline-offset: 2px; }
 #formation-history small { display: block; font-size: 11px; color: var(--ink-dim); }
 #insp-details, #formation-history { min-width: 0; }

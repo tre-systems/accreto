@@ -23,6 +23,8 @@ pub struct Point {
     pub gas: f64,
     pub iron: f64,
     pub volatiles: f64,
+    pub ice: f64,
+    pub vapor: f64,
     pub snow: f64,
     pub event: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -34,6 +36,12 @@ pub struct Encounter {
     pub other: u32,
     pub other_mass: f64,
     pub previous_mass: f64,
+    pub other_radius_ratio: f64,
+    pub speed_ratio: f64,
+    pub angle_deg: f64,
+    pub sampled: bool,
+    /// Tagged H2O carried in by a merging body, before any losses.
+    pub transferred: f64,
 }
 
 #[derive(Serialize)]
@@ -55,6 +63,8 @@ impl Point {
             gas: b.gas_me,
             iron: b.iron_me,
             volatiles: b.water_me,
+            ice: b.ice_me,
+            vapor: b.vapor_me,
             snow,
             event,
             encounter: None,
@@ -186,6 +196,11 @@ mod tests {
                     other: 1000 + i,
                     other_mass: 1.,
                     previous_mass: 31.,
+                    other_radius_ratio: 0.5,
+                    speed_ratio: 1.,
+                    angle_deg: 0.,
+                    sampled: false,
+                    transferred: 0.,
                 },
             );
         }

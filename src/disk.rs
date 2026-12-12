@@ -77,6 +77,9 @@ pub struct DiskGrid {
     pub sigma_g_eff: [f64; GRID_BINS],
     /// Conservative pebble surface density (M_earth / AU^2).
     pub sigma_p: [f64; GRID_BINS],
+    // Water tags are subsets of sigma_p and sigma_g, never additional mass.
+    ice: [f64; GRID_BINS],
+    vapor: [f64; GRID_BINS],
 
     /// Midplane temperature (K), aspect ratio H/r, Birnstiel Stokes number, and pressure gradient eta.
     pub temp_k: [f64; GRID_BINS],
@@ -230,6 +233,8 @@ impl DiskGrid {
             gap: [1.0; GRID_BINS],
             sigma_g_eff: sigma_g,
             sigma_p: [0.0; GRID_BINS],
+            ice: [0.; GRID_BINS],
+            vapor: [0.; GRID_BINS],
             temp_k: [200.0; GRID_BINS],
             h_over_r: [0.05; GRID_BINS],
             stokes: [0.02; GRID_BINS],
@@ -272,6 +277,9 @@ impl DiskGrid {
                 0.78
             };
             grid.sigma_p[k] = grid.sigma_g[k] * z_base * ice_boost;
+            if grid.temp_k[k] <= SNOW_LINE_TEMP_K {
+                grid.ice[k] = grid.sigma_p[k] * 0.48;
+            }
             peb_mass += grid.sigma_p[k] * grid.area[k];
         }
         grid.initial_pebble_mass_me = peb_mass;
@@ -379,6 +387,8 @@ impl DiskGrid {
                 self.sigma_g[k] *= atten;
                 self.sigma_g_eff[k] = self.sigma_g[k] * self.gap[k];
                 self.sigma_p[k] *= atten;
+                self.ice[k] *= atten;
+                self.vapor[k] *= atten;
             }
             tot_g += self.sigma_g[k] * self.area[k];
             tot_p += self.sigma_p[k] * self.area[k];
@@ -409,72 +419,89 @@ impl DiskGrid {
         }
     }
 
-    /// Remove accreted gas mass conservatively from bins near `r_au` (within `half_width_au`).
-    /// Returns the actual mass removed (M_earth), guaranteeing non-negative surface density.
+    /// Withdraw a well-mixed fraction from each contributing annulus.
+    /// Returns (total, tagged water) in Earth masses, including the water in total.
+    pub(crate) fn accrete(&mut self, r: f64, width: f64, request: f64, gas: bool) -> (f64, f64) {
+        let lo = self.bin_index((r - width).max(self.r_in));
+        let hi = self.bin_index((r + width).min(self.r_out)).max(lo);
+        let (sigma, water, total, floor) = if gas {
+            (
+                &mut self.sigma_g,
+                &mut self.vapor,
+                &mut self.total_gas_mass_me,
+                1e-6,
+            )
+        } else {
+            (
+                &mut self.sigma_p,
+                &mut self.ice,
+                &mut self.total_pebble_mass_me,
+                1e-9,
+            )
+        };
+        if request <= 0. || *total <= floor {
+            return (0., 0.);
+        }
+        let available: f64 = (lo..=hi).map(|k| sigma[k] * self.area[k]).sum();
+        if available <= floor * 0.001 {
+            return (0., 0.);
+        }
+        let taken = request.min(available * 0.55);
+        let frac = taken / available;
+        let mut tagged = 0.;
+        for k in lo..=hi {
+            tagged += frac * water[k] * self.area[k];
+            sigma[k] *= 1. - frac;
+            water[k] *= 1. - frac;
+            if gas {
+                self.sigma_g_eff[k] = sigma[k] * self.gap[k];
+            }
+        }
+        *total = (*total - taken).max(0.);
+        (taken, tagged.min(taken))
+    }
+
     pub fn withdraw_gas(&mut self, r_au: f64, half_width_au: f64, requested_me: f64) -> f64 {
-        if requested_me <= 0.0 || self.total_gas_mass_me <= 1e-6 {
-            return 0.0;
-        }
-        let r_lo = (r_au - half_width_au).max(self.r_in);
-        let r_hi = (r_au + half_width_au).min(self.r_out);
-        let k0 = self.bin_index(r_lo);
-        let k1 = self.bin_index(r_hi).max(k0);
-
-        let mut avail = 0.0;
-        for k in k0..=k1 {
-            avail += self.sigma_g[k] * self.area[k];
-        }
-        if avail <= 1e-9 {
-            return 0.0;
-        }
-        // Cap single-step withdrawal to 55% of local annulus so background grid stays smooth
-        let taken = requested_me.min(avail * 0.55);
-        let frac = taken / avail;
-        for k in k0..=k1 {
-            self.sigma_g[k] *= 1.0 - frac;
-            self.sigma_g_eff[k] = self.sigma_g[k] * self.gap[k];
-        }
-        self.total_gas_mass_me = (self.total_gas_mass_me - taken).max(0.0);
-        taken
+        self.accrete(r_au, half_width_au, requested_me, true).0
     }
 
-    /// Remove accreted pebble mass conservatively from bins near `r_au`.
-    /// Returns the actual mass removed (M_earth).
     pub fn withdraw_pebbles(&mut self, r_au: f64, half_width_au: f64, requested_me: f64) -> f64 {
-        if requested_me <= 0.0 || self.total_pebble_mass_me <= 1e-9 {
-            return 0.0;
-        }
-        let r_lo = (r_au - half_width_au).max(self.r_in);
-        let r_hi = (r_au + half_width_au).min(self.r_out);
-        let k0 = self.bin_index(r_lo);
-        let k1 = self.bin_index(r_hi).max(k0);
-
-        let mut avail = 0.0;
-        for k in k0..=k1 {
-            avail += self.sigma_p[k] * self.area[k];
-        }
-        if avail <= 1e-12 {
-            return 0.0;
-        }
-        let taken = requested_me.min(avail * 0.55);
-        let frac = taken / avail;
-        for sigma in &mut self.sigma_p[k0..=k1] {
-            *sigma *= 1.0 - frac;
-        }
-        self.total_pebble_mass_me = (self.total_pebble_mass_me - taken).max(0.0);
-        taken
+        self.accrete(r_au, half_width_au, requested_me, false).0
     }
 
-    /// Return stripped mantle/impact debris back into local pebble/dust surface density!
     pub fn deposit_debris(&mut self, r_au: f64, mass_me: f64) {
-        if mass_me <= 0.0 {
+        self.return_debris(r_au, mass_me, 0.);
+    }
+
+    pub(crate) fn return_debris(&mut self, r_au: f64, mass_me: f64, water_me: f64) {
+        if mass_me <= 0. {
             return;
         }
         let k = self.bin_index(r_au);
-        if self.area[k] > 0.0 {
-            self.sigma_p[k] += mass_me / self.area[k];
-            self.total_pebble_mass_me += mass_me;
+        self.sigma_p[k] += mass_me / self.area[k];
+        self.ice[k] += water_me.clamp(0., mass_me) / self.area[k];
+        self.total_pebble_mass_me += mass_me;
+        self.exchange_water(k);
+    }
+
+    // Instantaneous equilibrium at the moving front. Transfer exactly the
+    // same column between reservoirs, including newly condensed pebbles.
+    fn exchange_water(&mut self, k: usize) {
+        let transfer = if self.temp_k[k] > SNOW_LINE_TEMP_K {
+            self.ice[k]
+        } else {
+            -self.vapor[k]
+        };
+        if transfer == 0. {
+            return;
         }
+        self.ice[k] -= transfer;
+        self.vapor[k] += transfer;
+        self.sigma_p[k] -= transfer;
+        self.sigma_g[k] += transfer;
+        self.sigma_g_eff[k] = self.sigma_g[k] * self.gap[k];
+        self.total_pebble_mass_me -= transfer * self.area[k];
+        self.total_gas_mass_me += transfer * self.area[k];
     }
 
     /// Advance the coupled 1D gas + pebble disk by `dt_myr` Myr (single-star luminosity).
@@ -529,6 +556,10 @@ impl DiskGrid {
                 age_myr,
                 disk_lifetime_myr,
             );
+        }
+
+        for k in 0..GRID_BINS {
+            self.exchange_water(k);
         }
 
         // 4. Refresh effective gas, pressure gradient eta(r), and Birnstiel Stokes numbers
@@ -715,18 +746,23 @@ impl DiskGrid {
             c_sup[k] = -coeff_hi * u_next;
         }
 
-        // Thomas tridiagonal forward sweep & back substitution (O(128))
+        // Two right-hand sides of the same implicit viscous transport
+        // operator. A uniform vapor fraction stays uniform, and vapor
+        // spreading across the snow line can freeze onto the outer disk.
         let mut c_prime = [0.0_f64; GRID_BINS];
         let mut d_prime = [0.0_f64; GRID_BINS];
         c_prime[0] = c_sup[0] / b_diag[0];
         d_prime[0] = rhs[0] / b_diag[0];
+        self.vapor[0] /= b_diag[0];
         for k in 1..GRID_BINS {
             let denom = (b_diag[k] - a_sub[k] * c_prime[k - 1]).max(1e-12);
             c_prime[k] = c_sup[k] / denom;
             d_prime[k] = (rhs[k] - a_sub[k] * d_prime[k - 1]) / denom;
+            self.vapor[k] = (self.vapor[k] - a_sub[k] * self.vapor[k - 1]) / denom;
         }
         self.sigma_g[GRID_BINS - 1] = d_prime[GRID_BINS - 1].max(0.0);
         for k in (0..(GRID_BINS - 1)).rev() {
+            self.vapor[k] -= c_prime[k] * self.vapor[k + 1];
             self.sigma_g[k] = (d_prime[k] - c_prime[k] * self.sigma_g[k + 1]).max(0.0);
         }
 
@@ -766,9 +802,12 @@ impl DiskGrid {
             } else {
                 1.0
             };
-            self.sigma_g[k] *= global_drain * pe_decay * cb_tidal * out_tidal;
+            let retained = global_drain * pe_decay * cb_tidal * out_tidal;
+            self.sigma_g[k] *= retained;
+            self.vapor[k] = (self.vapor[k] * retained).clamp(0., self.sigma_g[k]);
             if self.sigma_g[k] < 1e-6 {
                 self.sigma_g[k] = 0.0;
+                self.vapor[k] = 0.;
             }
             self.sigma_g_eff[k] = self.sigma_g[k] * self.gap[k];
             total_gas += self.sigma_g[k] * self.area[k];
@@ -855,19 +894,21 @@ impl DiskGrid {
 
         let sub = ((max_cfl / 0.4).ceil() as usize).clamp(1, 16);
         let dt_sub = dt_myr / sub as f64;
-        let mut next_p = [0.0_f64; GRID_BINS];
 
         for _ in 0..sub {
             // Compute conservative, positivity-preserving cell-interface pebble fluxes (M_earth / Myr).
             // Outgoing mass from any cell is capped to 45% of available pebble mass per substep
             // so even huge CFL steps stay strictly mass-conserving without creating negative-clamped mass!
             let mut dm_cell = [0.0_f64; GRID_BINS];
+            let mut dm_ice = [0.; GRID_BINS];
+            let ice_fraction = |k: usize| self.ice[k] / self.sigma_p[k].max(1e-30);
 
             // Inner boundary: inward-drifting pebbles accrete into star / sublimate
             if v_r[0] < 0.0 {
                 let raw_out = (-2.0 * PI * self.r[0] * self.sigma_p[0] * v_r[0]) * dt_sub;
                 let capped = raw_out.min(self.sigma_p[0] * self.area[0] * 0.45);
                 dm_cell[0] -= capped;
+                dm_ice[0] -= capped * ice_fraction(0);
             }
 
             for k in 0..(GRID_BINS - 1) {
@@ -879,30 +920,19 @@ impl DiskGrid {
                     (2.0 * PI * r_face * self.sigma_p[upwind_idx] * v_face.abs() * dt_sub)
                         .min(avail_upwind);
 
-                if v_face >= 0.0 {
-                    dm_cell[k] -= mass_move;
-                    dm_cell[k + 1] += mass_move;
-                } else {
-                    let crossing_snow_inward =
-                        self.temp_k[k] > SNOW_LINE_TEMP_K && self.temp_k[k + 1] <= SNOW_LINE_TEMP_K;
-                    if crossing_snow_inward {
-                        // Cell k+1 loses full ice+rock pebble mass; 50% dry silicate enters cell k
-                        // and 50% sublimated H2O vapor joins local gas bin `sigma_g[k]`!
-                        dm_cell[k + 1] -= mass_move;
-                        dm_cell[k] += 0.50 * mass_move;
-                        let vapor_me = 0.50 * mass_move;
-                        self.sigma_g[k] += vapor_me / self.area[k];
-                        self.sigma_g_eff[k] = self.sigma_g[k] * self.gap[k];
-                        self.total_gas_mass_me += vapor_me;
-                    } else {
-                        dm_cell[k + 1] -= mass_move;
-                        dm_cell[k] += mass_move;
-                    }
-                }
+                let downstream = if v_face >= 0. { k + 1 } else { k };
+                let frozen = mass_move * ice_fraction(upwind_idx);
+                dm_cell[upwind_idx] -= mass_move;
+                dm_cell[downstream] += mass_move;
+                dm_ice[upwind_idx] -= frozen;
+                dm_ice[downstream] += frozen;
             }
 
             for k in 0..GRID_BINS {
-                let mut sp = (self.sigma_p[k] + dm_cell[k] / self.area[k]).max(0.0);
+                self.sigma_p[k] = (self.sigma_p[k] + dm_cell[k] / self.area[k]).max(0.);
+                self.ice[k] = (self.ice[k] + dm_ice[k] / self.area[k]).clamp(0., self.sigma_p[k]);
+                self.exchange_water(k);
+                let mut sp = self.sigma_p[k];
                 // Silicate sublimation inside the 1450 K inner front (prevents artificial k=0 pileup!)
                 if self.temp_k[k] >= SILICATE_SUBLIMATION_K && sp > 0.0 {
                     let sub_frac = (1.0 - (-8.0 * dt_sub).exp()).clamp(0.0, 0.85);
@@ -912,9 +942,8 @@ impl DiskGrid {
                     self.sigma_g_eff[k] = self.sigma_g[k] * self.gap[k];
                     self.total_gas_mass_me += vapor_me;
                 }
-                next_p[k] = sp;
+                self.sigma_p[k] = sp;
             }
-            self.sigma_p = next_p;
         }
 
         let mut total_p = 0.0;
@@ -1037,7 +1066,36 @@ mod tests {
     }
 
     #[test]
-    fn snow_line_sublimation_converts_half_ice_flux_to_gas_vapor() {
+    fn water_tags_survive_moving_front_diffusion_and_withdrawals() {
+        let mut d = DiskGrid::new(1., 1., 1., 4e-4);
+        let k = d
+            .temp_k
+            .iter()
+            .position(|t| *t <= SNOW_LINE_TEMP_K)
+            .unwrap();
+        let before = d.total_pebble_mass_me + d.total_gas_mass_me;
+        let ice = d.ice[k];
+        d.temp_k[k] = 200.;
+        d.exchange_water(k);
+        assert_eq!(d.vapor[k], ice);
+        assert_eq!(d.ice[k], 0.);
+        assert!((d.total_pebble_mass_me + d.total_gas_mass_me - before).abs() < 1e-9);
+        let (mass, vapor) = d.accrete(d.r[k], 0., 1., true);
+        assert!(vapor > 0. && vapor < mass);
+        assert!(((ice - d.vapor[k]) * d.area[k] - vapor).abs() < 1e-12);
+        d.step_gas_viscous_and_photoevap(0.001, 1., 0.1, 4.);
+        assert!(d.vapor[k + 1] > 0.);
+        let frozen = d.ice[k + 1] + d.vapor[k + 1];
+        d.exchange_water(k + 1);
+        assert_eq!(d.ice[k + 1], frozen);
+        assert_eq!(d.vapor[k + 1], 0.);
+        let (mass, ice) = d.accrete(d.r[k + 1], 0., 1., false);
+        assert!(ice > 0. && ice < mass);
+        assert!(((frozen - d.ice[k + 1]) * d.area[k + 1] - ice).abs() < 1e-12);
+    }
+
+    #[test]
+    fn drifting_ice_sublimates_into_gas() {
         let mut disk = DiskGrid::new(1.0, 1.2, 1.1, 4.0e-4);
         let gas_before = disk.total_gas_mass_me;
         let peb_before = disk.total_pebble_mass_me;

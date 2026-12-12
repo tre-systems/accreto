@@ -130,6 +130,7 @@ fn intersect_cylinder_slab(ro: vec3<f32>, rd: vec3<f32>, r_max: f32, y_max: f32)
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let gas = scene.time_and_disk.z;
     let show_nebula = scene.flags.x;
+    let millimeter = show_nebula > 1.5;
     if (show_nebula < 0.5 || gas < 0.004) {
         return vec4<f32>(0.0);
     }
@@ -157,7 +158,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let y_ceil = clamp(3.15 * 0.056 * pow(max(r_disk_max, 1.0), 1.22), 1.6, 5.2);
     let bounds = intersect_cylinder_slab(ro, rd, r_disk_max, y_ceil);
     if (bounds.y > bounds.x) {
-        let steps = i32(clamp(scene.camera_up.w, 24.0, 48.0));
+        let steps = i32(clamp(scene.camera_up.w, 24.0, 48.0)) * select(1, 2, millimeter);
         let view_face = abs(rd.y);
         let pixel_angle = 4.0 * scene.viewport.w / scene.viewport.y;
 
@@ -200,7 +201,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let blur = max(dt * view_face, pixel) * 0.34;
             let h_eff = length(vec2<f32>(h, blur));
             let y_norm = p.y / h_eff;
-            if (sigma_eff < 1e-4 || abs(y_norm) > 4.5) {
+            if ((!millimeter && sigma_eff < 1e-4) || abs(y_norm) > 4.5) {
                 continue;
             }
             let h_peb = length(vec2<f32>(h * bin.dust.z, blur));
@@ -208,13 +209,28 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let settled = exp(-0.5 * y_peb * y_peb) * h / h_peb;
             let mixed = exp(-0.5 * y_norm * y_norm) * h / h_eff;
             let haze = exp(-0.22 * y_norm * y_norm) * h / h_eff;
-            let pebble_weight = 0.24 * bin.dust.y / (bin.dust.y + sigma_eff);
+            let pebble_weight = 0.30 * bin.dust.y / max(bin.dust.y + sigma_eff, 0.0001);
             let vert = mix(0.91 * mixed + 0.06 * haze, settled, pebble_weight);
 
             // Broad, natural inner feather into the dust-free cavity + strictly ascending outer taper
             let inner_edge = smoothstep(r_clear * 0.55, r_clear * 2.15 + 0.04 * max(r_snow, 0.2), r);
             let outer_edge = exp(-pow(r / (r_disk_max * 0.62), 1.50))
                 * (1.0 - smoothstep(r_disk_max * 0.72, r_disk_max, r));
+            if (millimeter) {
+                // 1.3 mm continuum proxy. The normalized pebble column sets
+                // optical depth. h nu/k = 11.07 K at this wavelength. No
+                // scattered-light palette, jets or procedural eddies here.
+                let optical_depth = bin.dust.y * settled * dt / max(h, 1e-5)
+                    * inner_edge * outer_edge * 0.38;
+                let transmission = exp(-optical_depth);
+                let planck = 1.0 / (exp(11.07 / max(bin.dust.w, 3.0)) - 1.0);
+                let signal = planck / (planck + 19.0);
+                let color = mix(vec3<f32>(0.16, 0.28, 0.56), vec3<f32>(1.15, 0.75, 0.44), signal);
+                accum += transmittance * color * (1.0 - transmission) * signal;
+                transmittance *= transmission;
+                if (transmittance < 0.04) { break; }
+                continue;
+            }
             let radial_base = inner_edge * outer_edge * pow(sigma_eff + 0.004, 0.62) * pow(r + 0.45, -0.56);
 
             // sigma_eff already contains the gap carved by the planet.
@@ -240,7 +256,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let coarse = 1.0 - smoothstep(0.45, 1.1, cells);
             let broad = noise2(uv_a * 0.54 + vec2<f32>(log_r, -0.6 * log_r) + y_shift * 0.10);
             let swirl = mix(0.5, mix(n1, n2, 0.48 * fine), coarse);
-            let filaments = clamp(1.0 + (swirl - 0.5) * (0.84 + y_strat)
+            // Narrow streaks follow the shear only when the ray resolves
+            // them. More settled material adds contrast in the cold disk.
+            let resolve = 1.0 - smoothstep(0.075, 0.27, cells);
+            var streak = 0.0;
+            if (resolve > 0.0) {
+                let filament_uv = uv_a * 3.1 + vec2<f32>(7.3 * log_r, 1.8 * n1) + y_shift;
+                streak = (noise2(filament_uv) - 0.5) * resolve * (0.28 + pebble_weight);
+            }
+            let filaments = clamp(1.0 + streak + (swirl - 0.5) * (1.12 + y_strat)
                 + (broad - 0.5) * 0.78 * (1.0 - smoothstep(0.64, 1.85, cells)), 0.32, 1.8);
 
             // Trailing spiral Lindblad density wakes (hoisted azimuths!)
@@ -256,7 +280,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     let c2 = c * c;
                     let arm = c2 * c2 * c2 * c; // c^7 without expensive pow()
                     let weight = exp(-dr * dr * 0.75) * gw.z * smoothstep(1.3 * footprint, 4.0 * footprint, gw.y);
-                    let crest = arm * arm;
+                    // The wake is sharper at its leading compression.
+                    let crest = arm * arm * (1.0 + 0.48 * sin(dtheta) * sign(dr) * coarse);
                     wake_boost += crest * weight;
                     wake_contrast += (0.65 * crest - 0.38 * c2) * weight;
                 }
@@ -295,7 +320,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             // The settled component is strongly shadowed near the plane.
             // Grazing sight lines cross more of this column than polar ones.
             let lane = exp(-2.6 * y_norm * y_norm) * (1.0 - smoothstep(0.02, 0.32, view_face));
-            let dust_lane = illumination * (1.0 - lane * 0.90);
+            let thickness = 1.0 - exp(-2.2 * sigma_eff);
+            let shielding = thickness * exp(-0.72 * y_norm * y_norm);
+            let dust_lane = illumination * (1.0 - lane * 0.93) * (1.0 - 0.31 * shielding);
 
             // Illustrative scattered-light palette, keyed to local temperature.
             let ice = 1.0 - smoothstep(125.0, 205.0, bin.dust.w);
@@ -326,7 +353,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // 2. Epoch I Infalling Molecular Cocoon & Tightly Collimated Herbig-Haro Bipolar Jets (gas > 0.62)
     // Scaled smoothly to host star / disk size so cool M-dwarfs have delicate gossamer jets (JWST HH 211 look!)
-    let jet_strength = smoothstep(0.62, 0.96, gas);
+    let jet_strength = select(smoothstep(0.62, 0.96, gas), 0.0, millimeter);
     if (jet_strength > 0.005) {
         let a_xz = dot(rd.xz, rd.xz);
         if (a_xz > 1e-5) {

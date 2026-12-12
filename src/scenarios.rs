@@ -289,7 +289,7 @@ impl SimConfig {
                 disk_lifetime_myr: 4.6,
                 migration_strength: 0.72,
                 alpha_visc: 2.6e-4,
-                seed: 2026_0707,
+                seed: 2026_0708,
             },
             ScenarioId::Circumbinary => Self {
                 scenario,

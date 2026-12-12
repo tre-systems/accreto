@@ -197,7 +197,11 @@ pub struct Body {
     /// Differentiated bulk composition in Earth masses (M_earth).
     pub iron_me: f64,
     pub silicate_me: f64,
+    /// Bulk volatile inventory (including ices other than water).
     pub water_me: f64,
+    /// Tagged water is already included in water_me (solids) or gas_me (vapor).
+    pub(crate) ice_me: f64,
+    pub(crate) vapor_me: f64,
     pub gas_me: f64,
     /// Equilibrium midplane/stellar temperature (K) and surface temperature including magma/accretion heat (K).
     pub eq_temp_k: f64,
@@ -373,6 +377,14 @@ impl Body {
         let bound = ((1. / h - 8.) / 32.).clamp(0., 1.);
         let column = envelope.max(volatile).max(vapor);
         (h as f32, (bound * column) as f32)
+    }
+
+    /// Illustrative grey extinction through the radial gas column.
+    /// M_earth/(4 pi R_earth²) = 1.17e10 kg/m². Use an effective mass
+    /// opacity of 1e-6 m²/kg. Cloud chemistry is unresolved.
+    pub fn envelope_opacity(&self) -> f32 {
+        let tau = 1.17e4 * self.gas_me / self.physical_radius_earth().max(0.01).powi(2);
+        (-(-tau).exp_m1()) as f32
     }
 
     pub fn has_visible_rings(&self, sim: &Simulation) -> bool {
@@ -744,6 +756,7 @@ pub struct PlanetSnapshot {
     pub ring_outer_rp: f32,
     pub ring_accreting: f32,
     pub air_weight: f32,
+    pub envelope_opacity: f32,
     pub eq_temp_k: f64,
     pub axial_tilt: f32,
     pub seed: f32,
@@ -911,6 +924,8 @@ pub struct Simulation {
     pub(crate) monitor: Monitor,
     pub(crate) resonances: Resonances,
     tick_sec: f64,
+    orbital_factor: f64,
+    close_pair: bool,
     pending_sec: f64,
     tick_parts: usize,
     parts_left: usize,
@@ -922,6 +937,14 @@ pub struct Simulation {
     phys_rad_scratch: Vec<f64>,
     stir_scratch: Vec<(usize, f64, f64, f64)>,
     grav_indices_scratch: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Contact {
+    v_imp: f64,
+    v_esc: f64,
+    b_param: f64,
+    sampled: bool,
 }
 
 impl Simulation {
@@ -1225,6 +1248,8 @@ impl Simulation {
             monitor: Monitor::default(),
             resonances: Resonances::default(),
             tick_sec: TICK_SEC,
+            orbital_factor: 1.,
+            close_pair: false,
             pending_sec: 0.0,
             tick_parts: 0,
             parts_left: 0,
@@ -1244,9 +1269,16 @@ impl Simulation {
     /// Convergence experiments only. Halve both the disk and orbital intervals
     /// per level while preserving the two-clock ratio and all initial conditions.
     pub fn with_refinement(config: SimConfig, level: u8) -> Self {
-        assert!(level <= 2);
+        Self::with_steps(config, level, level)
+    }
+
+    /// Refine the disk or the target Verlet interval independently, while
+    /// keeping elapsed orbital time per unit formation time unchanged.
+    pub fn with_steps(config: SimConfig, disk: u8, orbital: u8) -> Self {
+        assert!(disk <= 2 && orbital <= 2);
         let mut sim = Self::new(config);
-        sim.tick_sec = TICK_SEC / (1_u32 << level) as f64;
+        sim.tick_sec = TICK_SEC / (1_u32 << disk) as f64;
+        sim.orbital_factor = (1_u32 << orbital) as f64 / (1_u32 << disk) as f64;
         sim
     }
 
@@ -1284,6 +1316,7 @@ impl Simulation {
         self.selection_merger = None;
         self.pending_sec = 0.0;
         self.tick_parts = 0;
+        self.close_pair = false;
         self.parts_left = 0;
         self.next_id = 1;
         self.event_counter = 0;
@@ -1350,12 +1383,12 @@ impl Simulation {
 
             let t_mid = self.disk.sample_temp(r);
             let requested = 0.0004 + 0.0019 * rng.random::<f64>().powi(2);
-            let base_mass = self.disk.withdraw_pebbles(r, r * 0.14, requested);
+            let (base_mass, ice_me) = self.disk.accrete(r, r * 0.14, requested, false);
             if base_mass <= 0.0 {
                 continue;
             }
 
-            let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid);
+            let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid, ice_me / base_mass);
             let id = self.alloc_id();
             let pos = DVec3::new(x, y, z_coord);
             let vel = DVec3::new(vx, vy, vz);
@@ -1370,6 +1403,8 @@ impl Simulation {
                 iron_me: base_mass * fe_f,
                 silicate_me: base_mass * si_f,
                 water_me: base_mass * h2o_f,
+                ice_me,
+                vapor_me: 0.,
                 gas_me: 0.0,
                 eq_temp_k: t_mid,
                 temperature_k: t_mid,
@@ -1457,11 +1492,11 @@ impl Simulation {
             let mass_me = (annulus_me * ring_profile * (0.72 + 0.56 * rng.random::<f64>()))
                 .clamp(0.0036, 0.0095);
 
-            let mass_me = self.disk.withdraw_pebbles(r, r * 0.14, mass_me);
+            let (mass_me, ice_me) = self.disk.accrete(r, r * 0.14, mass_me, false);
             if mass_me <= 0.0 {
                 continue;
             }
-            let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid);
+            let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid, ice_me / mass_me);
             let id = self.alloc_id();
             let pos = DVec3::new(x, y, z_coord);
             let vel = DVec3::new(vx, vy, vz);
@@ -1475,6 +1510,8 @@ impl Simulation {
                 iron_me: mass_me * fe_f,
                 silicate_me: mass_me * si_f,
                 water_me: mass_me * h2o_f,
+                ice_me,
+                vapor_me: 0.,
                 gas_me: 0.0,
                 eq_temp_k: t_mid,
                 temperature_k: t_mid,
@@ -1535,7 +1572,7 @@ impl Simulation {
             let ring_solid_me = 2.0 * PI * r * r * local_sp * 0.00062;
             let mass_me = (ring_solid_me * (0.50 + 0.72 * snow_peak)).clamp(0.0064, 0.0108);
 
-            let mass_me = self.disk.withdraw_pebbles(r, r * 0.22, mass_me);
+            let (mass_me, ice_me) = self.disk.accrete(r, r * 0.22, mass_me, false);
             if mass_me <= 0.0 {
                 continue;
             }
@@ -1544,7 +1581,7 @@ impl Simulation {
             let v_k = (m_star / r).sqrt();
             let pos = DVec3::new(r * angle.cos(), 0.0, r * angle.sin());
             let vel = DVec3::new(v_k * angle.sin(), 0.0, -v_k * angle.cos());
-            let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid);
+            let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid, ice_me / mass_me);
             let id = self.alloc_id();
             let el = compute_orbital_elements(pos, vel, m_star, mass_me * EARTH_MASS_IN_SOLAR);
 
@@ -1556,6 +1593,8 @@ impl Simulation {
                 iron_me: mass_me * fe_f,
                 silicate_me: mass_me * si_f,
                 water_me: mass_me * h2o_f,
+                ice_me,
+                vapor_me: 0.,
                 gas_me: 0.0,
                 eq_temp_k: t_mid,
                 temperature_k: t_mid,
@@ -1602,22 +1641,19 @@ impl Simulation {
         self.disk.pack_gpu_bins();
     }
 
-    /// Physical bulk solid composition fractions (Fe, Si, H2O+ices) strictly from local midplane temperature!
-    /// - T > 980 K -> 1450 K (Mercury silicate sublimation zone, Aguichine et al. 2020): smooth 31% -> 62% Fe
-    /// - 170 K < T <= 980 K (Venus/Earth/Mars chondritic rock): 31% Fe, 68.95% Si, 0.05% H2O
-    /// - 70 K < T <= 170 K (Water-ice giant core zone): ~48% H2O ice, 36% Si, 16% Fe
-    /// - T <= 70 K (Outer CO2/CO ice zone): ~60% H2O/volatiles, 28% Si, 12% Fe
-    fn condensation_chemistry(temp_k: f64) -> (f64, f64, f64) {
-        if temp_k > SNOW_LINE_TEMP_K {
-            let t_fe = ((temp_k - 980.0) / 470.0).clamp(0.0, 1.0);
-            let fe = 0.31 + 0.31 * t_fe;
-            let h2o = 0.0005 * (1.0 - 0.8 * t_fe);
-            (fe, (1.0 - fe - h2o).max(0.35), h2o)
+    /// The feeding annulus supplies actual ice. Partition only the remaining
+    /// material using the local refractory and non-water volatile recipe.
+    fn condensation_chemistry(temp_k: f64, ice: f64) -> (f64, f64, f64) {
+        let rest = 1. - ice;
+        let (iron, other) = if temp_k > SNOW_LINE_TEMP_K {
+            let hot = ((temp_k - 980.) / 470.).clamp(0., 1.);
+            (0.31 + 0.31 * hot, 0.0005 * (1. - 0.8 * hot))
         } else if temp_k > CO2_ICE_LINE_K {
-            (0.16, 0.36, 0.48)
+            (0.16 / 0.52, 0.)
         } else {
-            (0.12, 0.28, 0.60)
-        }
+            (0.12 / 0.52, 0.12 / 0.52)
+        };
+        (rest * iron, rest * (1. - iron - other), ice + rest * other)
     }
 
     /// Inject a free-floating interstellar rogue Gas Giant (~1.15 M_J) on a grazing hyperbolic
@@ -1663,6 +1699,8 @@ impl Simulation {
             iron_me: 3.5,
             silicate_me: 7.5,
             water_me: 8.0,
+            ice_me: 0.,
+            vapor_me: 0.,
             gas_me: (mass_me - 19.0).max(220.0),
             eq_temp_k: self.disk.sample_temp(r0),
             temperature_k: 480.0,
@@ -1802,7 +1840,11 @@ impl Simulation {
             max_safe_dt_yr = max_safe_dt_yr.min((p_bin_yr / 40.0).clamp(0.00018, 0.010));
         }
 
-        ((TICK_SEC * ORBIT_YR_PER_SEC / max_safe_dt_yr).ceil() as usize).max(3)
+        let base = (TICK_SEC * ORBIT_YR_PER_SEC / max_safe_dt_yr)
+            .ceil()
+            .max(3.);
+        let encounter = if self.close_pair { 2. } else { 1. };
+        (base * self.orbital_factor * encounter).ceil() as usize
     }
 
     /// Fractional Verlet drift for drawing and picking between physical updates.
@@ -1847,6 +1889,7 @@ impl Simulation {
         while self.pending_sec > 1e-12 && substeps < 240 && self.age_myr + 1e-10 < stop_myr {
             if self.parts_left == 0 {
                 self.tick_parts = self.orbital_subdivisions(m_star);
+                self.close_pair = false;
                 self.parts_left = self.tick_parts;
             }
             let h = self.tick_sec / self.tick_parts as f64;
@@ -2771,9 +2814,12 @@ impl Simulation {
 
                     if requested > 0.0 {
                         let feed_w = (2.6 * rh + h_r * r).max(0.14 * r);
-                        dm_solid = self.disk.withdraw_pebbles(r, feed_w, requested);
-                        let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid);
+                        let (mass, ice) = self.disk.accrete(r, feed_w, requested, false);
+                        dm_solid = mass;
+                        let (fe_f, si_f, h2o_f) =
+                            Self::condensation_chemistry(t_mid, ice / mass.max(1e-30));
                         let b = &mut self.bodies[idx];
+                        b.ice_me += ice;
                         b.iron_me += dm_solid * fe_f;
                         b.silicate_me += dm_solid * si_f;
                         b.water_me += dm_solid * h2o_f;
@@ -2829,7 +2875,9 @@ impl Simulation {
                     }
 
                     if req_gas > 0.0 {
-                        dm_gas = self.disk.withdraw_gas(r, feed_w, req_gas);
+                        let (mass, vapor) = self.disk.accrete(r, feed_w, req_gas, true);
+                        dm_gas = mass;
+                        self.bodies[idx].vapor_me += vapor;
                         self.bodies[idx].gas_me += dm_gas;
                         if dm_gas > 0.05 {
                             significant_mass_change = true;
@@ -2903,6 +2951,7 @@ impl Simulation {
                 let loss_rate_me_per_myr =
                     2.4e-5 * l_xuv_rel * r_p_re.powi(3) / (r * r * m_p_me) * disk_shield;
                 let lost = (loss_rate_me_per_myr * dt_myr).min(b.gas_me);
+                b.vapor_me *= 1. - lost / b.gas_me.max(1e-30);
                 b.gas_me = (b.gas_me - lost).max(0.0);
                 b.photoevap_lost_me += lost;
                 self.monitor.transfers.evaporated_me += lost;
@@ -3082,7 +3131,14 @@ impl Simulation {
                 let diff = self.bodies[j].pos - self.bodies[i].pos;
                 let dist2 = diff.length_squared();
                 let sum_r = ri_coll + self.coll_rad_scratch[j];
-                if dist2 < sum_r * sum_r && self.resolve_pair_collision(i, j, diff, dist2.sqrt()) {
+                // Reuse the pair scan to refine the next disk interval near
+                // an approaching encounter. Never stretch either clock.
+                if dist2 < 16. * sum_r * sum_r
+                    && diff.dot(self.bodies[j].vel - self.bodies[i].vel) < 0.
+                {
+                    self.close_pair = true;
+                }
+                if dist2 < sum_r * sum_r && self.resolve_pair_collision(i, j) {
                     any_changed = true;
                     if self.bodies[i].alive {
                         self.refresh_single_collision_radius(i);
@@ -3101,7 +3157,31 @@ impl Simulation {
         any_changed
     }
 
-    fn resolve_pair_collision(&mut self, i: usize, j: usize, _diff: DVec3, dist: f64) -> bool {
+    // Relative energy at a finite separation already includes part of
+    // gravitational focusing. At a physical intersection h = R v sin(theta).
+    // The accelerated encounter sampler also admits near misses. For those
+    // retain a statistical angle on the enlarged sphere, never clamp all
+    // of them to a tangential strike at the physical radius.
+    fn contact(rel_pos: DVec3, rel_vel: DVec3, radius: f64, escape: f64) -> Contact {
+        let r = rel_pos.length().max(radius);
+        let v = rel_vel.length();
+        let speed = (v * v + escape * escape * (1. - radius / r)).sqrt();
+        let h = rel_pos.cross(rel_vel).length();
+        let b = h / (radius * speed).max(1e-30);
+        let sampled = b > 1.;
+        Contact {
+            v_imp: speed,
+            v_esc: escape,
+            sampled,
+            b_param: if sampled {
+                (h / (r * v).max(1e-30)).min(1.)
+            } else {
+                b
+            },
+        }
+    }
+
+    fn resolve_pair_collision(&mut self, i: usize, j: usize) -> bool {
         let mi = self.bodies[i].total_mass_me();
         let mj = self.bodies[j].total_mass_me();
         let (big, small) = if mi >= mj { (i, j) } else { (j, i) };
@@ -3124,15 +3204,8 @@ impl Simulation {
 
         // Mutual surface escape velocity v_esc = sqrt(2 G (M1 + M2) / (R1 + R2))
         let v_esc = (2.0 * m_tot_sol / r_phys_sum).sqrt();
-        let v_rel = rel_vel.length();
-        let v_imp = (v_rel * v_rel + v_esc * v_esc).sqrt();
-
-        // Normalized impact parameter b in [0, 1]
-        let b_param = if dist > 1e-9 && v_rel > 1e-9 {
-            (rel_pos.cross(rel_vel).length() / (dist * v_rel)).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let contact = Self::contact(rel_pos, rel_vel, r_phys_sum, v_esc);
+        let Contact { v_imp, b_param, .. } = contact;
         let b_crit = (r_big / r_phys_sum).clamp(0.45, 0.85);
         let mass_ratio = (m_small / m_big.max(1e-9)).clamp(0.0, 1.0);
 
@@ -3149,9 +3222,7 @@ impl Simulation {
         let q_ratio = q_r / q_rd;
 
         if b_param > b_crit && v_imp > 1.18 * v_esc && mass_ratio > 0.10 && m_big < 25.0 {
-            self.apply_hit_and_run(
-                big, small, rel_pos, rel_vel, v_imp, v_esc, b_param, coll_sum,
-            );
+            self.apply_hit_and_run(big, small, rel_pos, rel_vel, contact, coll_sum);
         } else {
             let regime = if q_ratio >= 0.80 && m_big < 20.0 {
                 ImpactRegime::ErosiveShatter
@@ -3160,9 +3231,7 @@ impl Simulation {
             } else {
                 ImpactRegime::Accretion
             };
-            self.merge_bodies(
-                big, small, rel_pos, rel_vel, v_imp, v_esc, b_param, q_ratio, regime,
-            );
+            self.merge_bodies(big, small, rel_pos, rel_vel, contact, q_ratio, regime);
         }
         true
     }
@@ -3174,14 +3243,20 @@ impl Simulation {
         small: usize,
         rel_pos: DVec3,
         rel_vel: DVec3,
-        v_imp: f64,
-        v_esc: f64,
-        b_param: f64,
+        contact: Contact,
         coll_sum: f64,
     ) {
+        let Contact {
+            v_imp,
+            v_esc,
+            b_param,
+            sampled,
+        } = contact;
         let m_big = self.bodies[big].total_mass_me();
         let m_small = self.bodies[small].total_mass_me();
         let m_tot = (m_big + m_small).max(1e-9);
+        let radius_ratio =
+            self.bodies[small].physical_radius_earth() / self.bodies[big].physical_radius_earth();
         let n_hat = rel_pos.normalize_or_zero();
         let v_n = rel_vel.dot(n_hat);
 
@@ -3207,6 +3282,10 @@ impl Simulation {
         let stripped_h2o = self.bodies[small].water_me * (strip_frac * 1.45).min(0.75);
         let stripped_gas = self.bodies[small].gas_me * 0.65;
 
+        let ice_lost =
+            self.bodies[small].ice_me * stripped_h2o / self.bodies[small].water_me.max(1e-30);
+        self.bodies[small].ice_me -= ice_lost;
+        self.bodies[small].vapor_me *= 0.35;
         self.bodies[small].silicate_me -= stripped_si;
         self.bodies[small].water_me -= stripped_h2o;
         self.bodies[small].gas_me -= stripped_gas;
@@ -3217,7 +3296,7 @@ impl Simulation {
         let mid_vel = (self.bodies[big].vel * m_big + self.bodies[small].vel * m_small) / m_tot;
         let ejecta_solids = stripped_si + stripped_h2o;
         self.disk
-            .deposit_debris(mid_pos.xz().length(), ejecta_solids);
+            .return_debris(mid_pos.xz().length(), ejecta_solids, ice_lost);
 
         // Energy-conserving grazing tidal/shock heating (exact 0.5*Q_R factor + mass-weighted silicate/H2 c_p!)
         let mu_frac = (m_big * m_small) / (m_tot * m_tot);
@@ -3258,6 +3337,15 @@ impl Simulation {
                     other,
                     previous_mass,
                     other_mass,
+                    other_radius_ratio: if i == big {
+                        radius_ratio
+                    } else {
+                        1. / radius_ratio
+                    },
+                    speed_ratio: v_imp / v_esc,
+                    angle_deg: b_param.asin().to_degrees(),
+                    sampled,
+                    transferred: 0.,
                 },
             );
         }
@@ -3299,12 +3387,16 @@ impl Simulation {
         small: usize,
         rel_pos: DVec3,
         rel_vel: DVec3,
-        v_imp: f64,
-        v_esc: f64,
-        b_param: f64,
+        contact: Contact,
         q_ratio: f64,
         regime: ImpactRegime,
     ) {
+        let Contact {
+            v_imp,
+            v_esc,
+            b_param,
+            sampled,
+        } = contact;
         let b_pos = self.bodies[big].pos;
         let b_vel = self.bodies[big].vel;
         let s_pos = self.bodies[small].pos;
@@ -3313,6 +3405,8 @@ impl Simulation {
         let m_big = self.bodies[big].total_mass_me();
         let m_small = self.bodies[small].total_mass_me();
         let m_tot = (m_big + m_small).max(1e-9);
+        let radius_ratio =
+            self.bodies[small].physical_radius_earth() / self.bodies[big].physical_radius_earth();
 
         // Conserve center of mass and linear momentum exactly!
         let new_pos = (b_pos * m_big + s_pos * m_small) / m_tot;
@@ -3354,6 +3448,9 @@ impl Simulation {
 
         let s_iron = self.bodies[small].iron_me;
         let s_silicate = self.bodies[small].silicate_me;
+        let s_ice = self.bodies[small].ice_me;
+        let s_vapor = self.bodies[small].vapor_me;
+        let mut ejected_ice = 0.;
         let s_water = self.bodies[small].water_me;
         let s_gas = self.bodies[small].gas_me;
         let s_impacts = self.bodies[small].impact_count;
@@ -3375,6 +3472,8 @@ impl Simulation {
             target.iron_me += s_iron;
             target.silicate_me += s_silicate;
             target.water_me += s_water;
+            target.ice_me += s_ice;
+            target.vapor_me = (target.vapor_me + s_vapor) * gas_retention;
             self.monitor.transfers.stripped_me += (target.gas_me + s_gas) * (1. - gas_retention);
             target.gas_me = (target.gas_me + s_gas) * gas_retention;
 
@@ -3389,6 +3488,8 @@ impl Simulation {
                     (m_tot * (1.0 - lr_frac)).min(target.silicate_me + target.water_me);
                 let mut rem = strip_total;
                 let w_lost = rem.min(target.water_me * 0.75);
+                ejected_ice = target.ice_me * w_lost / target.water_me.max(1e-30);
+                target.ice_me -= ejected_ice;
                 target.water_me -= w_lost;
                 rem -= w_lost;
                 let si_lost = rem.min(target.silicate_me * 0.65);
@@ -3465,7 +3566,7 @@ impl Simulation {
         }
         if ejecta_solids > 0.0 {
             self.disk
-                .deposit_debris(new_pos.xz().length(), ejecta_solids);
+                .return_debris(new_pos.xz().length(), ejecta_solids, ejected_ice);
         }
 
         let host = self.host_mass_solar();
@@ -3479,6 +3580,11 @@ impl Simulation {
                 other: small_id,
                 previous_mass: m_big,
                 other_mass: m_small,
+                other_radius_ratio: radius_ratio,
+                speed_ratio: v_imp / v_esc,
+                angle_deg: b_param.asin().to_degrees(),
+                sampled,
+                transferred: s_ice + s_vapor,
             },
         );
         self.bodies[small].alive = false;
@@ -3548,11 +3654,10 @@ impl Simulation {
         } else {
             vel.normalize_or_zero()
         };
-        let rel_vel_dir = if rel_vel.length_squared() > 1e-12 {
-            rel_vel.normalize()
-        } else {
-            impact_axis
-        };
+        // Reconstruct the contact tangent in the encounter plane. This
+        // directs the plume without feeding a visual velocity back into Verlet.
+        let tangent = (rel_vel - impact_axis * rel_vel.dot(impact_axis)).normalize_or_zero();
+        let rel_vel_dir = tangent * b_param - impact_axis * (1. - b_param * b_param).max(0.).sqrt();
         let plane_normal = {
             let n = rel_pos.cross(rel_vel);
             if n.length_squared() > 1e-12 {
@@ -4002,6 +4107,7 @@ impl Simulation {
                     ring_outer_rp: rings.outer_rp,
                     ring_accreting: rings.accreting,
                     air_weight: b.atmosphere().1,
+                    envelope_opacity: b.envelope_opacity(),
                     eq_temp_k: b.eq_temp_k,
                     axial_tilt: b.axial_tilt,
                     seed: b.seed,
@@ -4178,6 +4284,87 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn water_is_a_subset_of_bulk_mass_through_growth_and_impact() {
+        let mut sim = Simulation::new(SimConfig::default());
+        for _ in 0..45 {
+            sim.step(0.05, 1.);
+        }
+        let mut total = 0.;
+        for b in &sim.bodies {
+            assert!(b.ice_me >= 0. && b.ice_me <= b.water_me + 1e-12);
+            assert!(b.vapor_me >= 0. && b.vapor_me <= b.gas_me + 1e-12);
+            total += b.ice_me;
+        }
+        assert!(total > 0.);
+        sim.bodies[1].ice_me = 0.1;
+        sim.bodies[1].water_me = 0.15;
+        let before = sim.bodies[0].ice_me;
+        sim.merge_bodies(
+            0,
+            1,
+            DVec3::X,
+            -DVec3::X,
+            Contact {
+                v_imp: 1.,
+                v_esc: 1.,
+                b_param: 0.,
+                sampled: false,
+            },
+            0.1,
+            ImpactRegime::Accretion,
+        );
+        assert!((sim.bodies[0].ice_me - before - 0.1).abs() < 1e-12);
+        let track = sim.formation_track(sim.bodies[0].id).unwrap();
+        assert!((track.now.ice - before - 0.1).abs() < 1e-12);
+        let hit = track
+            .points
+            .iter()
+            .rev()
+            .find_map(|p| p.encounter.as_ref())
+            .unwrap();
+        assert!(hit.transferred >= 0.1);
+    }
+
+    #[test]
+    fn gas_column_hides_ground_continuously() {
+        let mut sim = Simulation::new(SimConfig::default());
+        let world = &mut sim.bodies[0];
+        world.silicate_me = 5.;
+        world.gas_me = 0.;
+        assert_eq!(world.envelope_opacity(), 0.);
+        world.gas_me = 1e-5;
+        let thin = world.envelope_opacity();
+        assert!(thin > 0. && thin < 0.2);
+        world.gas_me = 0.05;
+        assert!(world.envelope_opacity() > 0.99);
+    }
+
+    #[test]
+    fn contact_uses_finite_separation_and_preserves_angular_momentum() {
+        let v = DVec3::new(-1., 0.25, 0.);
+        let Contact {
+            v_imp: speed,
+            b_param: b,
+            sampled,
+            ..
+        } = Simulation::contact(2. * DVec3::X, v, 1., 2.);
+        assert!(!sampled);
+        assert!((speed.powi(2) - v.length_squared() - 2.).abs() < 1e-12);
+        assert!((speed * b - 0.5).abs() < 1e-12);
+        let direct = Simulation::contact(DVec3::X, -DVec3::X, 1., 2.);
+        assert_eq!(
+            (direct.v_imp, direct.b_param, direct.sampled),
+            (1., 0., false)
+        );
+        let Contact {
+            b_param: b,
+            sampled,
+            ..
+        } = Simulation::contact(10. * DVec3::X, v, 1., 2.);
+        assert!(sampled && b < 1.);
     }
 
     #[test]
@@ -4431,9 +4618,12 @@ mod tests {
             1,
             rel_pos,
             rel_vel,
-            0.15,
-            0.12,
-            0.2,
+            Contact {
+                v_imp: 0.15,
+                v_esc: 0.12,
+                b_param: 0.2,
+                sampled: false,
+            },
             0.15,
             ImpactRegime::Accretion,
         );
@@ -4559,7 +4749,19 @@ mod tests {
         let fe_before = sim.bodies[1].iron_me / sim.bodies[1].total_mass_me();
         let rel_pos = sim.bodies[1].pos - sim.bodies[0].pos;
         let rel_vel = sim.bodies[1].vel - sim.bodies[0].vel;
-        sim.apply_hit_and_run(0, 1, rel_pos, rel_vel, 0.35, 0.18, 0.78, 0.002);
+        sim.apply_hit_and_run(
+            0,
+            1,
+            rel_pos,
+            rel_vel,
+            Contact {
+                v_imp: 0.35,
+                v_esc: 0.18,
+                b_param: 0.78,
+                sampled: false,
+            },
+            0.002,
+        );
         for (body, direction) in sim.bodies.iter().zip([rel_pos, -rel_pos]) {
             let local = glam::Vec4::from_array(body.impact_scars[0]);
             assert!(local.w > 0.);
@@ -4612,9 +4814,12 @@ mod tests {
             1,
             rel_pos,
             rel_vel,
-            0.22,
-            0.14,
-            0.42,
+            Contact {
+                v_imp: 0.22,
+                v_esc: 0.14,
+                b_param: 0.42,
+                sampled: false,
+            },
             0.35,
             ImpactRegime::ObliqueGiant,
         );
@@ -4852,9 +5057,12 @@ mod tests {
             1,
             rel_pos,
             rel_vel,
-            0.35,
-            0.30,
-            0.2,
+            Contact {
+                v_imp: 0.35,
+                v_esc: 0.30,
+                b_param: 0.2,
+                sampled: false,
+            },
             0.05,
             ImpactRegime::Accretion,
         );
@@ -5045,9 +5253,12 @@ mod tests {
             1,
             rel_pos,
             rel_vel,
-            2.5,
-            2.0,
-            0.2,
+            Contact {
+                v_imp: 2.5,
+                v_esc: 2.0,
+                b_param: 0.2,
+                sampled: false,
+            },
             0.05,
             ImpactRegime::Accretion,
         );

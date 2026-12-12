@@ -72,7 +72,7 @@ pub struct SceneUniforms {
     pub star_and_hz: [f32; 4],
     /// x = show_nebula, y = r_in_au, z = r_out_au, w = giant_wake_count
     pub flags: [f32; 4],
-    /// Up to 3 active stars (bound stars + flyby if < 3 bound): xyz = pos (AU), w = visual_radius (0 if inactive)
+    /// Up to 3 active stars (bound stars + flyby if < 3 bound): xyz = pos (AU), w = physical radius in AU (0 if inactive)
     pub star_pos_rad: [[f32; 4]; 3],
     /// Matching linear blackbody RGB + effective luminosity (L_sun): xyz = RGB, w = luminosity (0 if inactive)
     pub star_col_lum: [[f32; 4]; 3],
@@ -167,6 +167,8 @@ struct Appearance {
     visibility: [f32; 4],
     fill_direction: [f32; 4],
     fill_color: [f32; 4],
+    // Moon centres and radii in physical host radii. Display orbits are compressed.
+    satellites: [[f32; 4]; 4],
 }
 
 #[repr(C)]
@@ -180,6 +182,7 @@ pub struct OverlaySegment {
 #[derive(Debug, Clone, Copy)]
 pub struct VisualSettings {
     pub show_nebula: bool,
+    pub millimeter: bool,
     pub show_snow_line: bool,
     pub show_habitable_zone: bool,
     pub show_orbits: bool,
@@ -193,6 +196,7 @@ impl Default for VisualSettings {
         // Gas disk and orbital paths are ON by default; Snow Line and Habitable Zone are opt-in via ⚙ or S/H.
         Self {
             show_nebula: true,
+            millimeter: false,
             show_snow_line: false,
             show_habitable_zone: false,
             show_orbits: true,
@@ -1327,7 +1331,6 @@ impl Renderer {
         let mut n_lights = 0usize;
         for (si, st) in sim.stars.iter().take(3).enumerate() {
             light_radii[si] = star_radius_au(st.mass_solar, sim.age_myr) as f32;
-            let st_rad = sim.star_display_radius_for_mode(si, eye_dist, visual.scale_mode) as f32;
             let st_temp = star_effective_temp_k(st.mass_solar, sim.age_myr);
             let st_rgb = blackbody_rgb(st_temp);
             let st_gas = if st.role == StarRole::OuterCompanion {
@@ -1339,7 +1342,7 @@ impl Renderer {
             light_pos_rad[n_lights] = st
                 .display_position(sim.display_dt())
                 .as_vec3()
-                .extend(st_rad)
+                .extend(light_radii[si])
                 .to_array();
             light_col_lum[n_lights] = [st_rgb[0], st_rgb[1], st_rgb[2], st_lum.max(0.002)];
             n_lights += 1;
@@ -1353,7 +1356,7 @@ impl Renderer {
                 sim.flyby_star.pos.x as f32,
                 sim.flyby_star.pos.y as f32,
                 sim.flyby_star.pos.z as f32,
-                0.10,
+                light_radii[n_lights],
             ];
             light_col_lum[n_lights] = [fly_rgb[0], fly_rgb[1], fly_rgb[2], fly_lum.max(0.005)];
         }
@@ -1387,7 +1390,13 @@ impl Renderer {
                 sim.hz_outer as f32,
             ],
             flags: [
-                if visual.show_nebula { 1.0 } else { 0.0 },
+                if !visual.show_nebula {
+                    0.
+                } else if visual.millimeter {
+                    2.
+                } else {
+                    1.
+                },
                 sim.disk.r_in as f32,
                 sim.disk.r_out as f32,
                 wake_count as f32,
@@ -1508,6 +1517,7 @@ impl Renderer {
                 camera.scale_blend as f64,
             ) as f32;
             let selected = if is_selected { 1.0 } else { 0.0 };
+            let host_slot = self.planet_scratch.len();
             self.planet_scratch.push((
                 (pos - eye).length_squared(),
                 GpuPlanet {
@@ -1522,10 +1532,11 @@ impl Renderer {
                             rings.ice,
                             b.debris_age(sim.age_myr).clamp(0., 1.) as f32,
                         ],
-                        medium: [height, air, b.eq_temp_k as f32, 0.],
+                        medium: [height, air, b.eq_temp_k as f32, b.envelope_opacity()],
                         visibility,
                         fill_direction: fill_direction.normalize_or_zero().extend(0.).to_array(),
-                        fill_color: fill.extend(0.).to_array(),
+                        fill_color: fill.extend(moon_vis).to_array(),
+                        satellites: [[0.; 4]; 4],
                     },
                     pos_rad: [pos.x, pos.y, pos.z, disp_rad],
                     comp: [
@@ -1564,12 +1575,20 @@ impl Renderer {
                 // Orthonormal basis in host's true equatorial/ring plane: u_eq = +X, v_eq = rotate_x(+Z, tilt_plane)
                 let u_eq = Vec3::X;
                 let v_eq = Vec3::new(0.0, -st, ct);
-                for (moon, m_orb_r) in moon_radii(&b.moons, disp_rad, max_moon_r, has_any_ring) {
+                for (slot, (moon, m_orb_r)) in
+                    moon_radii(&b.moons, disp_rad, max_moon_r, has_any_ring).enumerate()
+                {
                     if moon_slots_used >= 64 {
                         break;
                     }
                     let theta = moon.display_phase(sim.moon_interpolation_years());
-                    let m_pos = pos + (u_eq * theta.cos() - v_eq * theta.sin()) * m_orb_r;
+                    let direction = u_eq * theta.cos() - v_eq * theta.sin();
+                    let m_pos = pos + direction * m_orb_r;
+                    let moon_rp = (moon.radius_re / b.physical_radius_earth().max(0.01)) as f32;
+                    self.planet_scratch[host_slot].1.appearance.satellites[slot] = (direction
+                        * moon.orbit_rp as f32)
+                        .extend(moon_rp)
+                        .to_array();
                     let m_rad = (disp_rad
                         * (0.13 + 0.12 * (moon.radius_re as f32 / 0.42).clamp(0.35, 1.15)))
                     .clamp(disp_rad * 0.11, disp_rad * 0.26);
@@ -1585,7 +1604,7 @@ impl Renderer {
                             appearance: Appearance {
                                 visibility,
                                 // Physical orbital distance in host radii for planetshine.
-                                medium: [moon.orbit_rp as f32, air, 0., 0.],
+                                medium: [moon.orbit_rp as f32, air, moon_rp, 0.],
                                 ..Default::default()
                             },
                             pos_rad: [m_pos.x, m_pos.y, m_pos.z, m_rad],
@@ -1945,7 +1964,7 @@ impl Renderer {
                     _ => Vec3::new(0.75, 0.80, 0.90),
                 };
                 let peak_alpha = if is_sel {
-                    0.65 - 0.48 * camera.scale_blend
+                    0.65 - 0.57 * camera.scale_blend
                 } else {
                     0.34 * (1.0 - camera.scale_blend).powi(2)
                 };
@@ -2000,7 +2019,8 @@ impl Renderer {
             let ring_mult = if has_r { 3.15 } else { 2.15 };
             let r_ret = (disp_rad * ring_mult).max(0.025);
             // Retire the locator when the body itself fills the view.
-            let locator = ((camera.distance / r_ret - 4.0) / 5.0).clamp(0.0, 1.0);
+            let half_view = camera.distance * (camera.fov_y * 0.5).tan() * camera.aspect.min(1.);
+            let locator = ((half_view / r_ret - 1.65) / 2.).clamp(0., 1.);
             let col = Vec4::new(0.48, 0.88, 1.18, 0.82 * locator);
             let arc_half = 0.25_f32; // ~29° delicate corner arcs so planetary rings breathe cleanly!
             let arc_segs = 16;
@@ -2028,7 +2048,7 @@ impl Renderer {
             }
 
             // Faint gossamer 3D orbital hairlines for the selected planet's emergent moons (only in slow-mo / paused!)
-            if moon_vis > 0.01 && !b.moons.is_empty() {
+            if visual.show_orbits && moon_vis > 0.01 && !b.moons.is_empty() {
                 let r_orb_body = center.length().max(0.05);
                 let rh = hill_radius_au(
                     r_orb_body as f64,
@@ -2040,15 +2060,27 @@ impl Renderer {
                 let tilt_plane = b.axial_tilt;
                 let u_eq = Vec3::X;
                 let v_eq = Vec3::new(0.0, -tilt_plane.sin(), tilt_plane.cos());
-                let moon_col = Vec4::new(0.62, 0.84, 1.15, 0.22 * moon_vis);
-                let m_segs = 128;
+                let axis = (camera.eye_position() - center).normalize_or_zero();
+                let m_segs = 192;
                 for (_, m_orb_r) in moon_radii(&b.moons, disp_rad, max_moon_r, has_r) {
                     for s in 0..m_segs {
                         let a0 = (s as f32 / m_segs as f32) * TAU;
                         let a1 = ((s + 1) as f32 / m_segs as f32) * TAU;
                         let p0 = center + (u_eq * a0.cos() - v_eq * a0.sin()) * m_orb_r;
                         let p1 = center + (u_eq * a1.cos() - v_eq * a1.sin()) * m_orb_r;
-                        push_seg(&mut self.overlay_segments, p0, p1, moon_col);
+                        // Feather projected guides near the disk, including
+                        // the front arc. Keep the moon itself fully visible.
+                        let rel = 0.5 * (p0 + p1) - center;
+                        let sep = rel.cross(axis).length() / disp_rad.max(1e-6);
+                        let fade = ((sep - 1.0) / 0.65).clamp(0., 1.);
+                        let depth = 0.86 + 0.14 * rel.normalize_or_zero().dot(axis);
+                        let alpha = 0.078 * moon_vis * depth * fade * fade * (3. - 2. * fade);
+                        push_seg(
+                            &mut self.overlay_segments,
+                            p0,
+                            p1,
+                            Vec4::new(0.49, 0.68, 0.94, alpha),
+                        );
                     }
                 }
             }
