@@ -250,7 +250,7 @@ pub struct Renderer {
     planet_upload: Vec<GpuPlanet>,
     overlay_segments: Vec<OverlaySegment>,
     frame_index: u32,
-    elapsed_sec: f32,
+    elapsed_sec: f64,
     ejecta_cursor: u32,
     compute_dirty: bool,
     last_focused_body_id: Option<u32>,
@@ -1049,7 +1049,7 @@ impl Renderer {
         if !paused {
             // Sync volumetric nebula shear & circumplanetary sub-disks directly to the orbital clock
             // so gas filaments and planets co-rotate identically at 0.05x, 0.30x, and 10x!
-            self.elapsed_sec += dt_orb_code / (2.6 * TAU);
+            self.elapsed_sec += f64::from(dt_orb_code) / (2.6 * std::f64::consts::TAU);
         }
 
         // 1. Gather top massive bodies for GPU gravity & hoisted spiral wakes (zero heap allocs!)
@@ -1379,7 +1379,7 @@ impl Renderer {
             camera_up: [up.x, up.y, up.z, nebula_steps],
             camera_forward: [forward.x, forward.y, forward.z, compact_flag],
             time_and_disk: [
-                self.elapsed_sec,
+                self.elapsed_sec as f32,
                 sim.age_myr as f32,
                 sim.gas_fraction as f32,
                 sim.snow_line as f32,
@@ -1440,7 +1440,7 @@ impl Renderer {
                     thermal_spin: [
                         st_temp as f32,
                         0.0,
-                        self.elapsed_sec * (0.20 + 0.04 * si as f32),
+                        self.elapsed_sec as f32 * (0.20 + 0.04 * si as f32),
                         0.0,
                     ],
                     props: [9.0, st_seed, 0.0, is_outer],
@@ -1474,7 +1474,7 @@ impl Renderer {
                     thermal_spin: [
                         sim.flyby_star.temp_k as f32,
                         0.0,
-                        self.elapsed_sec * 0.25,
+                        self.elapsed_sec as f32 * 0.25,
                         0.0,
                     ],
                     props: [9.0, 0.73, 0.0, 1.0],
@@ -1510,13 +1510,13 @@ impl Renderer {
             let has_any_ring = encoded_ring.abs() > 0.05;
             let is_selected = sim.selected_body_id == Some(b.id);
             let is_focus_blended = blend_focus_id == Some(b.id);
-            let disp_rad = b.display_radius_for_view(
+            let disp_rad = camera.body_radius(
+                b,
                 star_vis_rad_f64,
                 has_any_ring,
                 free_zoom_scale,
                 visual.scale_mode,
                 is_focus_blended,
-                camera.scale_blend as f64,
             ) as f32;
             let selected = if is_selected { 1.0 } else { 0.0 };
             let host_slot = self.planet_scratch.len();
@@ -2002,13 +2002,13 @@ impl Renderer {
             let free_zoom_scale = adaptive_zoom_scale(eye_dist);
             let star_vis_rad_f64 = sim.star_visual_radius_for_mode(eye_dist, visual.scale_mode);
             let has_r = b.has_visible_rings(sim);
-            let disp_rad = b.display_radius_for_view(
+            let disp_rad = camera.body_radius(
+                b,
                 star_vis_rad_f64,
                 has_r,
                 free_zoom_scale,
                 visual.scale_mode,
                 true,
-                camera.scale_blend as f64,
             ) as f32;
             let ring_mult = if has_r { 3.15 } else { 2.15 };
             let r_ret = (disp_rad * ring_mult).max(0.025);

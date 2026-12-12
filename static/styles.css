@@ -1015,7 +1015,7 @@ body.encounter-active #status-toast {
   --slider-direction: to right;
   --attr-min: 0;
   --attr-max: 100;
-  --control-value: 34;
+  --control-value: 66.5;
   --slider-progress: calc(
     progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%
   );
@@ -1097,8 +1097,23 @@ body.encounter-active #status-toast {
   border-radius: 6px;
 }
 
+/* Keep the thumb under the pointer as the multiplier gains digits. */
+#speed-readout,
 .clock-speed-readout {
-  min-width: 4.6ch;
+  width: 10ch;
+}
+
+@media (max-width: 370px) {
+  .control:has(#speed-slider) {
+    gap: 5px;
+  }
+
+  .control label[for="speed-slider"] {
+    width: auto;
+  }
+}
+
+.clock-speed-readout {
   font-size: 11.5px;
   color: var(--ink-strong);
 }

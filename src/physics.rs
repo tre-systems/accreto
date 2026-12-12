@@ -910,7 +910,7 @@ pub struct SystemTelemetry {
 // A disk tick is 1,850 years of growth and 0.026 years of orbital motion.
 // Subdivide it according to the orbits at its start, never the display frame rate.
 const TICK_SEC: f64 = 0.01;
-const ORBIT_YR_PER_SEC: f64 = 2.6;
+pub(crate) const ORBIT_YR_PER_SEC: f64 = 2.6;
 pub const MYR_PER_SEC: f64 = 0.185;
 
 /// Instantaneous two-body guide in a translating frame. Never integrated.
@@ -1901,6 +1901,7 @@ impl Simulation {
         let r = pos.length().max(1e-9);
         let mut mass = self.host_mass_solar();
         let mut focus = DVec3::ZERO;
+        let mut start_focus = DVec3::ZERO;
         let mut velocity = DVec3::ZERO;
         for inner in &self.bodies {
             if !inner.alive || inner.id == body.id || inner.is_rogue || !inner.resolved_orbit {
@@ -1915,14 +1916,30 @@ impl Simulation {
             let weight = inner.total_mass_solar() * t * t * (3. - 2. * t);
             mass += weight;
             focus += p * weight;
+            start_focus += inner.pos * weight;
             velocity += (inner.vel + inner.acc * dt) * weight;
         }
         focus /= mass;
+        let mu = mass + body.total_mass_solar();
+        let relative_pos = pos - focus;
+        let mut relative_vel = body.vel + body.acc * dt - velocity / mass;
+        if dt > 0. {
+            // The fractional drift uses start-of-step acceleration. A velocity
+            // extrapolated with that same acceleration alone jumps at the next
+            // Verlet kick. Approximate the change in the guide's central field
+            // without a second N-body solve or writing back to the integrator.
+            let gravity = |p: DVec3| {
+                let r2 = p.length_squared() + 1e-8;
+                p * (-mu / (r2 * r2.sqrt()))
+            };
+            let start = body.pos - start_focus / mass;
+            relative_vel += (gravity(relative_pos) - gravity(start)) * (0.5 * dt);
+        }
         OrbitGuide {
             focus,
-            relative_pos: pos - focus,
-            relative_vel: body.vel + body.acc * dt - velocity / mass,
-            mu: mass + body.total_mass_solar(),
+            relative_pos,
+            relative_vel,
+            mu,
         }
     }
 
@@ -4516,6 +4533,25 @@ mod tests {
             ..
         } = Simulation::contact(10. * DVec3::X, v, 1., 2.);
         assert!(sampled && b < 1.);
+    }
+
+    #[test]
+    fn fractional_trail_meets_the_next_verlet_velocity_on_a_tight_orbit() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::CompactSuperEarths));
+        sim.bodies.truncate(1);
+        sim.gas_fraction = 0.;
+        let mu = sim.host_mass_solar() + sim.bodies[0].total_mass_solar();
+        let r = 0.04;
+        let speed = (mu / r).sqrt();
+        sim.bodies[0].pos = DVec3::X * r;
+        sim.bodies[0].vel = -DVec3::Z * speed;
+        sim.compute_accelerations();
+        let h = (2. * PI / 36.) * r / speed;
+        let guide = sim.orbit_guide(&sim.bodies[0], h);
+        sim.verlet_substep(h, 0.);
+        let next = sim.orbit_guide(&sim.bodies[0], 0.);
+        assert!(guide.relative_pos.distance(next.relative_pos) < 1e-12);
+        assert!(guide.relative_vel.distance(next.relative_vel) < speed * 1e-8);
     }
 
     #[test]

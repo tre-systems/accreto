@@ -54,7 +54,24 @@ def check(browser, base):
         )
     )
     assert not element("error-banner").is_displayed(), element("error-banner").text
-    element("clock-speed-slider").send_keys(Keys.END)
+
+    def check_speed():
+        clock = element("clock-speed-slider")
+        drawer = element("speed-slider")
+        assert clock.get_property("value") == drawer.get_property("value")
+        label = clock.get_attribute("aria-valuetext")
+        assert label == drawer.get_attribute("aria-valuetext")
+        assert label == element("clock-speed-readout").text
+        return float(label.removesuffix("×"))
+
+    assert check_speed() == 0.3
+    clock = element("clock-speed-slider")
+    clock.send_keys(Keys.HOME)
+    assert check_speed() == 0.00001
+    clock.send_keys(Keys.ARROW_RIGHT)
+    assert check_speed() > 0.00001
+    clock.send_keys(Keys.END)
+    assert check_speed() == 10
     wait.until(lambda _: float(element("stamp-age").text.split()[0]) >= 1.0)
     click("clock-play-btn")
     click("controls-toggle")
@@ -92,6 +109,12 @@ def check(browser, base):
     name = element("lineup-live").get_attribute("textContent").split(",")[0]
     strip.send_keys(Keys.ENTER)
     wait.until(lambda _: element("insp-name").text == name)
+    calm = check_speed()
+    clock.send_keys(Keys.END)
+    assert calm < check_speed() < 10
+    track_width = clock.rect["width"]
+    clock.send_keys(Keys.HOME)
+    assert check_speed() == 0.00001 and clock.rect["width"] == track_width
     click("insp-expand")
     browser.find_element(By.CSS_SELECTOR, "#formation-history summary").click()
     wait.until(lambda _: element("history-step").is_displayed())
@@ -111,7 +134,8 @@ def check(browser, base):
     assert "NaN" not in element("inspector-card").text
     key(Keys.ESCAPE)
     wait.until(lambda _: not element("inspector-card").is_displayed())
-    print("Responsive layout, keyboard selection, history and thermal balance passed")
+    assert check_speed() == 10
+    print("Speed controls, follow and release, layout, history and thermal balance passed")
 
     viewport(1200, 810)
     element("clock-speed-slider").send_keys(Keys.HOME)

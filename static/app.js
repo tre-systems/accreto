@@ -1,7 +1,7 @@
 // Accreto — Browser bootstrap, pointer-reveal minimalist HUD, and WebGPU/WASM wiring.
 import init, { AccretoApp } from './pkg/accreto.js';
 
-const SPEED_MIN = 0.05;
+const SPEED_MIN = 0.00001;
 const SPEED_MAX = 10.0;
 const DEFAULT_SPEED = 0.3;
 const IDLE_MS_DESKTOP = 2800;
@@ -29,7 +29,7 @@ const INFO = {
   'scenario-select':
     'Initial protoplanetary disk and host star parameters. Every scenario runs the exact same emergent physics — switching it reseeds the nebula.',
   'speed-slider':
-    'Simulation speed multiplier (0.05×–10×, default 0.30×). At 0.30×, planets glide smoothly at ~0.8 yr/s (~1.3 s per Earth orbit) while the disk evolves calmly (~0.055 Myr/s). Slow below 0.18× (or pause) to inspect 3D orbiting moons.',
+    'Logarithmic speed, 0.00001× to 10×. At the 0.30× default, one Earth orbit takes about 1.3 seconds. Slow below 0.18× or pause to see moons.',
   'autopilot-toggle':
     'The camera circles at a steady angle while the simulation runs. Pause to hold the view, or drag, pinch or scroll to take control.',
   'view-select':
@@ -99,24 +99,27 @@ function roundPercentagesTo100(values) {
   return floors;
 }
 
-function sliderToSpeed(val) {
-  const t = Number(val) / 100;
-  return SPEED_MIN * Math.pow(SPEED_MAX / SPEED_MIN, t);
+// Reserve a third of the track for very slow inspection. Above 0.01×
+// each 22 points spans a decade, with 0.10× at 56 and 1× at 78.
+function speedPosition(speed) {
+  const exponent = Math.log10(Math.max(SPEED_MIN, Math.min(SPEED_MAX, speed)));
+  return exponent < -2 ? (exponent + 5) * 34 / 3 : 78 + exponent * 22;
 }
 
-function speedToSlider(speed) {
-  const clamped = Math.max(SPEED_MIN, Math.min(SPEED_MAX, speed));
-  const raw = (Math.log(clamped / SPEED_MIN) / Math.log(SPEED_MAX / SPEED_MIN)) * 100;
-  return Math.round(raw * 2) / 2;
+function sliderToSpeed(val, limit = SPEED_MAX) {
+  const x = Number(val) * speedPosition(limit) / 100;
+  const exponent = x < 34 ? -5 + x * 3 / 34 : (x - 78) / 22;
+  return Number(val) === 100 ? limit : Math.min(limit, Number((10 ** exponent).toPrecision(3)));
+}
+
+function speedToSlider(speed, limit = SPEED_MAX) {
+  return Math.round(200 * speedPosition(speed) / speedPosition(limit)) / 2;
 }
 
 function formatSpeed(spd) {
-  if (spd < 0.001) return `${spd.toFixed(5)}×`;
-  if (spd < 0.01) return `${spd.toFixed(4)}×`;
-  if (spd < 0.05) return `${spd.toFixed(3)}×`;
-  if (spd < 1) return `${spd.toFixed(2)}×`;
-  if (spd < 10) return `${spd.toFixed(1)}×`;
-  return `${Math.round(spd)}×`;
+  const value = Number(spd.toPrecision(3));
+  if (value >= 0.1 && value < 1) return `${value.toFixed(3).replace(/0$/, '')}×`;
+  return `${value}×`;
 }
 
 function formatAge(myr) {
@@ -3897,9 +3900,7 @@ async function boot() {
     const savePosterBtn = document.getElementById('save-poster-btn');
     const inspMoons3dBtn = document.getElementById('insp-moons-3d-btn');
     const inspHintEl = document.getElementById('insp-hint');
-    if (inspHintEl && isCoarsePointer()) {
-      inspHintEl.textContent = 'Following · Tap ✕ to release';
-    }
+    const releaseHint = isCoarsePointer() ? 'Tap ✕ to release' : 'Esc to release';
 
     const epochStamp = document.getElementById('epoch-stamp');
     const chartCard = document.getElementById('chart-card');
@@ -3923,31 +3924,29 @@ async function boot() {
     const infoCtrl = setupInfoButtons(panelCtrl);
 
     let savedSpeedBeforeMoons = null;
-    let savedSpeedBeforeFollow = null;
+    let follow = null;
     let setSpeedUi = () => {};
 
     const applyCalmFollowSpeed = (bodyId) => {
-      if (halted || !app || !bodyId) return;
-      const baseSpd = savedSpeedBeforeFollow ?? app.speed();
-      const calmSpd = app.follow_calm_speed(bodyId);
-      if (calmSpd < baseSpd * 0.92) {
-        if (savedSpeedBeforeFollow === null) {
-          savedSpeedBeforeFollow = baseSpd;
-        }
-        setSpeedUi(calmSpd);
-      } else if (savedSpeedBeforeFollow !== null) {
-        const prev = savedSpeedBeforeFollow;
-        savedSpeedBeforeFollow = null;
-        setSpeedUi(prev);
-      }
+      if (halted || !app || !bodyId || follow?.id === bodyId) return;
+      const systemSpeed = follow?.systemSpeed ?? app.speed();
+      const calm = app.follow_calm_speed(bodyId);
+      // Keep the whole track usable. A bound orbit starts at up to 22.5°/s
+      // and can be sped up to 180°/s at periapsis while being inspected.
+      const limit = Math.min(SPEED_MAX, 8 * calm);
+      follow = { id: bodyId, systemSpeed, limit };
+      savedSpeedBeforeMoons = null;
+      setSpeedUi(Math.min(systemSpeed, calm));
+      const range = limit < SPEED_MAX ? ` · max ${formatSpeed(limit)}` : '';
+      inspHintEl.textContent = `Following${range} · ${releaseHint}`;
     };
 
     const restoreFollowSpeed = () => {
-      if (savedSpeedBeforeFollow !== null) {
-        const prev = savedSpeedBeforeFollow;
-        savedSpeedBeforeFollow = null;
-        setSpeedUi(prev);
-      }
+      if (!follow) return;
+      const { systemSpeed } = follow;
+      follow = null;
+      savedSpeedBeforeMoons = null;
+      setSpeedUi(systemSpeed);
     };
 
     const focusBodyById = (bodyId) => {
@@ -4169,8 +4168,10 @@ async function boot() {
       clockSpeedSlider.style.setProperty('--control-value', String(rawVal));
     };
     setSpeedUi = (spd) => {
+      const limit = follow?.limit ?? SPEED_MAX;
+      spd = Math.min(spd, limit);
       app.set_speed(spd);
-      const raw = String(speedToSlider(spd));
+      const raw = String(speedToSlider(spd, limit));
       const formatted = formatSpeed(spd);
       speedSlider.value = raw;
       setSliderText(speedSlider, speedReadout, formatted);
@@ -4277,11 +4278,14 @@ async function boot() {
     clockPlayBtn?.addEventListener('click', togglePlayback);
 
     const onSpeedInput = (sourceSlider) => {
+      const spd = sliderToSpeed(sourceSlider.value, follow?.limit);
+      // Both readouts update immediately. Only the moon controls need a
+      // fresh snapshot during a drag, when their action changes.
+      if (savedSpeedBeforeMoons !== null || (follow && (app.speed() < 0.18) !== (spd < 0.18))) {
+        markTelemetryDirty();
+      }
       savedSpeedBeforeMoons = null;
-      savedSpeedBeforeFollow = null;
-      const spd = sliderToSpeed(sourceSlider.value);
       setSpeedUi(spd);
-      markTelemetryDirty();
     };
     speedSlider.addEventListener('input', () => onSpeedInput(speedSlider));
     clockSpeedSlider?.addEventListener('input', () => onSpeedInput(clockSpeedSlider));
@@ -4295,10 +4299,9 @@ async function boot() {
         setSpeedUi(0.1);
         markTelemetryDirty();
         toast('Slowed to 0.10× for 3D moons');
-      } else if (savedSpeedBeforeMoons !== null || savedSpeedBeforeFollow !== null) {
-        const prev = savedSpeedBeforeMoons ?? savedSpeedBeforeFollow;
+      } else if (savedSpeedBeforeMoons !== null) {
+        const prev = savedSpeedBeforeMoons;
         savedSpeedBeforeMoons = null;
-        savedSpeedBeforeFollow = null;
         setSpeedUi(prev);
         markTelemetryDirty();
         toast(`Speed restored to ${formatSpeed(prev)}`);
@@ -4705,12 +4708,10 @@ async function boot() {
         }
       } else if (pointers.size >= 2) {
         const dist = pinchDistance();
-        if (dist !== null && lastPinchDist !== null) {
-          const delta = lastPinchDist - dist;
-          if (Math.abs(delta) > 0.25) {
-            app.zoom_camera(delta * 2.4);
-            syncAutopilotUi();
-          }
+        if (dist > 1 && lastPinchDist > 1) {
+          // Match the change in finger separation, independent of event frequency.
+          app.zoom_camera(Math.log(lastPinchDist / dist) / 0.0012);
+          syncAutopilotUi();
         }
         lastPinchDist = dist;
       }
@@ -5082,6 +5083,7 @@ async function boot() {
         }
         // Subtle continuity feedback if the followed world merged or took a live impact
         if (tel.selection_merger?.[0] === lastInspectedId && tel.selection_merger[1] === sel.id && !inspectorCard.hidden) {
+          applyCalmFollowSpeed(sel.id);
           toast(`Merged into ${sel.label}`);
           triggerEmberFlash(inspImpacts, inspTemp);
         } else if (lastInspectedId === sel.id && sel.impact_count > lastInspectedImpacts) {
@@ -5158,7 +5160,7 @@ async function boot() {
             inspMoonsWrap.hidden = false;
             const slowFor3d = app.is_paused() || app.speed() < 0.18;
             if (inspMoons3dBtn) {
-              const restoreTarget = savedSpeedBeforeMoons ?? savedSpeedBeforeFollow;
+              const restoreTarget = savedSpeedBeforeMoons;
               if (!slowFor3d) {
                 inspMoons3dBtn.hidden = false;
                 inspMoons3dBtn.classList.remove('is-active');

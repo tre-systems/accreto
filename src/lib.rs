@@ -147,8 +147,7 @@ impl AccretoApp {
             .and_then(|id| self.sim.body_by_id(id));
         let (followed_pos, min_cam_dist) = if let Some(b) = followed {
             let has_r = b.has_visible_rings(&self.sim);
-            // Lock camera min_distance to the target close-up radius (focus_blend = 1.0) so there is
-            // zero zoom-floor oscillation while the sphere smoothly glides into inspection scale.
+            // The zoom floor and the drawn planet must use the same close-up size.
             let disp_r = b.display_radius_for_view(
                 star_r_f64,
                 has_r,
@@ -156,7 +155,8 @@ impl AccretoApp {
                 self.visual.scale_mode,
                 true,
                 1.0,
-            ) as f32;
+            );
+            let disp_r = self.camera.update_inspection_radius(b.id, disp_r, dt) as f32;
             let min_d = if has_r {
                 (disp_r * 5.6).clamp(0.055, 2.2)
             } else {
@@ -255,13 +255,13 @@ impl AccretoApp {
                 .sim
                 .star_visual_radius_for_mode(eye_dist, self.visual.scale_mode);
             let has_r = b.has_visible_rings(&self.sim);
-            let disp_r = b.display_radius_for_view(
+            let disp_r = self.camera.body_radius(
+                b,
                 star_r,
                 has_r,
                 adaptive_zoom_scale(eye_dist),
                 self.visual.scale_mode,
                 true,
-                1.0,
             );
             let phys_r = b.physical_radius_au().max(1e-6);
             snap.selected_visual_scale = Some((disp_r / phys_r).max(1.0));
@@ -663,19 +663,19 @@ impl AccretoApp {
     /// Inspection speed targeting at most 22.5 degrees per second on a bound orbit.
     pub fn follow_calm_speed(&self, id: u32) -> f64 {
         let Some(b) = self.sim.body_by_id(id) else {
-            return self.speed_mult;
+            return 16.;
         };
-        if b.is_rogue || b.eccentricity >= 0.92 {
-            return self.speed_mult;
+        if b.is_rogue || !b.resolved_orbit {
+            return 16.;
         }
-        let a = b.semi_major_axis_au.max(0.015);
+        let a = b.semi_major_axis_au;
         let m_host = self.sim.host_mass_solar().max(0.08);
         let period_yr = (a.powi(3) / m_host).sqrt();
         // Bound angular speed at periapsis, where a short-period or
         // eccentric orbit moves fastest across the background.
         let e = b.eccentricity.clamp(0.0, 0.92);
         let periapsis_factor = ((1.0 - e).powi(3) / (1.0 + e)).sqrt();
-        (period_yr * periapsis_factor / (2.6 * 16.0)).clamp(0.00001, 16.0)
+        (period_yr * periapsis_factor / (physics::ORBIT_YR_PER_SEC * 16.0)).clamp(0.00001, 16.0)
     }
 
     pub fn select_body(&mut self, id: u32) {

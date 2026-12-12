@@ -148,8 +148,9 @@
           Resolving every orbit over that span would be too slow for interactive use.
         </p>
         <p>
-          Accreto separates orbital motion from secular disk evolution using two coupled clocks that
-          both scale with the playback speed slider (default 0.30×, range 0.05× to 10×):
+          Accreto separates orbital motion from disk evolution using two coupled clocks.
+          The logarithmic slider controls both, from 0.00001× to 10× in the system view.
+          The default is 0.30×.
         </p>
         <ul>
           <li>
@@ -180,6 +181,15 @@
           sequence independent of the display. The renderer interpolates motion between steps.
           Both clocks slow together if a frame needs more than 240 steps. Select the clock in
           the simulator to compare disk age with the much shorter orbital time.
+        </p>
+        <p>
+          <strong>Following a planet.</strong> A close-in planet can circle the star
+          between two frames, making the view appear to spin backwards. When you select
+          a bound planet, the camera estimates its angular speed at closest approach.
+          Playback starts at up to 22.5° per second and the slider lets you reach up to
+          180° per second, subject to the system speed range. These estimates use the
+          orbit at selection. Both clocks slow together. Releasing the planet restores
+          the system speed.
         </p>
         <div class="note key">
           <span class="tag">Numerical verification</span>

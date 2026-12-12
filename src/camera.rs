@@ -1,7 +1,7 @@
 //! Smooth 3D orbital observatory camera with Galacto-style serene Autopilot drift,
 //! planet follow-cam, preset viewpoints, and exact screen-ray picking.
 
-use crate::physics::Simulation;
+use crate::physics::{Body, Simulation};
 use crate::units::{PlanetScaleMode, adaptive_zoom_scale};
 use glam::{DVec3, Mat4, Vec2, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -37,6 +37,16 @@ impl CameraPreset {
     }
 }
 
+/// Exact critically damped response for a stationary goal over one frame.
+/// Input events change the goal without introducing a jump in velocity.
+fn damp(value: &mut f32, velocity: &mut f64, goal: f32, rate: f64, dt: f64) {
+    let decay = (-rate * dt).exp();
+    let offset = f64::from(*value) - f64::from(goal);
+    let slope = *velocity + rate * offset;
+    *value = (f64::from(goal) + (offset + slope * dt) * decay) as f32;
+    *velocity = (*velocity - rate * slope * dt) * decay;
+}
+
 pub struct Camera {
     pub yaw: f32,
     pub pitch: f32,
@@ -47,6 +57,10 @@ pub struct Camera {
     target_yaw: f32,
     target_pitch: f32,
     target_distance: f32,
+    distance_velocity: f64,
+    yaw_velocity: f64,
+    pitch_velocity: f64,
+    inspection_radius: Option<(u32, f64)>,
     /// Exact f64 residual offset from the active focus target (decays straight to 0 so
     /// following fast orbiting planets has zero velocity-lag spiral from frame 0).
     focus_offset: DVec3,
@@ -73,6 +87,10 @@ impl Camera {
             target_yaw: 0.58,
             target_pitch: 0.46,
             target_distance: 29.5,
+            distance_velocity: 0.,
+            yaw_velocity: 0.,
+            pitch_velocity: 0.,
+            inspection_radius: None,
             focus_offset: DVec3::ZERO,
             follow_rel_yaw: None,
             target_follow_rel_yaw: PI + 0.88,
@@ -118,7 +136,9 @@ impl Camera {
         let m_star = (star_mass_solar as f32).clamp(0.10, 2.0);
         let m_scale = m_star.powf(0.65).clamp(0.24, 1.35);
         self.pre_focus_distance = None;
+        self.inspection_radius = None;
         self.focus_offset = self.target;
+        self.yaw_velocity = 0.;
         self.follow_rel_yaw = None;
         self.min_distance = (1.65 * m_star.sqrt()).clamp(0.45, 2.2);
         match preset {
@@ -170,8 +190,54 @@ impl Camera {
 
     pub fn zoom(&mut self, wheel_delta: f32) {
         self.auto_orbit = false;
-        let factor = (1.0 + wheel_delta * 0.0012).clamp(0.72, 1.38);
+        // Wheel deltas add in log distance. Splitting an event, or reversing
+        // a trackpad gesture, should give the same framing away from the stops.
+        let factor = (wheel_delta * 0.0012).exp();
         self.target_distance = (self.target_distance * factor).clamp(self.min_distance, 115.0);
+    }
+
+    /// A close planet can fill hundreds of pixels. A small change in the
+    /// periapsis clearance at a disk tick would resize it in a single frame.
+    /// Smooth only its illustrative radius, keeping the physical state intact.
+    pub(crate) fn update_inspection_radius(&mut self, id: u32, radius: f64, dt: f64) -> f64 {
+        let mut shown = radius;
+        if let Some((prev_id, prev)) = self.inspection_radius
+            && id == prev_id
+        {
+            let k = -(-dt / 0.32).exp_m1();
+            // Stay close to the current clearance through mergers and scale changes.
+            shown = (prev + (radius - prev) * k).clamp(radius * 0.96, radius * 1.04);
+        }
+        self.inspection_radius = Some((id, shown));
+        shown
+    }
+
+    pub(crate) fn body_radius(
+        &self,
+        b: &Body,
+        star_radius: f64,
+        rings: bool,
+        free_scale: f64,
+        mode: PlanetScaleMode,
+        focused: bool,
+    ) -> f64 {
+        let base = b.display_radius_for_view(
+            star_radius,
+            rings,
+            free_scale,
+            mode,
+            focused,
+            self.scale_blend as f64,
+        );
+        if focused
+            && let Some((id, shown)) = self.inspection_radius
+            && id == b.id
+        {
+            // The ordinary free-view scale already eases in during a focus change.
+            let t = self.scale_blend as f64;
+            return (base + (shown - base) * t * t).max(b.physical_radius_au());
+        }
+        base
     }
 
     pub fn focus_body(
@@ -188,6 +254,10 @@ impl Camera {
         }
         // Offset-decay lock: camera moves 1:1 with planet velocity from frame 0 while gliding straight to center!
         self.focus_offset = self.target - body_pos;
+        if !same_body {
+            self.yaw_velocity = 0.;
+            self.inspection_radius = None;
+        }
         let min_d = if has_rings {
             (body_vis_radius * 5.6).clamp(0.055, 2.2)
         } else {
@@ -211,7 +281,7 @@ impl Camera {
         // Star-locked co-orbiting yaw keeps sunlight on the open right-3/4 hemisphere (clear of the
         // bottom-left inspector card!) and prevents rapid day/night/star-eclipse strobing.
         let r_xz2 = body_pos.x * body_pos.x + body_pos.z * body_pos.z;
-        if is_bound_orbit && r_xz2 > 1.0e-4 {
+        if is_bound_orbit && r_xz2 > 1.0e-12 {
             // Re-selecting a body keeps the existing unwrapped angle. Wrapping
             // only the current yaw can put its goal a full turn away.
             if !same_body || self.follow_rel_yaw.is_none() {
@@ -232,7 +302,9 @@ impl Camera {
     }
 
     pub fn clear_focus(&mut self) {
+        self.inspection_radius = None;
         self.focus_offset = self.target;
+        self.yaw_velocity = 0.;
         self.follow_rel_yaw = None;
         self.target_yaw = self.yaw;
         if let Some(prev) = self.pre_focus_distance.take() {
@@ -280,9 +352,21 @@ impl Camera {
 
         self.target_distance = self.target_distance.clamp(self.min_distance, 115.0);
 
-        let k = 1.0 - (-dt_sec * 8.5).exp();
-        self.pitch += (self.target_pitch - self.pitch) * k;
-        self.distance += (self.target_distance - self.distance) * k;
+        let dt = f64::from(dt_sec);
+        damp(
+            &mut self.pitch,
+            &mut self.pitch_velocity,
+            self.target_pitch,
+            15.,
+            dt,
+        );
+        damp(
+            &mut self.distance,
+            &mut self.distance_velocity,
+            self.target_distance,
+            13.,
+            dt,
+        );
         let scale_goal = if is_following { 1.0_f32 } else { 0.0_f32 };
         let scale_k = 1.0 - (-dt_sec * 7.5).exp();
         self.scale_blend =
@@ -299,9 +383,16 @@ impl Camera {
 
             let r_xz2 = pos.x * pos.x + pos.z * pos.z;
             if let Some(mut rel) = self.follow_rel_yaw
-                && r_xz2 > 1.0e-4
+                && r_xz2 > 1.0e-12
             {
-                rel += (self.target_follow_rel_yaw - rel) * k;
+                // Ease the inspection angle alone. The orbit itself stays in phase.
+                damp(
+                    &mut rel,
+                    &mut self.yaw_velocity,
+                    self.target_follow_rel_yaw,
+                    11.,
+                    dt,
+                );
                 if rel > PI * 4.0 {
                     rel -= PI * 4.0;
                     self.target_follow_rel_yaw -= PI * 4.0;
@@ -314,9 +405,16 @@ impl Camera {
                 self.yaw = theta + rel;
                 self.target_yaw = theta + self.target_follow_rel_yaw;
             } else {
-                self.yaw += (self.target_yaw - self.yaw) * k;
+                damp(
+                    &mut self.yaw,
+                    &mut self.yaw_velocity,
+                    self.target_yaw,
+                    15.,
+                    dt,
+                );
             }
         } else {
+            self.inspection_radius = None;
             self.follow_rel_yaw = None;
             let decay = (-(dt_sec as f64) * 9.0).exp();
             self.focus_offset *= decay;
@@ -324,7 +422,13 @@ impl Camera {
                 self.focus_offset = DVec3::ZERO;
             }
             self.target = self.focus_offset;
-            self.yaw += (self.target_yaw - self.yaw) * k;
+            damp(
+                &mut self.yaw,
+                &mut self.yaw_velocity,
+                self.target_yaw,
+                15.,
+                dt,
+            );
         }
 
         if self.follow_rel_yaw.is_none() {
@@ -435,14 +539,8 @@ impl Camera {
 
             let has_r = b.has_visible_rings(sim);
             let is_focused = sim.selected_body_id == Some(b.id);
-            let vis_r = b.display_radius_for_view(
-                star_vis_rad,
-                has_r,
-                free_scale,
-                scale_mode,
-                is_focused,
-                self.scale_blend as f64,
-            ) as f32;
+            let vis_r =
+                self.body_radius(b, star_vis_rad, has_r, free_scale, scale_mode, is_focused) as f32;
             let proj_r = (vis_r / clip.w) * 1.65;
             let hit_r = proj_r.max(0.044);
 
@@ -562,6 +660,39 @@ mod tests {
         cam.set_auto_orbit(true);
         cam.orbit(10.0, -5.0);
         assert!(!cam.is_auto_orbit());
+    }
+
+    #[test]
+    fn zoom_is_reversible_and_independent_of_input_and_refresh_rate() {
+        let mut trackpad = Camera::new(1.5);
+        let mut wheel = Camera::new(1.5);
+        let start = wheel.distance;
+        for _ in 0..12 {
+            trackpad.zoom(-10.);
+        }
+        wheel.zoom(-120.);
+        for _ in 0..12 {
+            wheel.update(1. / 30., None, false);
+            for _ in 0..4 {
+                trackpad.update(1. / 120., None, false);
+            }
+            assert!((wheel.distance - trackpad.distance).abs() < 0.0001);
+            assert!(wheel.distance >= wheel.target_distance);
+        }
+        wheel.zoom(120.);
+        wheel.update(2., None, false);
+        assert!((wheel.distance - start).abs() < 1e-5);
+    }
+
+    #[test]
+    fn close_up_scale_eases_disk_ticks_and_resets_on_switch() {
+        let mut cam = Camera::new(1.5);
+        assert_eq!(cam.update_inspection_radius(10, 0.01, 0.02), 0.01);
+        let shown = cam.update_inspection_radius(10, 0.0102, 0.02);
+        assert!(shown > 0.01 && shown < 0.01002);
+        assert_eq!(cam.update_inspection_radius(11, 0.0102, 0.02), 0.0102);
+        cam.clear_focus();
+        assert_eq!(cam.update_inspection_radius(11, 0.01, 0.02), 0.01);
     }
 
     #[test]
