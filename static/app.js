@@ -1,6 +1,45 @@
 // Accreto — Browser bootstrap, pointer-reveal minimalist HUD, and WebGPU/WASM wiring.
 import init, { AccretoApp } from './pkg/accreto.js';
 
+// Only an opt-out preference persists; no identifiers or simulation values.
+const counts = document.getElementById('usage-counts');
+const preference = 'accreto:counts';
+function syncCounts() {
+  try {
+    counts.disabled = navigator.doNotTrack === '1' || Boolean(navigator.globalPrivacyControl);
+    counts.checked = !counts.disabled && localStorage.getItem(preference) !== 'off';
+  } catch {
+    counts.checked = false;
+    counts.disabled = true;
+  }
+}
+syncCounts();
+window.addEventListener('storage', syncCounts);
+window.addEventListener('pageshow', syncCounts);
+counts.addEventListener('change', () => {
+  try {
+    localStorage.setItem(preference, counts.checked ? 'on' : 'off');
+  } catch {
+    counts.checked = false;
+    counts.disabled = true;
+  }
+});
+
+function countAction(action) {
+  if (!counts.checked || navigator.webdriver || location.hostname !== 'accreto.tre.systems') return;
+  void fetch('/api/usage', {
+    method: 'POST', credentials: 'omit', referrerPolicy: 'origin', redirect: 'error',
+    headers: { 'X-Simulation-Action': action },
+  }).catch(() => {});
+}
+
+let firstFrame = true;
+function countLaunch() {
+  firstFrame = false;
+  // Leave time to opt out before counting a successful launch.
+  if (counts.checked) setTimeout(() => countAction('simulation_started'), 8000);
+}
+
 const SPEED_MIN = 0.00001;
 const SPEED_MAX = 10.0;
 const DEFAULT_SPEED = 0.3;
@@ -3248,6 +3287,7 @@ function createSystemLab(app, actions, signal) {
     actions.release();
     const config = app.run_comparison(z);
     if (!config) return;
+    countAction('comparison_started');
     actions.replay(config, reference.tel.scenario);
     intervention = false;
     trial = { speed: app.speed() };
@@ -3935,6 +3975,7 @@ async function boot() {
       // and can be sped up to 180°/s at periapsis while being inspected.
       const limit = Math.min(SPEED_MAX, 8 * calm);
       follow = { id: bodyId, systemSpeed, limit };
+      countAction('planet_followed');
       savedSpeedBeforeMoons = null;
       setSpeedUi(Math.min(systemSpeed, calm));
       const range = limit < SPEED_MAX ? ` · max ${formatSpeed(limit)}` : '';
@@ -4187,6 +4228,7 @@ async function boot() {
       const seed = String(crypto.getRandomValues(new Uint32Array(1))[0]);
       restoreFollowSpeed();
       const config = app.load_scenario_with_seed('discovery', seed);
+      countAction('disk_drawn');
       lab.reset();
       scenarioSelect.value = 'discovery';
       captureScenarioBase(config);
@@ -4223,6 +4265,7 @@ async function boot() {
         }
         restoreFollowSpeed();
         const cfgJson = app.set_scenario(scenarioSelect.value);
+        countAction('preset_selected');
         lab.reset();
         captureScenarioBase(cfgJson);
         syncConfigSliders(cfgJson);
@@ -4254,6 +4297,7 @@ async function boot() {
       restoreFollowSpeed();
       const cfgJson = app.apply_config_keep_seed();
       lab.reset();
+      countAction('parameters_changed');
       syncConfigSliders(cfgJson);
       syncAutopilotUi();
       markTelemetryDirty();
@@ -5252,6 +5296,7 @@ async function boot() {
           return;
         }
         app.frame(dtSec);
+        if (firstFrame) countLaunch();
         lab.afterFrame();
       } catch (err) {
         console.error('Accreto frame error:', err);

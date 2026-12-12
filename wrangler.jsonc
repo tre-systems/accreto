@@ -1,5 +1,7 @@
 {
   "name": "accreto",
+  "main": "worker.js",
+  "analytics_engine_datasets": [{ "binding": "APP_USAGE", "dataset": "app_usage" }],
   "compatibility_date": "2026-12-08",
   "workers_dev": false,
   "preview_urls": false,
@@ -10,6 +12,7 @@
     }
   },
   "assets": {
+    "binding": "ASSETS",
     "directory": "./dist",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page"

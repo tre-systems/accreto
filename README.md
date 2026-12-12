@@ -1,5 +1,12 @@
 # Accreto
 
+**Anonymous action counts** in Controls lets you turn off feature statistics for this browser.
+On the production site, a launch counts eight seconds after the first successful frame.
+Disk draws, preset changes, applied settings, comparisons and planet follows count separately.
+The same-origin endpoint accepts only fixed action names for the private Antenna dashboard,
+not identifiers, seeds or settings. Counts default on unless opted out or blocked by browser
+privacy preferences. Run `node --test scripts/usage.test.mjs` to check the endpoint.
+
 [![CI](https://github.com/tre-systems/accreto/actions/workflows/ci.yml/badge.svg)](https://github.com/tre-systems/accreto/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
