@@ -17,7 +17,7 @@ Accreto explores how the supply of solids, the lifetime of a gas disk and encoun
 
 Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&z=0.50) with [1.5 times solar metallicity](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&z=1.50). Both use the same seed. Which disk builds a core large enough to capture gas first?
 
-- Press **D** or open **Discover** in the controls. Follow the largest planet, the one with the largest orbital shift or the highest volatile fraction. **Draw a new disk** starts a single-star system from the [fitted population](https://accreto.tre.systems/physics#calibration). **Share Seed** preserves the draw.
+- Press **D** or open **Discover** in the controls. Follow the largest planet, the one with the largest orbital shift or the highest volatile fraction. **Draw a new disk** starts a single-star system from the [Discovery population](https://accreto.tre.systems/physics#calibration). **Share Seed** preserves the draw.
 - In **Compare**, pin the current system. Choose a metallicity and select **Run to age** to compare two systems at the pinned age within one orbital step. **Repeat original** checks reproducibility. The pin lives in this tab until you clear it or reload. Manual encounters are excluded from replays.
 - Select the epoch clock for the current stage, remaining gas, snow line and elapsed orbital time.
 - Select a planet in the bottom lineup, scene or mass plot to follow it. The lineup smooths each semi-major axis and eases crowded planets apart. The inspector gives the current orbital elements, composition, growth history and display scale. Press Esc to release it.
@@ -27,11 +27,12 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 
 ### How to read the model
 
-- **Orbits and growth use two clocks.** Each 1,850-year disk update corresponds to 0.026 years of orbital motion. The engine subdivides that interval with velocity Verlet steps, independent of display refresh. At high speeds the 240-step frame budget can slow both clocks. The model cannot establish long-term orbital stability.
+- **Orbits and growth use two clocks.** Each 1,850-year disk update corresponds to 0.026 years of orbital motion. The engine aims for 36 velocity Verlet steps per innermost orbit and checks for encounters along each drift, independent of display refresh. At high speeds the 240-step frame budget can slow both clocks. The model cannot establish long-term orbital stability.
 - **Solids come from a 128-bin radial disk.** Up to 141 sub-lunar seeds draw mass from nearby bins. Pebble capture, gas accretion, gap formation, migration, impacts and atmospheric escape use simplified prescriptions. The tens of thousands of visible GPU dust tracers carry no additional mass.
 - **The green band is a main-sequence reference.** A young planet in this band can still be hot. The temperature estimate includes disk and growth heating. **Light & heat** lets you try a hypothetical surface with adjustable albedo and a single atmospheric layer. It omits weather, oceans and internal heat.
 - **The pictures use illustrative scales.** Adaptive mode enlarges planets. True Scale uses physical radii in the system view. Close-ups can magnify bodies. Moons follow circular Kepler periods and simplified tidal drift between Roche and Hill boundaries. In 3D, moon distances are compressed and phase advances at 1/1,000 of the orbital clock rate.
-- **Follow a seed.** Select a planet and open **Formation history** to scrub through mass, orbit, the snow line and composition. Milestones track direct disk gas capture, the gas giant threshold and the last 32 direct encounters. The water estimate follows ice and vapour through transport, accretion and losses. Choose an impact to replay its approach geometry in the plot. The scene stays at the current age.
+- **Watch a core grow.** The [envelope cooling model](https://accreto.tre.systems/physics#s05) follows gas capture after solid growth stops. Runaway starts when gas and core masses match, provided the disk still supplies gas.
+- **Follow a seed.** Select a planet and open **Formation history** to scrub through mass, orbit, the snow line and composition. Milestones track direct disk gas capture, envelope crossover, the gas giant threshold and the last 32 direct encounters. The water estimate follows ice and vapour through transport, accretion and losses. Choose an impact to replay its approach geometry in the plot. The scene stays at the current age.
 - **Check a possible resonance.** At **Now**, the inspector screens nearby 2:1, 3:2 and 4:3 pairs for oscillating resonant angles over 48–96 outer orbits. These candidates are tentative. The compact spacing rule and Grand Tack torque diagnostic are separate.
 - **Check the model.** Open the epoch indicator for the mass budget and changes in mechanical energy and angular momentum. The [benchmark](https://accreto.tre.systems/physics#benchmark) compares projected giant counts with survey data and shows how timestep choices affect the results. Compact systems remain especially sensitive.
 
@@ -56,6 +57,8 @@ npm test
 
 # Check all ten presets and 180 independent Discovery draws at 45 Myr
 cargo run --release --example population_benchmark -- --audit
+# Export one CSV row per Discovery draw with projected counts per 100 stars
+cargo run --release --example population_benchmark -- --audit --per-star > discovery.csv
 
 # Run 42 preset and 60 population simulations plus speed and deep-time checks
 cargo run --release --example population_benchmark
@@ -65,6 +68,8 @@ cargo run --release --example population_benchmark -- --sensitivity
 cargo run --release --example convergence
 # Compare disk and orbit refinement separately on matched seeds
 cargo run --release --example convergence -- --ensemble
+# Compare default and quarter steps for 24 additional compact systems
+cargo run --release --example convergence -- --compact
 # Test sensitivity to the stellar mass mix of the California Legacy Survey
 cargo run --release --example population_benchmark -- --host-mix
 
@@ -84,7 +89,7 @@ npm run serve
 uv run scripts/qa-firefox.py
 ```
 
-The [independent sample](https://accreto.tre.systems/physics#audit) tests a fixed disk prior. It produces more giant planets at 2–8 AU than the survey. The browser check exercises a same-seed replay, narrow and landscape layouts, keyboard navigation, composition history, thermal balance, a rogue encounter, recovery from simulated device loss and article links. It accepts a site URL as its optional argument.
+The [independent sample](https://accreto.tre.systems/physics#audit) tests a fixed disk prior. Projected counts include stars without giants. The sample has more giants at 2–8 AU and fewer at 8–32 AU than the California Legacy Survey. The [timestep checks](https://accreto.tre.systems/physics#convergence) report both signed and absolute differences between matching seeds. The browser check exercises a same-seed replay, narrow and landscape layouts, keyboard navigation, composition history, thermal balance, a rogue encounter, recovery from simulated device loss and article links. It accepts a site URL as its optional argument.
 
 ## Deploying
 

@@ -6,7 +6,7 @@
 //! 2. Coupled 128-bin conservative 1D Eulerian `DiskGrid` (Sigma_g Thomas viscous diffusion +
 //!    Owen-Clarke-Ercolano photoevaporation + Sigma_p Birnstiel/upwind pebble drift + Kanagawa gaps).
 //! 3. Conservative Ormel-Liu / Lambrechts-Johansen pebble accretion + hydrostatic envelopes ->
-//!    Ikoma Kelvin-Helmholtz cooling -> Tanigawa-Tanaka gap-limited runaway gas capture.
+//!    cooling-limited envelope contraction -> Tanigawa-Tanaka gap-limited runaway gas capture.
 //! 4. Parameterized asymmetric disk torques, cavity trapping and a compact-orbit spacing brake.
 //! 5. Hill-bounded Leinhardt & Stewart (2012) giant impacts (mergers + hit-and-run mantle stripping)
 //!    and an approximate XUV envelope-loss model.
@@ -948,10 +948,17 @@ pub struct Simulation {
     event_counter: u64,
     // Reusable scratch vectors (zero per-substep allocations!)
     perturber_scratch: Vec<DiskPerturber>,
+    drift_scratch: Vec<Option<Drift>>,
     coll_rad_scratch: Vec<f64>,
     phys_rad_scratch: Vec<f64>,
     stir_scratch: Vec<(usize, f64, f64, f64)>,
     grav_indices_scratch: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Drift {
+    delta: DVec3,
+    length: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1271,6 +1278,7 @@ impl Simulation {
             next_id: 1,
             event_counter: 0,
             perturber_scratch: Vec::with_capacity(32),
+            drift_scratch: Vec::with_capacity(MAX_GPU_BODIES),
             coll_rad_scratch: Vec::with_capacity(MAX_GPU_BODIES),
             phys_rad_scratch: Vec::with_capacity(MAX_GPU_BODIES),
             stir_scratch: Vec::with_capacity(64),
@@ -1842,15 +1850,16 @@ impl Simulation {
     }
 
     fn orbital_subdivisions(&self, m_star: f64) -> usize {
-        // Compute innermost active gravitating orbital period P_min to target Omega * dt <= 0.35 (excluding negligible < 0.006 M_earth belt specks when N > 24).
+        // Even a low-mass seed can cross a planet's orbit. Resolve its motion
+        // before it grows across the mutual-gravity mass threshold.
         let mut r_min_active = 0.6_f64;
         for b in &self.bodies {
-            if b.alive && (b.total_mass_me() >= 0.006 || self.bodies.len() <= 24) {
+            if b.alive {
                 r_min_active = r_min_active.min(b.pos.length().max(self.disk.r_in));
             }
         }
         let p_min_yr = (r_min_active.powi(3) / m_star.max(0.1)).sqrt();
-        let mut max_safe_dt_yr = (p_min_yr / 18.0).clamp(0.00022, 0.014);
+        let mut max_safe_dt_yr = (p_min_yr / 36.0).clamp(0.00022, 0.014);
         // Target 40 steps per inner stellar orbit, subject to the timestep floor.
         if self.config.star_architecture.is_circumbinary() && self.stars.len() >= 2 {
             let d_bin = (self.stars[1].pos - self.stars[0].pos).length().max(0.04);
@@ -1889,12 +1898,7 @@ impl Simulation {
 
     /// End an age-matched experiment on the first physical substep at or
     /// beyond the reference age. Never shorten an integration step to fit.
-    pub(crate) fn step_until(
-        &mut self,
-        real_dt_sec: f64,
-        speed_mult: f64,
-        stop_myr: f64,
-    ) -> (f64, f64) {
+    pub fn step_until(&mut self, real_dt_sec: f64, speed_mult: f64, stop_myr: f64) -> (f64, f64) {
         let dt_real = real_dt_sec.clamp(0.0, 0.05);
         if dt_real <= 0.0 || speed_mult <= 0.0 {
             return (0.0, 0.0);
@@ -2020,7 +2024,7 @@ impl Simulation {
         self.verlet_substep(dt_orb_code, dt_myr_sub);
 
         // 2. Hill-bounded Leinhardt-Stewart collisions, hit-and-run stripping & escapes
-        let collided = self.resolve_collisions_and_escapes();
+        let collided = self.resolve_collisions_and_escapes(dt_orb_code);
 
         // Refresh gravitational accelerations immediately after any merger or significant mass change
         if collided || mass_changed {
@@ -2388,12 +2392,19 @@ impl Simulation {
             s.vel += s.acc * half_dt;
             s.pos += s.vel * dt_orb;
         }
+        self.drift_scratch.clear();
         for b in &mut self.bodies {
             if !b.alive {
+                self.drift_scratch.push(None);
                 continue;
             }
             b.vel += b.acc * half_dt;
-            b.pos += b.vel * dt_orb;
+            let drift = b.vel * dt_orb;
+            self.drift_scratch.push(Some(Drift {
+                delta: drift,
+                length: drift.length(),
+            }));
+            b.pos += drift;
         }
         if self.flyby_star.active {
             self.flyby_star.vel += self.flyby_star.acc * half_dt;
@@ -2488,7 +2499,12 @@ impl Simulation {
             if !b.alive || b.is_rogue || b.eccentricity >= 0.90 {
                 continue;
             }
-            let r_xz = b.pos.xz().length().max(r_mag * 0.8);
+            let r_xz = b.pos.xz().length();
+            if r_xz < r_mag * 0.8 {
+                // Inside the cavity the disk has no torque. Clamping r here
+                // would shorten both basis vectors and drain orbital energy.
+                continue;
+            }
             let ds = self.disk.sample_all(r_xz);
             let sigma_g = ds.sigma_g;
             if sigma_g <= 1e-4 {
@@ -2579,7 +2595,8 @@ impl Simulation {
                         dir_factor = 0.0;
                     }
                     // Extra tidal/magnetic circularization inside the cavity edge prevents starfall
-                    let circ = (0.10 * push_t).clamp(0.0, 0.10);
+                    // Scale the damping with orbital time, not the number of substeps.
+                    let circ = -(-0.30 * push_t * omega_k * dt_orb).exp_m1();
                     let vr_cur = b.vel.x * r_hat_x + b.vel.z * r_hat_z;
                     let vt_cur = b.vel.x * t_hat_x + b.vel.z * t_hat_z;
                     let vr_d = vr_cur * (1.0 - circ);
@@ -2735,8 +2752,33 @@ impl Simulation {
         }
     }
 
-    /// Conservative pebble accretion (Ormel & Liu / Lambrechts & Johansen), hydrostatic + Ikoma KH +
-    /// Tanigawa-Tanaka gap-limited gas accretion, Owen & Wu (2017) XUV photoevaporation, and thermal cooling.
+    // Bitsch & Johansen (2016), Appendix B. At fixed core mass, temperature
+    // and supply, integrate dE/dt = min(supply, A/E) until E = core, then
+    // allow disk-limited flow for just the remaining time. Masses in Earth
+    // masses, time in Myr. No seed atmosphere or division by E is needed.
+    fn cooling_limited_gas(core: f64, env: f64, temp_k: f64, supply: f64, dt: f64) -> f64 {
+        if supply <= 0. || env >= core {
+            return supply.max(0.) * dt;
+        }
+        const OPACITY: f64 = 0.5; // cm²/g, fixed grain opacity
+        const F: f64 = 0.2;
+        let a = 0.000175 / (F * F * OPACITY) * core.powf(11. / 3.) * (81. / temp_k).sqrt();
+        let start = (a / supply).clamp(env, core);
+        let cooling_time = dt - (start - env) / supply;
+        if cooling_time <= 0. {
+            return supply * dt;
+        }
+        let crossover = (core - start) * (core + start) / (2. * a);
+        if cooling_time >= crossover {
+            core - env + supply * (cooling_time - crossover)
+        } else {
+            let delta_sq = 2. * a * cooling_time;
+            start - env + delta_sq / ((start * start + delta_sq).sqrt() + start)
+        }
+    }
+
+    /// Solid growth, envelope contraction and disk-limited gas supply,
+    /// XUV photoevaporation and thermal cooling.
     fn apply_accretion_photoevap_thermal(&mut self, dt_myr: f64) -> bool {
         let m_star = self.host_mass_solar();
         let gas_frac = self.gas_fraction;
@@ -2846,7 +2888,7 @@ impl Simulation {
                     }
                 }
 
-                // 2. HYDROSTATIC ENVELOPE (Lee & Chiang 2015) -> IKOMA KH COOLING -> TANIGAWA-TANAKA RUNAWAY
+                // 2. Accretion heating during solid growth, then envelope contraction.
                 let core_after = self.bodies[idx].solid_mass_me();
                 let gas_now = self.bodies[idx].gas_me;
 
@@ -2855,44 +2897,33 @@ impl Simulation {
                     let sigma_bg = ds.sigma_g;
                     let sigma_local_rel = (sigma_bg * r.powf(0.85) / 55.0).clamp(0.0, 25.0);
 
-                    // Stage A: Lee & Chiang (2015) hydrostatic H2/He envelope (up to 25% of core for outer Ice Giants!)
-                    let eq_env_cap =
-                        (0.009 * (core_after / 2.0).powf(2.15) * core_after).min(core_after * 0.25);
-                    let mut req_gas = if gas_now < eq_env_cap {
+                    let req_gas = if gas_now < core_after && core_after < m_iso && dm_solid > 0. {
+                        // While pebbles supply heat, allow a modest attached atmosphere.
+                        let cap = (0.009 * (core_after / 2.).powf(2.15)).min(0.25) * core_after;
                         (0.55 * core_after * sigma_local_rel * gap_local.sqrt() * dt_myr)
-                            .min(eq_env_cap - gas_now)
+                            .min((cap - gas_now).max(0.))
                     } else {
-                        0.0
+                        let omega_rel =
+                            (m_star / r.powi(3)).sqrt() / (1.0 / 5.2_f64.powi(3)).sqrt();
+                        let local_bg_mass = (sigma_bg * r * r / 240.0).clamp(0.0, 35.0);
+                        let tt_rate = 295.0
+                            * local_bg_mass
+                            * gap_local.powf(0.35)
+                            * omega_rel.clamp(0.08, 3.0)
+                            * ((core_after + gas_now) / 20.0).powf(0.60);
+                        let visc_supply = 560.0
+                            * (self.config.alpha_visc / 4.0e-4)
+                            * (h_r / 0.05).powi(2)
+                            * sigma_local_rel
+                            * (r / 5.2).powf(0.25);
+                        Self::cooling_limited_gas(
+                            core_after,
+                            gas_now,
+                            t_mid,
+                            tt_rate.min(visc_supply),
+                            dt_myr,
+                        )
                     };
-
-                    // Stage B: Ikoma et al. (2000) / Lambrechts et al. (2014) radially varying critical core mass:
-                    // ~10.2 M_earth near 5-6 AU snow line -> ~16-22 M_earth at 14-22 AU so outer cores settle as Ice Giants!
-                    let m_crit = 10.2 * (1.0 + 0.55 * ((r - 6.5).max(0.0) / 7.5).clamp(0.0, 2.2));
-                    if core_after >= m_crit {
-                        let kh_rate = 4.6
-                            * (core_after / (m_crit * 1.08)).powf(3.8)
-                            * (sigma_local_rel * gap_local.sqrt()).powf(0.65);
-                        let gas_to_core = gas_now / core_after.max(1.0);
-                        let runaway_rate = if gas_to_core > 0.24 {
-                            let omega_rel =
-                                (m_star / r.powi(3)).sqrt() / (1.0 / 5.2_f64.powi(3)).sqrt();
-                            let local_bg_mass = (sigma_bg * r * r / 240.0).clamp(0.0, 35.0);
-                            let tt_rate = 295.0
-                                * local_bg_mass
-                                * gap_local.powf(0.35)
-                                * omega_rel.clamp(0.08, 3.0)
-                                * (m_total / 20.0).powf(0.60);
-                            let visc_supply = 560.0
-                                * (self.config.alpha_visc / 4.0e-4)
-                                * (h_r / 0.05).powi(2)
-                                * sigma_local_rel
-                                * (r / 5.2).powf(0.25);
-                            tt_rate.min(visc_supply)
-                        } else {
-                            0.0
-                        };
-                        req_gas += (kh_rate + runaway_rate) * dt_myr;
-                    }
 
                     if req_gas > 0.0 {
                         let (mass, vapor) = self.disk.accrete(r, feed_w, req_gas, true);
@@ -3074,9 +3105,29 @@ impl Simulation {
         }
     }
 
+    /// First inward intersection of the linear Verlet drift with the encounter
+    /// sphere. Use the smaller quadratic root in cancellation-resistant form.
+    fn encounter_entry(end: DVec3, drift: DVec3, radius: f64) -> Option<DVec3> {
+        let start = end - drift;
+        let inward = -start.dot(drift);
+        if inward <= 0. {
+            return None;
+        }
+        let c = start.length_squared() - radius * radius;
+        if c <= 0. {
+            return Some(start);
+        }
+        let discriminant = inward * inward - c * drift.length_squared();
+        if discriminant <= 0. {
+            return None;
+        }
+        let t = c / (inward + discriminant.sqrt());
+        (t <= 1.).then(|| start + t * drift)
+    }
+
     /// Starfall/escape cleanup + Hill-bounded Leinhardt & Stewart (2012) collisions
     /// (momentum-conserving mergers + hit-and-run grazing mantle stripping).
-    fn resolve_collisions_and_escapes(&mut self) -> bool {
+    fn resolve_collisions_and_escapes(&mut self, dt_orb: f64) -> bool {
         let m_tot_stars = self.total_bound_star_mass();
         let max_star_r = self
             .stars
@@ -3140,12 +3191,20 @@ impl Simulation {
             let i_minor = skip_minor_pairs
                 && !self.bodies[i].is_rogue
                 && self.bodies[i].total_mass_me() < 0.012;
-            let mut ri_coll = self.coll_rad_scratch[i];
-            for j in (i + 1)..n {
+            let ri_coll = self.coll_rad_scratch[i];
+            let Some(di) = self.drift_scratch[i] else {
+                continue;
+            };
+            // Gravity already built a sorted index of possible partners for
+            // a minor body. Reuse it instead of visiting every minor pair.
+            let (partners, end) = if i_minor {
+                let start = self.grav_indices_scratch.partition_point(|&j| j <= i);
+                (&self.grav_indices_scratch[start..], i + 1)
+            } else {
+                (&[][..], n)
+            };
+            for j in partners.iter().copied().chain(i + 1..end) {
                 if !self.bodies[j].alive {
-                    continue;
-                }
-                if i_minor && !self.bodies[j].is_rogue && self.bodies[j].total_mass_me() < 0.012 {
                     continue;
                 }
                 let diff = self.bodies[j].pos - self.bodies[i].pos;
@@ -3158,18 +3217,24 @@ impl Simulation {
                 {
                     self.close_pair = true;
                 }
-                if dist2 < sum_r * sum_r && self.resolve_pair_collision(i, j) {
+                // A fast pair may enter and leave between two endpoints.
+                let Some(dj) = self.drift_scratch[j] else {
+                    continue;
+                };
+                let reach = sum_r + di.length + dj.length;
+                if dist2 > reach * reach {
+                    continue;
+                }
+                let drift = dj.delta - di.delta;
+                if let Some(entry) = Self::encounter_entry(diff, drift, sum_r) {
+                    self.resolve_pair_collision(i, j, entry, drift / dt_orb);
+                    // Neither survivor followed its old drift after contact. Do
+                    // not replay either path against a third body in this step.
+                    self.drift_scratch[j] = None;
+                    self.refresh_single_collision_radius(i);
+                    self.refresh_single_collision_radius(j);
                     any_changed = true;
-                    if self.bodies[i].alive {
-                        self.refresh_single_collision_radius(i);
-                        ri_coll = self.coll_rad_scratch[i];
-                    }
-                    if self.bodies[j].alive {
-                        self.refresh_single_collision_radius(j);
-                    }
-                    if !self.bodies[i].alive {
-                        break;
-                    }
+                    break;
                 }
             }
         }
@@ -3201,17 +3266,13 @@ impl Simulation {
         }
     }
 
-    fn resolve_pair_collision(&mut self, i: usize, j: usize) -> bool {
-        let mi = self.bodies[i].total_mass_me();
-        let mj = self.bodies[j].total_mass_me();
-        let (big, small) = if mi >= mj { (i, j) } else { (j, i) };
-
-        let rel_pos = self.bodies[small].pos - self.bodies[big].pos;
-        let rel_vel = self.bodies[small].vel - self.bodies[big].vel;
-        // Only collide when approaching (prevents double-processing freshly separated hit-and-run runners!)
-        if rel_pos.dot(rel_vel) >= 0.0 {
-            return false;
-        }
+    fn resolve_pair_collision(&mut self, i: usize, j: usize, entry: DVec3, velocity: DVec3) {
+        let (big, small, rel_pos, rel_vel) =
+            if self.bodies[i].total_mass_me() >= self.bodies[j].total_mass_me() {
+                (i, j, entry, velocity)
+            } else {
+                (j, i, -entry, -velocity)
+            };
 
         let m_big = self.bodies[big].total_mass_me();
         let m_small = self.bodies[small].total_mass_me();
@@ -3253,7 +3314,6 @@ impl Simulation {
             };
             self.merge_bodies(big, small, rel_pos, rel_vel, contact, q_ratio, regime);
         }
-        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3280,20 +3340,18 @@ impl Simulation {
         let n_hat = rel_pos.normalize_or_zero();
         let v_n = rel_vel.dot(n_hat);
 
-        // Inelastic bounce (coefficient of restitution e_n = 0.30) conserving linear momentum exactly!
-        let e_n = 0.30;
-        let impulse = -(1.0 + e_n) * v_n / (1.0 / m_big + 1.0 / m_small);
+        // The last kick can change the normal speed after the drift.
+        // Set the outgoing component from the entry speed and preserve COM momentum.
+        let end_v_n = (self.bodies[small].vel - self.bodies[big].vel).dot(n_hat);
+        let impulse = (-0.30 * v_n - end_v_n) / (1.0 / m_big + 1.0 / m_small);
         self.bodies[big].vel -= (impulse / m_big) * n_hat;
         self.bodies[small].vel += (impulse / m_small) * n_hat;
 
-        // COM-conserving separation nudge to 1.02 * coll_sum so mutual gravity cannot trigger multi-bounce!
-        let cur_dist = rel_pos.length();
-        let target_dist = coll_sum * 1.02;
-        if cur_dist < target_dist && n_hat.length_squared() > 0.5 {
-            let push = target_dist - cur_dist;
-            self.bodies[big].pos -= n_hat * (push * (m_small / m_tot));
-            self.bodies[small].pos += n_hat * (push * (m_big / m_tot));
-        }
+        // Restore the inbound side even if the runner has already crossed
+        // the target. Preserve the drifted centre of mass.
+        let offset = n_hat * (coll_sum * 1.02) - (self.bodies[small].pos - self.bodies[big].pos);
+        self.bodies[big].pos -= offset * (m_small / m_tot);
+        self.bodies[small].pos += offset * (m_big / m_tot);
 
         // Mantle & volatile stripping on the smaller runner (Reinhardt et al. 2022: forms 55-70% Fe Mercury analogs!)
         let v_ratio = v_imp / v_esc.max(1e-5);
@@ -4397,6 +4455,43 @@ mod tests {
     }
 
     #[test]
+    fn inner_seed_sets_the_step_and_circular_orbit_error_is_second_order() {
+        let orbit_error = |level| {
+            let cfg = SimConfig::for_scenario(ScenarioId::CompactSuperEarths);
+            let mut sim = Simulation::with_refinement(cfg, level);
+            sim.gas_fraction = 0.;
+            let star = sim.host_mass_solar();
+            let r = 0.08;
+            assert!(sim.bodies.len() > 24);
+            for b in &mut sim.bodies {
+                b.pos = DVec3::X;
+            }
+            let b = &mut sim.bodies[0];
+            b.iron_me = 0.001;
+            b.silicate_me = 0.002;
+            b.water_me = 0.;
+            b.gas_me = 0.;
+            b.pos = DVec3::X * r;
+            b.vel = -DVec3::Z * ((star + b.total_mass_solar()) / r).sqrt();
+            let parts = sim.orbital_subdivisions(star);
+            let dt = sim.tick_sec * ORBIT_YR_PER_SEC * CODE_TIME_PER_YEAR / parts as f64;
+            // Measure the chosen step in isolation, without planetary perturbations.
+            sim.bodies.truncate(1);
+            sim.compute_accelerations();
+            let mut worst = 0_f64;
+            for _ in 0..500 {
+                sim.verlet_substep(dt, 0.);
+                worst = worst.max((sim.bodies[0].pos.length() / r - 1.).abs());
+            }
+            worst
+        };
+        let coarse = orbit_error(0);
+        let fine = orbit_error(1);
+        assert!(coarse < 0.016, "fractional radial error {coarse}");
+        assert!((3.7..4.3).contains(&(coarse / fine)), "{coarse} vs {fine}");
+    }
+
+    #[test]
     fn symplectic_verlet_conserves_energy_and_angular_momentum_over_1000_orbits() {
         let mut cfg = SimConfig::for_scenario(ScenarioId::SolarAnalog);
         cfg.migration_strength = 0.0;
@@ -4754,6 +4849,65 @@ mod tests {
             "wide 1.5 AU sub-Neptune should retain its H2/He envelope, gas_me={:.4}",
             sim.bodies[1].gas_me
         );
+    }
+
+    #[test]
+    fn envelope_contraction_respects_supply_and_splits_crossover() {
+        let grow = Simulation::cooling_limited_gas;
+        assert_eq!(grow(10., 0., 81., 0., 1.), 0.);
+        assert_eq!(grow(10., 10., 81., 50., 0.5), 25.);
+        assert_eq!(grow(10., 0., 81., 0.1, 1.), 0.1);
+        let cold = grow(10., 4., 81., 100., 0.1);
+        let warm = grow(10., 4., 324., 100., 0.1);
+        assert!(cold > warm && warm > 0.);
+        assert!(grow(6., 4., 81., 100., 0.1) < cold);
+        // Empty atmosphere, supply bottleneck, cooling, then crossover.
+        let whole = grow(10., 0., 81., 100., 3.);
+        assert!(whole > 10. && whole < 300.);
+        let mut env = 0.;
+        for _ in 0..300 {
+            env += grow(10., env, 81., 100., 0.01);
+        }
+        assert!((env - whole).abs() < 1e-10);
+    }
+
+    #[test]
+    fn encounter_entry_is_inbound_and_independent_of_drift_subdivision() {
+        let entry = Simulation::encounter_entry;
+        let end = DVec3::new(2., 0.6, 0.);
+        let drift = DVec3::X * 4.;
+        let coarse = entry(end, drift, 1.).unwrap();
+        assert!(coarse.distance(DVec3::new(-0.8, 0.6, 0.)) < 1e-12);
+        let fine =
+            (1..=16).find_map(|i| entry(end - drift * (1. - i as f64 / 16.), drift / 16., 1.));
+        assert!(fine.unwrap().distance(coarse) < 1e-12);
+        assert!(entry(end + DVec3::Y, drift, 1.).is_none());
+        assert!(entry(-end, drift, 1.).is_none());
+        assert!(entry(DVec3::X * 0.9, DVec3::X * 0.2, 1.).is_none());
+        assert!(entry(DVec3::ZERO, DVec3::ZERO, 1.).is_none());
+    }
+
+    #[test]
+    fn fast_crossing_registers_one_impact_outside_both_endpoints() {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        sim.bodies.truncate(2);
+        for (b, sign) in sim.bodies.iter_mut().zip([-1., 1.]) {
+            b.pos = DVec3::X * (1. + 0.003 * sign);
+            b.vel = -DVec3::Z - DVec3::X * (0.3 * sign);
+            b.acc = DVec3::ZERO;
+            b.iron_me = 0.3;
+            b.silicate_me = 0.7;
+            b.water_me = 0.;
+            b.gas_me = 0.;
+        }
+        sim.refresh_collision_radii();
+        let radius = sim.coll_rad_scratch.iter().sum::<f64>();
+        assert!(sim.bodies[0].pos.distance(sim.bodies[1].pos) > radius);
+        sim.verlet_substep(0.02, 0.);
+        assert!(sim.bodies[0].pos.distance(sim.bodies[1].pos) > radius);
+        assert!(sim.resolve_collisions_and_escapes(0.02));
+        assert_eq!(sim.total_impacts, 1);
+        assert_eq!(sim.bodies.iter().filter(|b| b.alive).count(), 1);
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! Run with:
 //!     cargo run --release --example population_benchmark
 
-use accreto::physics::{Body, BodyKind, MYR_PER_SEC, Simulation};
+use accreto::physics::{Body, BodyKind, Simulation};
 use accreto::population::{DISCOVERY_SCALE, discovery_system, sample_system};
 use accreto::scenarios::{ScenarioId, SimConfig};
 use accreto::units::{EARTH_MASS_IN_SOLAR, EARTH_MASSES_PER_JUPITER, hill_radius_au};
@@ -174,7 +174,6 @@ fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
     let mut sim = Simulation::new(cfg.clone());
     let mut post_gas_start_impacts: Option<u32> = None;
 
-    let mut remaining_myr = target_myr;
     let mut max_outward_tack = 0.0_f64;
     let mut min_giant_a_au = f64::INFINITY;
     let mut age_at_min_giant_a_myr = 0.0;
@@ -184,12 +183,11 @@ fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
     let max_iters = 250_000_usize;
     let mut steps_called = 0usize;
     for _ in 0..max_iters {
-        if remaining_myr < 1e-9 {
+        if sim.age_myr + 1e-10 >= target_myr {
             break;
         }
         // Stop at the same physical substep for every playback speed.
-        let dt = (remaining_myr / (MYR_PER_SEC * speed_mult)).min(0.05);
-        remaining_myr -= sim.step(dt, speed_mult).1;
+        sim.step_until(0.05, speed_mult, target_myr);
         steps_called += 1;
         if sim.age_myr >= next_check {
             check_state(&sim);
@@ -211,7 +209,10 @@ fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
             }
         }
     }
-    assert!(remaining_myr < 1e-9, "benchmark ended short of target");
+    assert!(
+        sim.age_myr + 1e-10 >= target_myr,
+        "benchmark ended short of target"
+    );
     let mut final_innermost_giant_a: Option<f64> = None;
     for b in &sim.bodies {
         if b.is_counted_planet() && b.total_mass_me() >= 30.0 {
@@ -1034,10 +1035,27 @@ fn audit() {
         }
     }
     let split = jobs.len();
-    for seed in 90_000_000..90_000_180 {
+    // Separate from both disk-factor selection and comparison samples.
+    for seed in 120_000_000..120_000_180 {
         jobs.push((discovery_system(seed, DISCOVERY_SCALE), 45., 2.));
     }
     let runs = run_parallel("Audit", jobs);
+    let draws = &runs[split..];
+    if std::env::args().any(|a| a == "--per-star") {
+        println!("seed,star_mass_solar,per_100_2_8_au,per_100_8_32_au,planets,impacts");
+        let inner = projected_counts(draws, 2., 8.);
+        let outer = projected_counts(draws, 8., 32.);
+        for ((system, x), y) in draws.iter().zip(inner).zip(outer) {
+            println!(
+                "{},{},{x},{y},{},{}",
+                system.seed,
+                system.star_mass,
+                system.planets.len(),
+                system.total_impacts
+            );
+        }
+        return;
+    }
     let worst = runs.iter().map(|r| r.max_residual_me).fold(0., f64::max);
     println!(
         "{} runs at 45 Myr, max sampled mass residual {worst:.3e} Me",
@@ -1052,7 +1070,6 @@ fn audit() {
             group.iter().map(|r| r.planets.len()).collect::<Vec<_>>()
         );
     }
-    let draws = &runs[split..];
     println!(
         "Discovery planets: {} in {} systems with at least one planet",
         draws.iter().map(|r| r.planets.len()).sum::<usize>(),

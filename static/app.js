@@ -3412,6 +3412,8 @@ function createFormationHistory(app, dirty, signal) {
         `${geometry} angle ${hit.angle_deg.toFixed(0)}° from head-on at ${hit.speed_ratio.toFixed(2)}× mutual escape speed.`;
     } else if (p.event === 'First disk gas captured') {
       note.textContent = `This body began gathering gas directly from the disk. Envelope mass at this step was ${mass(p.gas)}.`;
+    } else if (p.event === 'Envelope crossover') {
+      note.textContent = 'The gas envelope reached the mass of the solid core. How fast the planet grows now depends on the gas the disk can supply.';
     } else if (p.event === 'Gas giant threshold') {
       note.textContent = 'Mass reached at least 30 M⊕ with at least 30% gas by mass.';
     } else {

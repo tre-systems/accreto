@@ -143,6 +143,30 @@ def check(browser, base):
     """), "Missing article anchor"
     print("Device-loss recovery and physics article links passed")
 
+    viewport(1240, 800)
+    browser.get(base)
+    wait.until(lambda _: element("stamp-age").text not in ("", "0.00 Myr"))
+    element("clock-speed-slider").send_keys(Keys.END)
+    wait.until(lambda _: float(element("stamp-age").text.split()[0]) >= 6.0)
+    click("clock-play-btn")
+    ActionChains(browser).send_keys("d").perform()
+    wait.until(expected.element_to_be_clickable((By.CSS_SELECTOR, "#discovery-targets button"))).click()
+    wait.until(lambda _: element("inspector-card").is_displayed())
+    if not element("formation-history").is_displayed():
+        click("insp-expand")
+    browser.find_element(By.CSS_SELECTOR, "#formation-history summary").click()
+    wait.until(lambda _: element("history-events").is_displayed())
+    events = Select(element("history-events"))
+    for milestone, detail in [
+        ("Envelope crossover", "gas envelope"),
+        ("Gas giant threshold", "30%"),
+    ]:
+        matches = [option for option in events.options if milestone in option.text]
+        assert len(matches) == 1, (milestone, [option.text for option in events.options])
+        events.select_by_value(matches[0].get_attribute("value"))
+        wait.until(lambda _: detail in element("history-note").text)
+    print("Solar analog envelope crossover and giant classification passed")
+
 
 if __name__ == "__main__":
     options = webdriver.FirefoxOptions()

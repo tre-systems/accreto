@@ -166,11 +166,14 @@
           Every disk update spans 1,850 years of growth and 0.026 years of orbital motion.
           Gravity advances in smaller kick–drift–kick Velocity Verlet steps
           <a href="#r1">[1]</a>. At the start of each interval, the code estimates an orbital
-          period from the innermost active radius and aims for at least 18 steps per orbit,
-          or 40 for a close binary. With more than 24 bodies, it ignores bodies below
-          0.006&nbsp;M⊕ for this estimate. If a monitored pair approaches within four times
+          period from the innermost live body, including small planetesimals, and targets
+          36 steps per orbit, or 40 for a close binary. The disk inner radius and minimum
+          timesteps limit resolution. If a monitored pair approaches within four times
           its combined encounter radius, the next interval gets twice as many orbital steps.
-          Finite timestep floors and coarse encounter sampling limit resolution.
+          The code checks each monitored pair along the straight drift between kicks.
+          It uses the first inward crossing of the encounter radius, even when both
+          endpoints lie outside it. Each body takes part in at most one encounter per
+          substep. Curved paths and simultaneous encounters remain approximate.
         </p>
         <p>
           Frame rate and playback speed determine how many steps run, leaving the physical
@@ -195,7 +198,7 @@
             |Δ<var>a</var>/<var>a</var>|&nbsp;≤&nbsp;min(0.032&nbsp;Ω<sub>K</sub>Δ<var>t</var><sub>orb</sub>,&nbsp;0.025),
             eccentricity and inclination damping are capped at
             min(0.045&nbsp;Ω<sub>K</sub>Δ<var>t</var><sub>orb</sub>,&nbsp;0.12) (with extra
-            circularization inside 1.25&nbsp;<var>r</var><sub>mag</sub>), and 1D pebble advection
+            circularization near the cavity edge scaled by elapsed orbital time), and 1D pebble advection
             uses CFL-limited substeps (CFL&nbsp;≤&nbsp;0.4, up to 16 substeps). Even with these
             bounds, planets complete far fewer revolutions per Myr than in nature, so resonant
             capture, encounter frequencies and long-term stability cannot be inferred reliably.
@@ -603,23 +606,36 @@
       <section id="s05">
         <h2><span class="num">05</span>Hydrostatic envelopes, cooling, and runaway gas capture</h2>
         <p>
-          When a solid core grows past 1.3&nbsp;<var>M</var><sub>⊕</sub> while gas remains, it
-          accretes a hydrostatic H<sub>2</sub>/He envelope scaled after Lee &amp; Chiang (2015)
-          <a href="#r19">[19]</a>, capped at 25% of the core mass to form sub-Neptunes and ice
-          giants. Above a critical core mass <var>M</var><sub>crit</sub>, envelope cooling enters
-          Kelvin–Helmholtz contraction (Ikoma et al. 2000 <a href="#r20">[20]</a>), with
-          contraction timescale
-          <var>τ</var><sub>KH</sub>&nbsp;∝&nbsp;<var>M</var><sub>core</sub><sup>−2.8</sup> and
-          accretion rate
-          <var>Ṁ</var><sub>KH</sub>&nbsp;∝&nbsp;<var>M</var><sub>core</sub><sup>3.8</sup>.
+          Building a core releases heat. As long as solids keep arriving below the pebble
+          isolation mass, the model allows cores of at least 1.3&nbsp;M⊕ to collect a modest
+          hydrogen and helium atmosphere. The cap rises with core mass and reaches at most
+          25% of that mass. These are modelling choices. Cooling and the heat released by
+          incoming solids both affect atmospheric growth <a href="#r19">[19]</a>
+          <a href="#r20">[20]</a>.
         </p>
         <p>
-          Once <var>M</var><sub>core</sub>&nbsp;≥&nbsp;<var>M</var><sub>crit</sub> and the envelope
-          exceeds 24% of the core mass, hydrodynamic runaway gas accretion activates. The runaway
-          rate is limited by the minimum of the local gap-modulated capture rate (Tanigawa &amp;
-          Tanaka 2016 <a href="#r21">[21]</a>) and the disk's viscous supply rate (Lubow &amp;
-          D'Angelo 2006 <a href="#r22">[22]</a>), while the planet carves a Gaussian gap whose
-          minimum surface density follows Kanagawa et al. (2015) <a href="#r23">[23]</a>:
+          When solid growth stops, the envelope can cool and contract. More gas can then
+          flow in. At <strong>crossover</strong> the envelope weighs as much as the core.
+          From there, rapid growth depends on how much gas the disk can deliver. If the
+          disk clears first, the planet may keep a much thinner atmosphere.
+        </p>
+        <div class="eq">
+          <span>Δ(<var>M</var><sub>env</sub>²) = 2 <var>A</var> Δ<var>t</var></span>
+          <span class="where">
+            <var>A</var> = 0.00875 (<var>M</var><sub>core</sub>/M⊕)<sup>11/3</sup>
+            (81 K/<var>T</var>)<sup>1/2</sup> M⊕²/Myr · cooling-limited growth at fixed core mass and disk temperature
+          </span>
+        </div>
+        <p>
+          Accreto integrates the
+          <a href="https://www.aanda.org/articles/aa/pdf/2016/06/aa27676-15.pdf#page=14">Bitsch &amp; Johansen cooling law (Appendix B)</a>
+          with <var>f</var> = 0.2 and a reference core density of 5.5&nbsp;g/cm³.
+          It assumes an envelope opacity of 0.5&nbsp;cm²/g. This is a model parameter,
+          higher than the examples in that paper. Greater opacity slows cooling.
+          The rate also cannot exceed either local capture through the gap
+          <a href="#r21">[21]</a> or viscous supply <a href="#r22">[22]</a>.
+          If crossover occurs during a step, only the time left in that step contributes
+          to runaway growth. The gap depth follows Kanagawa et al. <a href="#r23">[23]</a>.
         </p>
         <div class="eq">
           <span style="white-space: nowrap;"><var>Ṁ</var><sub>gas</sub> = min(<var>Ṁ</var><sub>TT</sub>,&nbsp;<var>Ṁ</var><sub>visc</sub>)</span>
@@ -635,17 +651,11 @@
           </span>
         </div>
         <p>
-          Two effects separate snow-line gas giants from outer ice giants. First, slower orbital
-          frequencies Ω<sub>K</sub>&nbsp;∝&nbsp;<var>r</var><sup>−3/2</sup> at 10–25&nbsp;AU slow
-          core growth relative to disk dispersal. Second, Accreto explicitly ramps
-          <var>M</var><sub>crit</sub> from 10.2&nbsp;<var>M</var><sub>⊕</sub> inside 6.5&nbsp;AU up
-          to 22.5&nbsp;<var>M</var><sub>⊕</sub> at 23&nbsp;AU (a parameterized stand-in for reduced
-          outer-disk radiative cooling efficiency). As a result, snow-line cores cross into runaway
-          gas capture to form Jupiter- and Saturn-mass giants, whereas outer cores typically stall at
-          10–20&nbsp;<var>M</var><sub>⊕</sub> as Uranus/Neptune-class ice giants when the gas clears.
+          A colder disk helps an envelope cool at a given core mass. Farther from the
+          star, the longer orbital period can also slow the supply of solids. The outcome
+          depends on which process wins before the gas disperses.
         </p>
 
-        <!-- Diagram 3: Core Accretion Tracks & Exact Kanagawa Gap Depth -->
         <figure class="diagram">
           <details class="figure-zoom">
             <summary><span class="zoom-in">Enlarge diagram</span><span class="zoom-out">Fit to width</span></summary>
@@ -653,53 +663,35 @@
           </details>
           <div class="figure-scroll" tabindex="0" role="region" aria-label="Diagram">
           <svg viewBox="0 0 760 290" role="img" aria-labelledby="d3-title d3-desc">
-            <title id="d3-title">Core Accretion Growth Tracks and Kanagawa Gap Depth</title>
-            <desc id="d3-desc">Two-panel chart: left panel shows illustrative core-accretion mass tracks on a base-10 log scale from 0.1 to 1000 Earth masses over 0 to 6 Myr for a snow-line gas giant, an outer ice giant, and a rocky or metal-poor planet; right panel plots exact Kanagawa gap minimum surface density ratio versus planet mass at H/r = 0.05 for Solar Analog (alpha_gap = 1.4e-3) and Hot Jupiter (alpha_gap = 4.375e-3) disks, floored at 0.03.</desc>
-            <!-- Left Panel: True base-10 log Y-axis x=[56..406] (0..6 Myr), y=[40..232] (0.1..1000 Me, 48 px/dec) -->
-            <text x="56" y="18" fill="#c7d2fe" font-size="11" font-weight="700" letter-spacing="0.06em">ILLUSTRATIVE CORE ACCRETION TRACKS M(t)</text>
-            <g stroke="rgba(255,255,255,0.08)" stroke-width="1">
-              <line x1="56" y1="40" x2="406" y2="40"/>
-              <line x1="56" y1="88" x2="406" y2="88"/>
-              <line x1="56" y1="136" x2="406" y2="136"/>
-              <line x1="56" y1="184" x2="406" y2="184"/>
-              <line x1="173" y1="30" x2="173" y2="232"/>
-              <line x1="289" y1="30" x2="289" y2="232"/>
-            </g>
-            <!-- Critical core mass inside 6.5 AU: 10.2 Me -> y = 135.6 -->
-            <line x1="56" y1="135.5" x2="406" y2="135.5" stroke="rgba(255,201,122,0.52)" stroke-dasharray="4 3"/>
-            <text x="402" y="150" text-anchor="end" fill="#ffc97a" font-size="9.5">M<tspan dy="2" font-size="7.5">crit</tspan><tspan dy="-2"> (&lt; 6.5 AU: 10.2 M⊕)</tspan></text>
-
-            <!-- Gas Giant track -->
-            <path d="M 56,232 C 102,210 136,166 155,135.5 C 174,104 196,76 238,67 C 282,65 340,65 406,65"
-                  fill="none" stroke="#f5d28e" stroke-width="2.6"/>
-            <text x="304" y="57" text-anchor="middle" fill="#f5d28e" font-size="10.5" font-weight="600">Gas Giant (5 AU · ~290 M⊕)</text>
-
-            <!-- Ice Giant track (at 14 AU, M_crit = 15.8 M⊕ -> stalls near 15 M⊕) -->
-            <path d="M 56,232 C 122,220 206,184 276,144 C 322,130 360,127 406,127"
-                  fill="none" stroke="#5c9eff" stroke-width="2.4"/>
-            <text x="330" y="119" text-anchor="middle" fill="#7aa2f7" font-size="10.5" font-weight="600">Ice Giant (14 AU · ~15 M⊕)</text>
-
-            <!-- Rocky / Metal-poor track -->
-            <path d="M 56,232 C 138,222 238,198 318,184 C 358,181 384,180 406,180"
-                  fill="none" stroke="#e8a468" stroke-width="2.2"/>
-            <text x="328" y="214" text-anchor="middle" fill="#e8a468" font-size="10.5" font-weight="600">Rocky / Metal-Poor (~1.2 M⊕)</text>
-
-            <!-- Axes left -->
-            <g stroke="rgba(199,210,254,0.35)" stroke-width="1.2">
-              <line x1="56" y1="30" x2="56" y2="232"/>
-              <line x1="56" y1="232" x2="406" y2="232"/>
-            </g>
+            <title id="d3-title">Envelope growth and gap depth</title>
+            <desc id="d3-desc">For three fixed core masses the left plot ends when gas and core have equal mass. The largest core reaches crossover first. The right plot shows how deeper gaps around massive planets limit gas supply for two disk viscosities.</desc>
+            <text x="56" y="18" fill="#c7d2fe" font-size="11" font-weight="700" letter-spacing="0.06em">ENVELOPE MASS / CORE MASS</text>
+            <path d="M56 88 H406 M56 136 H406 M56 184 H406 M143.5 40 V232 M231 40 V232 M318.5 40 V232" fill="none" stroke="rgba(255,255,255,0.08)"/>
+            <path d="M56 40 H406" stroke="#9aa6c8" stroke-dasharray="4 4"/>
+            <text x="233" y="34" fill="#c7d2fe" font-size="10">Crossover</text>
+            <!-- At fixed supply S, linear to E = A/S, then quadratic in the vertical coordinate. -->
+            <path d="M56 232 L60.51 182.49 Q67.01 111.24 92.19 40" fill="none" stroke="#f5d28e" stroke-width="2.2"/>
+            <circle cx="92.19" cy="40" r="3.5" fill="#f5d28e"/>
+            <text x="98.19" y="33" text-anchor="start" fill="#f5d28e" font-size="10.5" font-weight="600">20 M⊕</text>
+            <path d="M56 232 L56.36 224.20 Q60.55 132.10 163.90 40" fill="none" stroke="#79d6ff" stroke-width="2.2"/>
+            <circle cx="163.90" cy="40" r="3.5" fill="#79d6ff"/>
+            <text x="169.90" y="33" text-anchor="start" fill="#79d6ff" font-size="10.5" font-weight="600">10 M⊕</text>
+            <path d="M56 232 L56.03 230.77 Q58.20 135.39 398.01 40" fill="none" stroke="#b3aeff" stroke-width="2.2"/>
+            <circle cx="398.01" cy="40" r="3.5" fill="#b3aeff"/>
+            <text x="392.01" y="33" text-anchor="end" fill="#b3aeff" font-size="10.5" font-weight="600">5 M⊕</text>
+            <path d="M56 40 V232 H406" fill="none" stroke="rgba(199,210,254,0.35)" stroke-width="1.2"/>
             <g fill="#9aa6c8" font-size="10.5">
-              <text x="48" y="44" text-anchor="end">1000</text>
-              <text x="48" y="92" text-anchor="end">100</text>
-              <text x="48" y="140" text-anchor="end">10</text>
-              <text x="48" y="188" text-anchor="end">1 M⊕</text>
-              <text x="48" y="235" text-anchor="end">0.1</text>
+              <text x="48" y="44" text-anchor="end">1.00</text>
+              <text x="48" y="92" text-anchor="end">0.75</text>
+              <text x="48" y="140" text-anchor="end">0.50</text>
+              <text x="48" y="188" text-anchor="end">0.25</text>
+              <text x="48" y="235" text-anchor="end">0</text>
               <text x="56" y="251" text-anchor="middle">0</text>
-              <text x="173" y="251" text-anchor="middle">2 Myr</text>
-              <text x="289" y="251" text-anchor="middle">4 Myr</text>
-              <text x="406" y="251" text-anchor="middle">6 Myr</text>
-              <text x="231" y="274" text-anchor="middle" fill="#c7d2fe" font-size="11">Elapsed Disk Age</text>
+              <text x="143.5" y="251" text-anchor="middle">1</text>
+              <text x="231" y="251" text-anchor="middle">2</text>
+              <text x="318.5" y="251" text-anchor="middle">3</text>
+              <text x="406" y="251" text-anchor="middle">4</text>
+              <text x="231" y="274" text-anchor="middle" fill="#c7d2fe" font-size="11">Time since solid growth stops (Myr)</text>
             </g>
 
             <!-- Right Panel: Exact Kanagawa gap depth max(0.03, 1/(1+0.04 K)) at H/r=0.05; x=[466..736] (1..1000 Me), y=[30..232] -->
@@ -739,10 +731,11 @@
           </svg>
           </div>
           <figcaption>
-            <strong>Figure 3 — Core accretion and Kanagawa gap depth.</strong> Left: illustrative
-            mass evolution on a base-10 log scale; a snow-line core exceeds 10.2&nbsp;M⊕ early and
-            enters runaway gas capture, while an outer core at 14&nbsp;AU grows more slowly below
-            its elevated local threshold (15.8&nbsp;M⊕) and settles as an ice giant. Right: exact
+            <strong>Figure 3 — How long does crossover take?</strong>
+            The left panel holds temperature at 81&nbsp;K and supply at 100&nbsp;M⊕/Myr.
+            Starting with no gas, a 20&nbsp;M⊕ core reaches crossover in about 0.4&nbsp;Myr.
+            A 5&nbsp;M⊕ core needs nearly 4&nbsp;Myr. These are controlled examples.
+            The right panel shows the
             <code>DiskGrid</code> gap depth at <var>H</var>/<var>r</var>&nbsp;=&nbsp;0.05 (floored
             at 0.03) for <em>Solar Analog</em> (<var>α</var><sub>gap</sub>&nbsp;=&nbsp;1.4×10<sup>−3</sup>)
             and <em>Hot Jupiter</em> (<var>α</var><sub>gap</sub>&nbsp;=&nbsp;4.4×10<sup>−3</sup>)
@@ -888,7 +881,7 @@
               <text x="160" y="34" fill="#ff9d5c">II · Pebble</text>
 
               <rect x="212" y="18" width="268" height="24" rx="5" fill="rgba(122,162,247,0.22)" stroke="#7aa2f7" stroke-opacity="0.65"/>
-              <text x="346" y="34" fill="#7aa2f7">III · Giant Runaway &amp; Clearing</text>
+              <text x="346" y="34" fill="#7aa2f7">III · Giant Growth or Clearing</text>
 
               <rect x="484" y="18" width="124" height="24" rx="5" fill="rgba(255,107,107,0.18)" stroke="#ff7b7b" stroke-opacity="0.6"/>
               <text x="546" y="34" fill="#ff9e9e">IV · Impacts (&lt;6%)</text>
@@ -963,7 +956,7 @@
             the photoevaporation switch reaches 50% at 4.56&nbsp;Myr while ~47% of the gas remains
             and peels the curve below the background exponential drain. Without planetary accretion
             withdrawals, total disk gas crosses the 6% Epoch&nbsp;IV boundary at 9.56&nbsp;Myr
-            (gas-giant accretion typically pulls that crossing earlier to ~8.0–9.0&nbsp;Myr).
+            in this reference calculation. Gas capture by planets can bring the crossing forward.
             After the early disk stage, a native gas or ice giant triggers the giant growth
             label while more than 6% of the gas remains. Without a giant, Epoch&nbsp;III
             is called <em>Disk Clearing</em> between 24% and 6% gas.
@@ -980,8 +973,10 @@
           <span class="tag">Read a planet’s history</span>
           <p>
             Select a planet and open <strong>Formation history</strong>. Compare its starting
-            orbit with the moving snow line. Jump to its first direct capture of disk gas or
-            to a collision and look for a change in mass or composition. The gold curve
+            orbit with the moving snow line. Look for <strong>Envelope crossover</strong>
+            when gas captured from the disk brings the envelope up to the core mass.
+            The gas giant label has a separate threshold of 30&nbsp;M⊕ total mass and
+            30% gas. A planet can reach either milestone first. The gold curve
             shows mass on a logarithmic scale. The lower curve and dashed snow line share a
             linear distance scale. Time runs from birth on the left to the present on the right.
           </p>
@@ -1004,7 +999,9 @@
             Hill sphere,
             <var>R</var><sub>coll</sub>&nbsp;=&nbsp;min(<var>f</var><sub>exp</sub><var>R</var><sub>phys</sub>,&nbsp;<var>c</var><sub>H</sub><var>R</var><sub>H</sub>)
             with (<var>f</var><sub>exp</sub>,&nbsp;<var>c</var><sub>H</sub>)&nbsp;=&nbsp;(14×,&nbsp;0.25)
-            in gas and (34×,&nbsp;0.34) after gas clears. Because the dual clock compresses orbital
+            in gas and (34×,&nbsp;0.34) below 8% remaining gas. The physical radius
+            sets a lower limit. With more than 24 bodies, the pair scan skips encounters
+            between two native bodies each below 0.012&nbsp;M⊕. Because the dual clock compresses orbital
             counts, Accreto applies energy-neutral velocity rotations (preserving |<var>v</var>| and
             total mechanical energy) to accelerate secular eccentricity growth between closely spaced
             pairs across six mutual-Hill spacing tiers <a href="#r35">[35]</a>:
@@ -1616,7 +1613,7 @@
               <tr>
                 <td><strong>Core &amp; gas accretion</strong></td>
                 <td><span class="badge badge-param">Calibrated</span></td>
-                <td>Up to 141 sub-lunar seeds below 0.011&nbsp;M⊕ drawn from <code>DiskGrid</code> (inner ring shifted for <var>M</var><sub>★</sub>&nbsp;&lt;&nbsp;0.20&nbsp;M☉); Bondi-to-Hill pebble capture (0.014× global drift calibration, 0.14× dry sticking), Bitsch <var>M</var><sub>iso</sub>, Lee–Chiang hydrostatic cap (25%), radially ramped <var>M</var><sub>crit</sub> (10.2 → 22.5&nbsp;M⊕), Ikoma KH cooling, and Tanigawa–Tanaka / viscous runaway.</td>
+                <td>Up to 141 sub-lunar seeds below 0.011&nbsp;M⊕ drawn from <code>DiskGrid</code> (inner ring shifted for <var>M</var><sub>★</sub>&nbsp;&lt;&nbsp;0.20&nbsp;M☉); Bondi-to-Hill pebble capture (0.014× global drift calibration, 0.14× dry sticking), Bitsch <var>M</var><sub>iso</sub>, a 25% envelope cap during solid growth, cooling to equal core and gas masses, then disk-limited runaway.</td>
               </tr>
               <tr>
                 <td><strong>Migration &amp; resonances</strong></td>
@@ -1647,7 +1644,7 @@
           <code>cargo run --release --example population_benchmark</code> runs six seeds for
           each of seven single-star presets to 40&nbsp;Myr. A separate sample of 40 FGK-like stars
           (0.70–1.35&nbsp;M☉) and 20 M dwarfs (0.20–0.55&nbsp;M☉) runs to 45&nbsp;Myr.
-          The sample varies disk mass, metallicity, lifetime and viscosity using fixed random
+          The sample varies disk mass, metallicity, lifetime and viscosity using random
           seed 42202609. The benchmark and simulator use the same planet definition.
           A planet must come from the disk, weigh at least 0.12&nbsp;M⊕
           and have a usable orbit around the host. The charts also show growing bodies
@@ -1661,14 +1658,15 @@
             <tbody>
               <tr>
                 <td>Which systems host a gas giant?</td>
-                <td>27 of 40 FGK systems and 0 of 20 M-dwarf systems have at least one planet
+                <td>26 of 40 FGK systems and 1 of 20 M-dwarf systems have at least one planet
                   with mass ≥30&nbsp;M⊕ and gas fraction ≥30%. The 95%
                   <a href="https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm">Wilson intervals</a>
-                  for these host fractions are 52.0–79.9% and 0–16.1%.
-                  Zero detections in a small sample still allow a range of rates.
+                  for these host fractions are 49.5–77.9% and 0.9–23.6%.
                   Across increasing metallicity
                   bins (boundaries at 0.71 and 1.41 times solar), the FGK counts are 0/7,
-                  14/18 and 13/15.</td>
+                  13/18 and 13/15. In this sample, 18 of 40 FGK systems host a gas giant
+                  inside 0.12&nbsp;AU. These close-in giants fall outside both distance
+                  bands in the survey comparison below.</td>
               </tr>
               <tr>
                 <td>Does the disk torque reverse?</td>
@@ -1679,14 +1677,14 @@
               </tr>
               <tr>
                 <td>Is there a radius gap?</td>
-                <td>Among 114 planets with periods below 100 days and radii from 0.5 to 6&nbsp;R⊕,
-                  the 1.3–1.6, 1.6–2.0 and 2.0–2.5&nbsp;R⊕ bins contain 9, 7 and 12 planets.
+                <td>Among 68 planets with periods below 100 days and radii from 0.5 to 6&nbsp;R⊕,
+                  the 1.3–1.6, 1.6–2.0 and 2.0–2.5&nbsp;R⊕ bins contain 3, 1 and 0 planets.
                   These sparse counts do not establish the observed gap <a href="#r45">[45]</a>.</td>
               </tr>
               <tr>
                 <td>Does playback change the result?</td>
-                <td>At 25&nbsp;Myr, Solar System Analog seed 20260101 yields the same 10 planet
-                  records and 32 impacts at 0.30×, 1× and 4× in the native benchmark.
+                <td>At 25&nbsp;Myr, Solar System Analog seed 20260101 yields the same 9 planet
+                  records and 34 impacts at 0.30×, 1× and 4× in the native benchmark.
                   This tests repeatability within one build. GPU dust and visual effects
                   can vary between frames.</td>
               </tr>
@@ -1706,15 +1704,15 @@
           <table class="audit-table">
             <thead><tr><th>Planets per 100 stars</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
             <tbody>
-              <tr><td>Model at 45 Myr</td><td>50.7 ± 11.8</td><td>20.1 ± 7.4</td></tr>
-              <tr><td>Same seeds, lighter disks</td><td>8.9 ± 4.2</td><td>1.5 ± 1.5</td></tr>
+              <tr><td>Model at 45 Myr</td><td>43.0 ± 10.1</td><td>18.0 ± 7.0</td></tr>
+              <tr><td>Same seeds, lighter disks</td><td>9.0 ± 4.2</td><td>1.4 ± 1.4</td></tr>
               <tr><td>California Legacy Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
             </tbody>
           </table>
         </div>
         <p>
-          Halving the disk mass lowers the projected counts by 41.8 ± 11.2 and
-          18.6 ± 6.5 planets per 100 stars for these seeds. Each difference compares
+          Halving the disk mass lowers the projected counts by 34.0 ± 9.1 and
+          16.5 ± 6.2 planets per 100 stars for these seeds. Each difference compares
           the same star and seed. The simulation uncertainties give one standard error.
           Each star contributes its total projected count, including zero. We estimate the
           <a href="https://online.stat.psu.edu/stat506/Lesson06">variance within each host group</a>
@@ -1735,129 +1733,93 @@
           individual disk masses.
         </p>
         <p>
-          Run <code>cargo run --release --example population_benchmark -- --calibrate</code>
-          to compare five disk multipliers on 120 common seeds beginning at 30000000.
-          Each row gives projected planets per 100 stars at 45&nbsp;Myr. The score sums
-          squared fractional differences from the two survey estimates
-          <a href="#r46">[46]</a>. Lower scores indicate closer agreement on these two
-          quantities. This descriptive measure gives each band equal fractional weight.
-        </p>
-        <div class="table-wrap">
-          <table class="audit-table">
-            <thead><tr><th>Disk factor</th><th>2–8 AU</th><th>8–32 AU</th><th>Score</th></tr></thead>
-            <tbody>
-              <tr><td>1.00</td><td>23.5</td><td>7.5</td><td>0.472</td></tr>
-              <tr><td><strong>0.85</strong></td><td>17.7</td><td>4.6</td><td>0.303</td></tr>
-              <tr><td>0.70</td><td>11.4</td><td>4.1</td><td>0.325</td></tr>
-              <tr><td>0.55</td><td>9.1</td><td>1.5</td><td>0.826</td></tr>
-              <tr><td>0.40</td><td>3.3</td><td>0.0</td><td>1.591</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p>
-          The test repeats the baseline and selected multiplier on 180 independent seeds
-          beginning at 60000000. The same host weights and error calculation apply.
-          The paired change uses the difference for each seed.
-        </p>
-        <div class="table-wrap">
-          <table class="audit-table">
-            <thead><tr><th>Independent seeds</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
-            <tbody>
-              <tr><td>Baseline</td><td>31.1 ± 4.7</td><td>16.5 ± 3.9</td></tr>
-              <tr><td>Discovery</td><td>23.7 ± 3.9</td><td>9.8 ± 2.9</td></tr>
-              <tr><td>Paired change</td><td>−7.4 ± 3.2</td><td>−6.7 ± 2.2</td></tr>
-              <tr><td>Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p>
-          Both bands move closer to the survey. The 2–8 AU estimate still exceeds it by
-          about 68%. Much of the result depends on the host mixture. For example, the
-          selected model gives 34.8 planets per 100 FGK stars in this band and 1.6 per
-          100 M dwarfs. The independent seeds test sensitivity to simulation draws. The
-          observational comparison still uses the same survey and differs in age, selection
-          and host distribution. Treat Discovery as an experiment with a fitted disk prior.
+          The 0.85 multiplier and the assumed envelope opacity are model inputs. The <code>--calibrate</code> experiment
+          compares five candidate multipliers on 120 common seeds beginning at 30000000.
+          It adds the squared fractional differences from the two survey rates, then checks
+          the lowest-scoring candidate on 180 different seeds beginning at 60000000.
+          Each band has equal fractional weight. This simple score does not account for
+          survey uncertainty. Running the experiment leaves the simulator settings unchanged.
         </p>
         <p>
-          The <code>--host-mix</code> option repeats the independent Discovery runs and
-          reweights two host groups. In the
+          The <code>--host-mix</code> experiment compares the fixed multiplier with 1.0
+          on that second group of seeds. It also shows how the result depends on which
+          stars we include. In the
           <a href="https://vizier.cds.unistra.fr/viz-bin/VizieR-3?-source=J/ApJS/255/8/table2">California Legacy Survey stellar catalogue</a>,
-          121 of 719 stars have catalogued masses below 0.60&nbsp;M☉. Using that fraction
-          gives 29.2 ± 4.8 and 12.2 ± 3.7 projected planets per 100 stars, respectively.
-          The mismatch at 2–8&nbsp;AU grows. This test matches only one mass split.
-          The simulated stars cover a narrower mass range and the benchmark omits
-          observing cadence and detection completeness.
+          121 of 719 stars have catalogued masses below 0.60&nbsp;M☉. Using that share
+          matches a single mass split. The models still cover a narrower range in stellar mass.
         </p>
         <h3 id="audit">Does Discovery reproduce the survey on fresh seeds?</h3>
         <p>
-          With the disk multiplier fixed at 0.85, a second sample of 180 systems
-          (seeds 90000000–90000179) yields 1,176 planets at 45&nbsp;Myr.
-          The rates use the same projected mass range and include stars without giants.
+          With the disk multiplier fixed at 0.85, 180 independent Discovery systems
+          (seeds 120000000–120000179) yield 1,096 planets at 45&nbsp;Myr.
+          For the comparison below, only planets in the survey’s projected mass range
+          count. Every host contributes, including stars with no giants.
         </p>
         <div class="table-wrap">
           <table class="audit-table">
             <thead><tr><th>Planets per 100 stars</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
             <tbody>
-              <tr><td>Fresh Discovery sample</td><td>28.2 ± 4.9</td><td>3.4 ± 1.8</td></tr>
+              <tr><td>Discovery · 120 FGK, 60 M</td><td>26.1 ± 4.5</td><td>3.7 ± 1.9</td></tr>
+              <tr><td>Same stars, survey host weights</td><td>31.5 ± 5.4</td><td>4.7 ± 2.4</td></tr>
               <tr><td>Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
             </tbody>
           </table>
         </div>
         <p>
-          Both independent samples produce too many giants at 2–8&nbsp;AU relative to
-          the survey. At 8–32&nbsp;AU the estimate varies considerably between samples.
-          The model helps explore how planets form. Its planet frequencies remain
-          unreliable as predictions for real stars.
+          The sample has too many giants at 2–8&nbsp;AU and too few at 8–32&nbsp;AU
+          compared with the survey’s central estimates. Giving more weight to FGK
+          stars widens the inner discrepancy. In the outer band none of the 60 M-dwarf
+          systems contributes a giant, so the uncertainty there is particularly hard
+          to estimate. These experiments illustrate formation mechanisms. They cannot
+          predict how often a real star hosts a giant.
         </p>
         <p>
           Run <code>cargo run --release --example population_benchmark -- --audit</code>
-          to check this sample and three seeds for each of the ten presets. Presets stay
+          to check this sample and three seeds for each of the ten presets. Add
+          <code>--per-star</code> for a CSV of individual Discovery results. Presets stay
           outside the population statistics. The checks sample the disk, orbits, body
           properties, water inventory and moon periods. They also compare the final chart
           with the planet census. Across all 210 runs the mass budget monitor
-          records a maximum discrepancy of about 2.1 × 10<sup>−10</sup>&nbsp;M⊕.
+          records a maximum discrepancy of about 1.4 × 10<sup>−10</sup>&nbsp;M⊕.
           This checks how accurately the model tracks mass transfers. It cannot
           establish long-term orbital stability.
         </p>
         <h3 id="convergence">What changes with smaller timesteps?</h3>
         <p>
-          <code>cargo run --release --example convergence</code> repeats the three presets below
-          with their default seeds at 9.25&nbsp;Myr, halving the disk and orbital timesteps twice.
-          Each column gives the total mass of surviving bodies in M⊕, followed by the
-          planet count in parentheses.
+          Try <code>cargo run --release --example convergence -- --compact</code>.
+          This test follows 24 compact systems to 9.25&nbsp;Myr and repeats each seed
+          with both the disk and orbital steps reduced to a quarter. Short orbits make
+          these systems a demanding test of encounter timing.
         </p>
         <div class="table-wrap">
           <table class="audit-table">
-            <thead><tr><th>Disk step</th><th>1,850 yr</th><th>925 yr</th><th>462.5 yr</th></tr></thead>
+            <thead><tr><th>Mean per system</th><th>Default</th><th>Quarter steps</th><th>Paired change</th></tr></thead>
             <tbody>
-              <tr><td>Solar System Analog</td><td>1,043.42 (13)</td><td>1,045.67 (12)</td><td>1,047.67 (13)</td></tr>
-              <tr><td>Compact Super-Earths</td><td>29.68 (6)</td><td>18.26 (5)</td><td>25.10 (4)</td></tr>
-              <tr><td>Grand Tack</td><td>1,884.69 (12)</td><td>1,893.14 (14)</td><td>1,894.46 (12)</td></tr>
+              <tr><td>Surviving mass (M⊕)</td><td>25.55</td><td>24.13</td><td>−1.41 ± 0.94</td></tr>
+              <tr><td>Planets</td><td>4.46</td><td>4.96</td><td>+0.50 ± 0.43</td></tr>
+              <tr><td>Impacts</td><td>27.83</td><td>25.12</td><td>−2.71 ± 1.49</td></tr>
             </tbody>
           </table>
         </div>
         <p>
-          Giant counts stay at three, zero and four respectively. The compact system’s
-          mass and planet count vary substantially. Even the solar run records 11, 16 and 15
-          impacts. These results do not establish convergence of individual planetary histories.
+          Each change is the finer result minus the default for the same seed, averaged
+          before rounding. The ± value is one standard error across the 24 differences.
+          Increases and decreases can cancel. Ignoring the sign, the average differences
+          are 3.62&nbsp;M⊕, 1.50 planets and 6.21 impacts. A particular system can have a
+          different history even when the averages look similar.
         </p>
         <p>
-          Add <code>-- --ensemble</code> for six matched seeds per preset, including
-          separate tests of the disk interval and the target orbital step. The orbital
-          integrator uses an integer number of steps per interval, rounded up.
-          In Compact Super-Earths the mean surviving mass is 22.42&nbsp;M⊕ at default
-          resolution, 25.07 with the disk interval halved, 25.73 with the orbital target
-          halved and 21.82 with both quartered. The mean number of encounters rises
-          from 15.0 to 24.7 between the default and finest runs. Event counts remain
-          sensitive to time resolution even when mean mass is similar.
+          The <code>--ensemble</code> option tests six other seeds each for Solar System
+          Analog, Compact Super-Earths and Grand Tack. It also halves just the disk
+          interval or just the orbital target. The integrator rounds the number of
+          orbital steps in each interval up to a whole number.
         </p>
         <div class="note honesty">
           <span class="tag">Mass and motion</span>
           <p>
             Open the epoch indicator to see a sample taken about every 0.1&nbsp;Myr.
             The mass residual starts with the initial disk plus injected mass, then subtracts
-            the remaining disk, surviving bodies and recorded losses. Its magnitude stays
-            below 1.5 × 10<sup>−10</sup>&nbsp;M⊕ in these nine runs. This checks transfers
+            the remaining disk, surviving bodies and recorded losses. This checks transfers
             between components. Disk losses include the net change inside the grid solver,
             so this check cannot isolate numerical losses within that solver.
           </p>
@@ -1868,9 +1830,7 @@
           </p>
           <p>
             At a displayed age of 100&nbsp;Myr, only about 1,405 orbital years elapse.
-            In the solar run the total mechanical energy differs by 1.45% from its value
-            at 25&nbsp;Myr. Impacts, mass loss and modelled stirring can all affect this
-            comparison. The isolated gravity test in <a href="#s02">Section 2</a> measures
+            Impacts, mass loss and modelled stirring affect the energy budget. The isolated gravity test in <a href="#s02">Section 2</a> measures
             numerical conservation separately.
           </p>
         </div>

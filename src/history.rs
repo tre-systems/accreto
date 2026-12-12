@@ -9,6 +9,7 @@ use serde::Serialize;
 pub struct History {
     points: Vec<Point>,
     first_gas: bool,
+    crossover: bool,
     giant: bool,
     last_regular: f64,
     spacing: f64,
@@ -89,6 +90,17 @@ impl Body {
             self.history
                 .points
                 .push(Point::new(self, age, snow, Some("First disk gas captured")));
+        }
+        // Only mark direct gas capture. A merger can deliver a pre-existing
+        // envelope without this branch ever crossing over by cooling.
+        if !self.history.crossover && captured > 0. {
+            let core = self.solid_mass_me();
+            if self.gas_me >= core && self.gas_me - captured < core {
+                self.history.crossover = true;
+                self.history
+                    .points
+                    .push(Point::new(self, age, snow, Some("Envelope crossover")));
+            }
         }
         if !self.history.giant
             && self.total_mass_me() >= 30.
@@ -210,6 +222,33 @@ mod tests {
         assert_eq!(track.points[0].event, Some("Seed formed"));
         assert_eq!(track.points[1].event, Some("Gas giant threshold"));
         assert_eq!(track.points[2].encounter.as_ref().unwrap().other, 1009);
+    }
+
+    #[test]
+    fn gas_capture_marks_crossover_once_and_separately_from_classification() {
+        let mut sim = Simulation::new(SimConfig::default());
+        let b = &mut sim.bodies[0];
+        b.iron_me = 3.;
+        b.silicate_me = 7.;
+        b.water_me = 0.;
+        for (age, gas, captured) in [(1., 9., 9.), (2., 10., 1.), (3., 20., 10.)] {
+            b.gas_me = gas;
+            b.record_growth(age, 2., captured);
+        }
+        let events: Vec<_> = b.history.points.iter().filter_map(|p| p.event).collect();
+        assert_eq!(
+            events,
+            [
+                "Seed formed",
+                "First disk gas captured",
+                "Envelope crossover",
+                "Gas giant threshold"
+            ]
+        );
+        let other = &mut sim.bodies[1];
+        other.gas_me = 10.;
+        other.record_growth(3., 2., 0.1);
+        assert!(!other.history.crossover);
     }
 
     #[test]
