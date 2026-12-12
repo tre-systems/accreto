@@ -17,14 +17,16 @@
 
 use crate::camera::Camera;
 use crate::disk::GRID_BINS;
-use crate::physics::{BodyKind, MAX_GPU_BODIES, Moon, MoonComposition, Simulation, StarRole};
+use crate::physics::{
+    BodyKind, MAX_GPU_BODIES, Moon, MoonComposition, OrbitGuide, Simulation, StarRole,
+};
 use crate::postprocess::{NEBULA_FORMAT, PostProcess};
 use crate::units::{
     PlanetScaleMode, adaptive_zoom_scale, blackbody_rgb, effective_luminosity, hill_radius_au,
     star_effective_temp_k, star_radius_au,
 };
 use bytemuck::{Pod, Zeroable};
-use glam::{DVec3, Vec3, Vec3Swizzles, Vec4};
+use glam::{Vec3, Vec3Swizzles, Vec4};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use std::f32::consts::TAU;
@@ -1930,10 +1932,7 @@ impl Renderer {
 
             self.orbit_indices_scratch.clear();
             for (i, b) in sim.bodies.iter().enumerate() {
-                if b.alive
-                    && b.eccentricity < 0.92
-                    && (b.total_mass_me() >= 0.20 || sim.selected_body_id == Some(b.id))
-                {
+                if b.alive && (b.total_mass_me() >= 0.20 || sim.selected_body_id == Some(b.id)) {
                     self.orbit_indices_scratch.push(i);
                 }
             }
@@ -1975,18 +1974,13 @@ impl Renderer {
                 // The cached elements only change on disk ticks. Evaluate the
                 // trail at the same fractional Verlet drift as the planet.
                 let dt = sim.display_dt();
-                let pos = b.display_position(dt);
-                let Some(orbit) = OrbitArc::new(
-                    pos,
-                    b.vel + b.acc * dt,
-                    sim.host_mass_solar() + b.total_mass_solar(),
-                ) else {
+                let Some(orbit) = OrbitArc::new(sim.orbit_guide(b, dt)) else {
                     continue;
                 };
 
                 // Fine angular spacing keeps zoomed-in arcs round as their heads advance.
                 let segs = if is_sel { 384 } else { 192 };
-                let mut prev = pos.as_vec3();
+                let mut prev = b.display_position(dt).as_vec3();
                 for i in 1..=segs {
                     let frac = i as f32 / segs as f32;
                     let pt = orbit.trailing_point(frac * arc_span);
@@ -2091,6 +2085,7 @@ impl Renderer {
 /// Instantaneous Kepler ellipse in a body-centred radial/tangential basis.
 /// The vector form stays continuous through circular orbits and angle wraps.
 struct OrbitArc {
+    focus: Vec3,
     radial: Vec3,
     tangent: Vec3,
     eccentricity: Vec3,
@@ -2098,7 +2093,13 @@ struct OrbitArc {
 }
 
 impl OrbitArc {
-    fn new(pos: DVec3, vel: DVec3, mu: f64) -> Option<Self> {
+    fn new(guide: OrbitGuide) -> Option<Self> {
+        let OrbitGuide {
+            focus,
+            relative_pos: pos,
+            relative_vel: vel,
+            mu,
+        } = guide;
         let h = pos.cross(vel);
         let radial = pos.try_normalize()?;
         let eccentricity = vel.cross(h) / mu - radial;
@@ -2106,6 +2107,7 @@ impl OrbitArc {
             return None;
         }
         Some(Self {
+            focus: focus.as_vec3(),
             radial: radial.as_vec3(),
             tangent: h.try_normalize()?.cross(radial).as_vec3(),
             eccentricity: eccentricity.as_vec3(),
@@ -2116,7 +2118,7 @@ impl OrbitArc {
     fn trailing_point(&self, angle: f32) -> Vec3 {
         let (sin, cos) = angle.sin_cos();
         let dir = self.radial * cos - self.tangent * sin;
-        dir * (self.semi_latus_rectum / (1.0 + self.eccentricity.dot(dir)))
+        self.focus + dir * (self.semi_latus_rectum / (1.0 + self.eccentricity.dot(dir)))
     }
 }
 
@@ -2288,6 +2290,7 @@ fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
 mod tests {
     use super::*;
     use crate::scenarios::{ScenarioId, SimConfig};
+    use glam::DVec3;
 
     #[test]
     fn stellar_eclipses_use_physical_radii_and_front_to_back_order() {
@@ -2305,16 +2308,72 @@ mod tests {
         // Inclined orbit with p = 1, e = 0.6 and mu = 1.
         let x = DVec3::X;
         let y = DVec3::new(0.0, 0.6, -0.8);
+        let arc_for = |pos, vel| {
+            OrbitArc::new(OrbitGuide {
+                focus: DVec3::ZERO,
+                relative_pos: pos,
+                relative_vel: vel,
+                mu: 1.,
+            })
+        };
         for angle in [-0.01_f64, 0.0, 0.74, 3.26, 5.4] {
             let (sin, cos) = angle.sin_cos();
             let pos = (x * cos + y * sin) / (1.0 + 0.6 * cos);
             let vel = -x * sin + y * (0.6 + cos);
-            let arc = OrbitArc::new(pos, vel, 1.0).unwrap();
+            let arc = arc_for(pos, vel).unwrap();
             assert!(arc.trailing_point(0.0).distance(pos.as_vec3()) < 1e-6);
             assert!(arc.trailing_point(angle as f32).distance(Vec3::X / 1.6) < 1e-6);
         }
-        assert!(OrbitArc::new(x, y * 2.0, 1.0).is_none());
-        assert!(OrbitArc::new(x, x, 1.0).is_none());
+        assert!(arc_for(x, y * 2.0).is_none());
+        assert!(arc_for(x, x).is_none());
+    }
+
+    #[test]
+    fn stellar_reflex_does_not_flex_outer_trails_or_shift_belt_edges() {
+        // Hold a circular outer system fixed about the star–giant barycentre.
+        // In host coordinates every distant body shares the same reflex motion.
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        sim.bodies.truncate(8);
+        sim.gas_fraction = 0.;
+        let star = sim.host_mass_solar();
+        sim.bodies[0].gas_me = 1200.;
+        let giant = sim.bodies[0].total_mass_solar();
+        let mass = star + giant;
+        for phase in [0_f64, 1.6, 3.1, 4.7] {
+            let (s, c) = phase.sin_cos();
+            let p = DVec3::new(c, 0., -s) * 0.08;
+            let v = DVec3::new(-s, 0., -c) * (mass / 0.08).sqrt();
+            sim.bodies[0].pos = p;
+            sim.bodies[0].vel = v;
+            for (i, b) in sim.bodies.iter_mut().enumerate().skip(1) {
+                let r = if i == 7 { 26. } else { 17. + i as f64 };
+                b.iron_me = 0.;
+                b.silicate_me = if i == 7 { 1. } else { 0.04 };
+                b.water_me = 0.;
+                b.gas_me = 0.;
+                b.pos = DVec3::X * r + p * (giant / mass);
+                b.vel = -DVec3::Z * ((mass + b.total_mass_solar()) / r).sqrt() + v * (giant / mass);
+                let el = crate::units::compute_orbital_elements(
+                    b.pos,
+                    b.vel,
+                    star,
+                    b.total_mass_solar(),
+                );
+                b.semi_major_axis_au = el.semi_major_axis_au;
+                b.resolved_orbit = el.resolved_axis();
+            }
+            let outer = &sim.bodies[7];
+            let arc = OrbitArc::new(sim.orbit_guide(outer, 0.)).unwrap();
+            assert!(arc.trailing_point(0.).distance(outer.pos.as_vec3()) < 1e-5);
+            assert!(arc.eccentricity.length() < 1e-6);
+            let snap = sim.snapshot();
+            let plotted = snap.chart_bodies.iter().find(|b| b.id == outer.id).unwrap();
+            assert_eq!(plotted.semi_major_axis_au, outer.semi_major_axis_au);
+            assert!((plotted.guide_axis_au - 26.).abs() < 1e-8);
+            assert_eq!(snap.belts.len(), 1);
+            assert!((snap.belts[0].inner_au - 18.).abs() < 1e-8);
+            assert!((snap.belts[0].outer_au - 23.).abs() < 1e-8);
+        }
     }
 
     #[test]

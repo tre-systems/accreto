@@ -1307,9 +1307,21 @@
           telescope resolution and noise.
         </p>
         <p>
-          <strong>Reading the lineup.</strong> Positions and AU labels follow a short,
-          smoothed estimate of orbital semi-major axis. Thin lines connect crowded
-          planets to the ruler. The inspector shows the current orbital elements.
+          <strong>Reading the orbits.</strong> A close-in giant pulls its star back and
+          forth. Measuring a distant orbit from that moving star can make the whole
+          ellipse appear to flex. The trails, mass plot and lineup use an approximate
+          centre of mass for the host and inner bodies, inspired by
+          <a href="https://rebound.hanno-rein.de/ipython_examples/OrbitalElements/">Jacobi coordinates</a>.
+          Bodies within a third of the plotted body’s distance have full weight,
+          tapering to zero at two thirds. The inspector shows the current orbital
+          elements relative to the host. These display choices leave the simulated
+          trajectories unchanged.
+        </p>
+        <p>
+          <strong>Reading the lineup.</strong> Planet positions and AU labels follow
+          a smoothed semi-major axis. Thin lines connect crowded planets to the ruler.
+          Belt edges follow the 10th and 90th percentiles of the group’s semi-major
+          axes and move gradually as members join or leave.
         </p>
 
         <!-- Diagram 5: Hybrid Pipeline + Log-AU Scale Ruler -->

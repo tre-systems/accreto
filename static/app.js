@@ -224,7 +224,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     const present = new Set(bodies.map(b => b.id));
     for (const id of tracks.keys()) if (!present.has(id)) tracks.delete(id);
     return bodies.map(b => {
-      const target = Math.log(b.semi_major_axis_au);
+      const target = Math.log(b.guide_axis_au ?? b.semi_major_axis_au);
       let track = tracks.get(b.id);
       if (!track) {
         track = { logA: target, x: null, rank: tracks.size };
@@ -237,6 +237,59 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       else moving = true;
       return { ...b, semi_major_axis_au: Math.exp(track.logA) };
     });
+  };
+
+  // The outer percentiles of a small group can move by a whole orbit
+  // when one member changes. Match by radial overlap, since labels can
+  // repeat and the three most populated belts can change order.
+  let beltTracks = [];
+  let nextBeltId = 0;
+  const smoothBelts = (belts, dt, reset) => {
+    if (reset) {
+      beltTracks = [];
+      nextBeltId = 0;
+    }
+    for (const t of beltTracks) t.active = false;
+    for (const belt of belts) {
+      const lo = Math.log(belt.inner_au);
+      const hi = Math.log(belt.outer_au);
+      let track;
+      let best = 0;
+      for (const t of beltTracks) {
+        if (t.active) continue;
+        const overlap = Math.min(t.hi, hi) - Math.max(t.lo, lo);
+        const score = overlap / (Math.max(t.hi, hi) - Math.min(t.lo, lo));
+        if (score > best) {
+          best = score;
+          track = t;
+        }
+      }
+      if (!track) {
+        track = { id: nextBeltId++, lo, hi, edgeLo: lo, edgeHi: hi, opacity: reset ? 1 : 0 };
+        beltTracks.push(track);
+      }
+      track.active = true;
+      track.belt = belt;
+      track.lo = lo;
+      track.hi = hi;
+    }
+    const ease = (x, target, tau, epsilon) => {
+      if (Math.abs(target - x) < epsilon) return target;
+      moving = true;
+      return x + (target - x) * -Math.expm1(-dt / tau);
+    };
+    for (const t of beltTracks) {
+      t.opacity = ease(t.opacity, t.active ? 1 : 0, 0.16, 0.01);
+      // Two short passes ease into a membership change as well as out of it.
+      t.lagLo = ease(t.lagLo ?? t.lo, t.lo, 0.32, 0.0002);
+      t.lagHi = ease(t.lagHi ?? t.hi, t.hi, 0.32, 0.0002);
+      t.edgeLo = ease(t.edgeLo, t.lagLo, 0.32, 0.0002);
+      t.edgeHi = ease(t.edgeHi, t.lagHi, 0.32, 0.0002);
+      const ice = t.belt.icy_frac > 0.32 || /Kuiper|Ice/.test(t.belt.label) ? 1 : 0;
+      t.ice = ease(t.ice ?? ice, ice, 0.4, 0.01);
+    }
+    beltTracks = beltTracks.filter(t => t.active || t.opacity > 0);
+    return beltTracks;
   };
 
   const PRIMARY_AU_TICKS = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100];
@@ -1305,7 +1358,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       smoothLogMax = null;
     }
 
-    // Keep exact telemetry for the inspector, charts and exported poster.
+    // Keep the original telemetry intact for inspection and export.
     tel = { ...tel, chart_bodies: smoothOrbits(tel, dt) };
     const { aMin: nextMin, aMax: nextMax } = evaluateRungBounds(tel, lockedMin, lockedMax, showSolarRef);
     lockedMin = nextMin;
@@ -1501,19 +1554,20 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       ctx.restore();
     }
 
-    // 3. Asteroid Belts & Kuiper Belts (rendered before planets at true log10 bounds!)
+    // 3. Ease belt boundaries on the same logarithmic ruler as the planets.
     hitTargets = [];
-    const belts = tel.belts || [];
-    for (let bi = 0; bi < belts.length; bi++) {
-      const belt = belts[bi];
-      const bx0 = toX(belt.inner_au);
-      const bx1 = toX(belt.outer_au);
+    for (const track of smoothBelts(tel.belts || [], dt, resetBounds)) {
+      const { belt, id, ice } = track;
+      const bx0 = toX(Math.exp(track.edgeLo));
+      const bx1 = toX(Math.exp(track.edgeHi));
       const bw = Math.max(12, bx1 - bx0);
-      const isIcy = belt.icy_frac > 0.32 || belt.label.includes('Kuiper') || belt.label.includes('Ice');
-      const isBeltHover = hoveredTarget && hoveredTarget.type === 'belt' && hoveredTarget.belt.label === belt.label;
+      const tint = (r, g, b, dr, dg, db) => `${r + ice * dr}, ${g + ice * dg}, ${b + ice * db}`;
+      const isBeltHover = hoveredTarget?.type === 'belt' && hoveredTarget.id === id;
 
+      ctx.save();
+      ctx.globalAlpha = track.opacity;
       const bGrad = ctx.createLinearGradient(bx0, 0, bx0 + bw, 0);
-      const rgb = isIcy ? '138, 202, 255' : '226, 180, 128';
+      const rgb = tint(226, 180, 128, -88, 22, 127);
       const peakA = isBeltHover ? 0.18 : 0.09;
       bGrad.addColorStop(0.0, `rgba(${rgb}, 0)`);
       bGrad.addColorStop(0.25, `rgba(${rgb}, ${peakA})`);
@@ -1522,10 +1576,11 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       ctx.fillStyle = bGrad;
       ctx.fillRect(bx0, 12, bw, axisY - 14);
 
+      const rockColor = tint(218, 192, 160, -32, 32, 95);
       const nRocks = Math.min(72, Math.max(24, Math.round(belt.count * 1.4)));
       const bandHalfH = (axisY - 22) * 0.42;
       for (let rIdx = 0; rIdx < nRocks; rIdx++) {
-        const s0 = bi * 97 + rIdx * 13.37;
+        const s0 = id * 97 + rIdx * 13.37;
         const u = hash01(s0);
         // Gaussian-ish vertical scatter around ecliptic midline
         const v = (hash01(s0 + 1.9) + hash01(s0 + 4.3) - 1.0);
@@ -1533,9 +1588,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         const ry = cy + v * bandHalfH;
         const rad = (0.65 + hash01(s0 + 7.1) * 1.35) * scale;
         const alpha = (0.34 + 0.48 * (1.0 - Math.abs(v))) * (isBeltHover ? 1.25 : 1.0);
-        ctx.fillStyle = isIcy
-          ? `rgba(186, 224, 255, ${Math.min(0.95, alpha)})`
-          : `rgba(218, 192, 160, ${Math.min(0.95, alpha)})`;
+        ctx.fillStyle = `rgba(${rockColor}, ${Math.min(0.95, alpha)})`;
         ctx.beginPath();
         ctx.ellipse(rx, ry, rad * 1.2, rad * 0.85, hash01(s0 + 9.2) * Math.PI, 0, Math.PI * 2);
         ctx.fill();
@@ -1543,17 +1596,20 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
 
       const beltCx = bx0 + bw * 0.5;
       const lblHalfW = belt.label.length * 2.5 + 8;
-      if (bw >= 44 && !occupiedTopLabels.some((l) => Math.abs(l.x - beltCx) < l.hw + lblHalfW)) {
+      if (track.active && bw >= 44 && !occupiedTopLabels.some((l) => Math.abs(l.x - beltCx) < l.hw + lblHalfW)) {
         occupiedTopLabels.push({ x: beltCx, hw: lblHalfW });
         ctx.font = '500 8.5px -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.fillStyle = isIcy ? 'rgba(166, 214, 255, 0.62)' : 'rgba(228, 198, 162, 0.58)';
+        ctx.fillStyle = `rgba(${tint(228, 198, 162, -62, 16, 93)}, 0.6)`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
         ctx.fillText(belt.label, beltCx, 4);
       }
 
+      ctx.restore();
+      if (!track.active || track.opacity < 0.1) continue;
       hitTargets.push({
         type: 'belt',
+        id,
         x: bx0 + bw * 0.5,
         x0: bx0,
         x1: bx0 + bw,
@@ -2050,7 +2106,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         hoveredTarget = match || null;
       } else {
         const match = hitTargets.find(
-          (t) => t.type === 'belt' && t.belt.label === hoveredTarget.belt.label,
+          (t) => t.type === 'belt' && t.id === hoveredTarget.id,
         );
         hoveredTarget = match || null;
       }
@@ -2098,7 +2154,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       (hit?.type !== hoveredTarget?.type) ||
       (hit?.type === 'planet' && hit.id !== hoveredTarget?.id) ||
       (hit?.type === 'star' && hit.star.id !== hoveredTarget?.star?.id) ||
-      (hit?.type === 'belt' && hit.belt.label !== hoveredTarget?.belt?.label);
+      (hit?.type === 'belt' && hit.id !== hoveredTarget?.id);
     hoveredTarget = hit;
     canvasEl.classList.toggle('is-hovering', hit?.type === 'planet');
     updateTooltip(false);
@@ -3524,7 +3580,8 @@ function createMassChart(canvasEl, onPickBodyId) {
     const bodies = (tel.chart_bodies || []).filter(
       (b) => b.semi_major_axis_au > 0 && b.mass_me > 0,
     );
-    const distances = bodies.map((b) => b.semi_major_axis_au);
+    const axis = b => b.guide_axis_au ?? b.semi_major_axis_au;
+    const distances = bodies.map(axis);
     const minA = Math.floor(Math.log10(Math.min(0.035, ...distances)));
     const maxA = Math.ceil(Math.log10(Math.max(42, ...distances)));
     const minM = -2;
@@ -3591,7 +3648,7 @@ function createMassChart(canvasEl, onPickBodyId) {
     // Plot bodies
     plottedPoints = [];
     for (const b of bodies) {
-      const x = toX(b.semi_major_axis_au);
+      const x = toX(axis(b));
       const y = toY(b.mass_me);
       const isSelected = tel.selected_id === b.id;
       const r = Math.max(2.1, Math.min(6.4, 2.2 + Math.log10(Math.max(b.mass_me, 0.02) + 1) * 1.65));

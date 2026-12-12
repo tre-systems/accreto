@@ -754,6 +754,8 @@ pub struct PlanetSnapshot {
     pub radius_re: f64,
     pub density_g_cm3: f64,
     pub semi_major_axis_au: f64,
+    /// Display only. The inspector and numerical experiments keep the host-centred axis.
+    pub guide_axis_au: f64,
     pub birth_a_au: f64,
     pub eccentricity: f64,
     pub inclination_deg: f64,
@@ -910,6 +912,14 @@ pub struct SystemTelemetry {
 const TICK_SEC: f64 = 0.01;
 const ORBIT_YR_PER_SEC: f64 = 2.6;
 pub const MYR_PER_SEC: f64 = 0.185;
+
+/// Instantaneous two-body guide in a translating frame. Never integrated.
+pub(crate) struct OrbitGuide {
+    pub focus: DVec3,
+    pub relative_pos: DVec3,
+    pub relative_vel: DVec3,
+    pub mu: f64,
+}
 
 pub struct Simulation {
     pub config: SimConfig,
@@ -1879,6 +1889,54 @@ impl Simulation {
     /// The interpolated positions never feed back into the dynamics.
     pub fn display_dt(&self) -> f64 {
         self.pending_sec * ORBIT_YR_PER_SEC * CODE_TIME_PER_YEAR
+    }
+
+    /// The host's reflex velocity can be a large fraction of an outer
+    /// body's orbital speed. Like Jacobi elements, measure the guide from
+    /// the barycentre of the host and well-separated inner bodies. Taper
+    /// the contribution of neighbours so an orbit crossing cannot switch
+    /// frames abruptly. The rendered planet itself stays in host coordinates.
+    pub(crate) fn orbit_guide(&self, body: &Body, dt: f64) -> OrbitGuide {
+        let pos = body.display_position(dt);
+        let r = pos.length().max(1e-9);
+        let mut mass = self.host_mass_solar();
+        let mut focus = DVec3::ZERO;
+        let mut velocity = DVec3::ZERO;
+        for inner in &self.bodies {
+            if !inner.alive || inner.id == body.id || inner.is_rogue || !inner.resolved_orbit {
+                continue;
+            }
+            let p = inner.display_position(dt);
+            // Full weight inside r/3, zero beyond 2r/3.
+            if p.length_squared() >= (4. / 9.) * r * r {
+                continue;
+            }
+            let t = (2. - 3. * p.length() / r).clamp(0., 1.);
+            let weight = inner.total_mass_solar() * t * t * (3. - 2. * t);
+            mass += weight;
+            focus += p * weight;
+            velocity += (inner.vel + inner.acc * dt) * weight;
+        }
+        focus /= mass;
+        OrbitGuide {
+            focus,
+            relative_pos: pos - focus,
+            relative_vel: body.vel + body.acc * dt - velocity / mass,
+            mu: mass + body.total_mass_solar(),
+        }
+    }
+
+    fn guide_axis(&self, body: &Body) -> f64 {
+        if !body.alive || !body.resolved_orbit || body.is_rogue {
+            return body.semi_major_axis_au;
+        }
+        let guide = self.orbit_guide(body, 0.);
+        let el = compute_orbital_elements(guide.relative_pos, guide.relative_vel, guide.mu, 0.);
+        if el.resolved_axis() {
+            el.semi_major_axis_au
+        } else {
+            body.semi_major_axis_au
+        }
     }
 
     /// Satellite phases are integrated once per complete disk step.
@@ -3883,7 +3941,7 @@ impl Simulation {
 
     /// Cluster surviving minor bodies (< 0.12 M_earth) into genuine Asteroid & Kuiper Belts
     /// bounded by major planetary orbits (>= 0.12 M_earth) once the gas nebula begins clearing.
-    fn detect_belts(&self, major_a: &[f64]) -> Vec<BeltSnapshot> {
+    fn detect_belts(&self, axes: &[f64], major_a: &[f64]) -> Vec<BeltSnapshot> {
         // Primordial gas-rich protoplanetary disks are nebulae, not cleared Asteroid/Kuiper debris belts!
         if self.gas_fraction > 0.35 {
             return Vec::new();
@@ -3891,17 +3949,18 @@ impl Simulation {
         let mut minors: Vec<(f64, f64, f64)> = self
             .bodies
             .iter()
-            .filter(|b| {
+            .zip(axes)
+            .filter(|(b, a)| {
                 b.alive
                     && !b.is_rogue
                     && b.resolved_orbit
                     && b.total_mass_me() < 0.12
-                    && b.semi_major_axis_au < self.disk.r_out * 1.4
+                    && **a < self.disk.r_out * 1.4
             })
-            .map(|b| {
+            .map(|(b, &a)| {
                 let m = b.total_mass_me();
                 let wf = if m > 0.0 { b.water_me / m } else { 0.0 };
-                (b.semi_major_axis_au, m, wf)
+                (a, m, wf)
             })
             .collect();
         if minors.len() < 6 {
@@ -3909,7 +3968,7 @@ impl Simulation {
         }
         minors.sort_by(|x, y| x.0.total_cmp(&y.0));
 
-        // Partition minors by major planet radial walls (with +/-12% Hill clearance)
+        // Split the minor bodies at major orbits, excluding a 9% band around each.
         let mut raw_groups: Vec<Vec<(f64, f64, f64)>> = Vec::new();
         let mut cur: Vec<(f64, f64, f64)> = Vec::new();
         let mut p_idx = 0usize;
@@ -3936,8 +3995,9 @@ impl Simulation {
         let outermost_giant_a = self
             .bodies
             .iter()
-            .filter(|b| b.alive && b.total_mass_me() >= 4.0)
-            .map(|b| b.semi_major_axis_au)
+            .zip(axes)
+            .filter(|(b, _)| b.is_counted_planet() && b.total_mass_me() >= 4.0)
+            .map(|(_, &a)| a)
             .fold(0.0_f64, f64::max);
 
         let mut belts = Vec::new();
@@ -4140,8 +4200,10 @@ impl Simulation {
         let mut sub_neptune_count = 0usize;
         let mut rocky_planet_count = 0usize;
 
+        let axes: Vec<_> = self.bodies.iter().map(|b| self.guide_axis(b)).collect();
         let make_snapshot =
-            |b: &Body, rank: Option<usize>, include_origin: bool| -> PlanetSnapshot {
+            |idx: usize, rank: Option<usize>, include_origin: bool| -> PlanetSnapshot {
+                let b = &self.bodies[idx];
                 let kind = b.classify();
                 let total = b.total_mass_me().max(1e-9);
                 let label = if b.is_rogue {
@@ -4177,6 +4239,7 @@ impl Simulation {
                     radius_re: b.physical_radius_earth(),
                     density_g_cm3: b.density_g_cm3(),
                     semi_major_axis_au: b.semi_major_axis_au,
+                    guide_axis_au: axes[idx],
                     birth_a_au: b.birth_a_au,
                     eccentricity: b.eccentricity,
                     inclination_deg: b.inclination_deg,
@@ -4234,21 +4297,22 @@ impl Simulation {
         let mut chart_bodies: Vec<PlanetSnapshot> = self
             .bodies
             .iter()
-            .filter(|b| b.alive && !b.is_rogue && b.resolved_orbit && b.total_mass_me() >= 0.015)
-            .map(|b| make_snapshot(b, rank_map.get(&b.id).copied(), false))
+            .enumerate()
+            .filter(|(_, b)| {
+                b.alive && !b.is_rogue && b.resolved_orbit && b.total_mass_me() >= 0.015
+            })
+            .map(|(idx, b)| make_snapshot(idx, rank_map.get(&b.id).copied(), false))
             .collect();
         chart_bodies.sort_by(|a, b| a.semi_major_axis_au.total_cmp(&b.semi_major_axis_au));
 
         let selected_body = self
             .selected_body_id
-            .and_then(|id| self.body_by_id(id))
-            .map(|b| make_snapshot(b, rank_map.get(&b.id).copied(), true));
+            .and_then(|id| self.bodies.iter().position(|b| b.alive && b.id == id))
+            .map(|idx| make_snapshot(idx, rank_map.get(&self.bodies[idx].id).copied(), true));
 
-        let major_a: Vec<f64> = major_indices
-            .iter()
-            .map(|&idx| self.bodies[idx].semi_major_axis_au)
-            .collect();
-        let belts = self.detect_belts(&major_a);
+        let mut major_a: Vec<f64> = major_indices.iter().map(|&idx| axes[idx]).collect();
+        major_a.sort_by(f64::total_cmp);
+        let belts = self.detect_belts(&axes, &major_a);
         let impacts: Vec<ImpactSnapshot> = self
             .impact_events
             .iter()
