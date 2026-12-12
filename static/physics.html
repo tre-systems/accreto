@@ -1005,8 +1005,8 @@
             <strong>Four Leinhardt &amp; Stewart (2012) impact regimes <a href="#r36">[36]</a>:</strong>
             Comparing specific impact energy <var>Q</var><sub>R</sub> to the oblique disruption
             threshold <var>Q</var><sub>RD</sub>*(<var>b</var>) branches collisions into
-            <em>Accretion</em>, high-angular-momentum <em>Oblique Giant</em> mergers (forming
-            synestia-like vapor rings <a href="#r37">[37]</a> and impact-born rocky moons),
+            <em>Accretion</em>, high-angular-momentum <em>Oblique Giant</em> mergers (which can leave
+            orbiting debris <a href="#r37">[37]</a> and rocky moons),
             <em>Erosive Shatter</em> (returning stripped ice and silicate mantle to
             <code>DiskGrid</code>), and grazing <em>Hit-and-Run</em> encounters
             (<var>b</var>&nbsp;&gt;&nbsp;<var>b</var><sub>crit</sub>,
@@ -1219,16 +1219,19 @@
             The renderer samples the gas more densely near the disk plane and the inner cavity.
             It integrates light and extinction along each ray at half resolution (40 steps on
             desktop, 28 on tablets), then combines the result with the Milky Way backdrop.
-            The disk includes vertically stratified turbulence, host-star spectral scattering, a
-            feathered inner dust cavity anchored to the 1450&nbsp;K silicate sublimation front or
-            circumbinary tidal cavity, tidal wakes, and an edge-on dark equatorial lane.
+            Small grains trace the flared gas layer. Larger particles settle closer to the
+            midplane. Their relative thickness follows √[α/(α + St)], where α represents
+            turbulent mixing and St measures how closely a grain follows the gas.
+            The grid sets the gaps, temperature and pressure rims. Scattering from each star
+            illuminates the dust above the darker midplane. Colour and foreground extinction
+            are approximations, and the gas itself would be hard to see in visible light.
             Each planetary trail traces 225° of the Kepler ellipse that fits the planet’s current
             position and velocity. Encounters can change the actual path.
             The renderer smooths thin lines and dust grains by estimating how much of each pixel
             they cover. It draws planets by raycasting, with analytic polar flattening (up to
             9.2% on Saturn-class giants), multi-star illumination (summing up to three luminous
             stars per fragment for dual/triple crescents, spectral tints, GGX ocean
-            sun-glints, Cassini ring shadows, and analytic moon eclipses), Oren–Nayar/Lommel–Seeliger
+            sun-glints, ring shadows, and analytic moon eclipses), Oren–Nayar/Lommel–Seeliger
             regolith photometry, C¹-smooth gas-giant limb darkening, Claret limb-darkened protostars,
             and 3D orbiting moons (shown when paused or below 0.18× speed). HDR buffers pass through
             a 5-pass Karis/tent progressive bloom pyramid and an AgX Punchy filmic tone curve.
@@ -1236,9 +1239,26 @@
         </ul>
 
         <p>
-          The surface palette responds to bulk composition and age. An impact marks a spot on
-          the rotating rocky surface in the direction of the collision, and its glow fades
-          as excess heat falls. Stellar loops, debris filaments and the shape of spiral wakes
+          <strong>Reading a close-up.</strong> The model tracks bulk ingredients and heat.
+          Coasts, glacial fractures, clouds and volcanic plains illustrate possible surfaces.
+          Volatiles include several ices. A blue ocean does not establish liquid water or life.
+          Atmospheric thickness scales with <var>H</var> = <var>kT</var>/(<var>μm</var><sub>u</sub><var>g</var>),
+          using model temperature, surface gravity and an assumed molecular mass. The renderer
+          widens thin limbs for visibility. It cannot determine air pressure or chemistry.
+        </p>
+        <p>
+          A soft disk around a growing giant represents material that could form moons.
+          Narrow bands represent particles around a more mature planet. Their illustrative
+          outer edge lies within the fluid Roche estimate and 30% of the Hill radius at
+          periapsis. The young disk uses the Hill bound alone. The model does not predict
+          whether rings form or how long they survive.
+        </p>
+        <p>
+          Impact plumes follow the encounter plane. The estimated contact temperature
+          sets their initial colour. Up to four recent basins rotate with the rocky surface
+          and cool individually. A large oblique merger can leave a debris ring that fades
+          over 20,000 model years for visibility. This interval does not measure how long
+          impact vapour remains hot. Stellar loops, debris filaments and spiral wakes
           are illustrative. Planetary wake contrast depends on planet mass relative to the
           <a href="https://academic.oup.com/mnras/article/519/4/5800/6979806" target="_blank" rel="noopener">local thermal mass</a>
           <var>M</var><sub>★</sub>(<var>H</var>/<var>r</var>)³. These effects and the exposure

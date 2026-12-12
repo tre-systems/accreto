@@ -84,16 +84,17 @@ fn vs_main(
     }
 
     let is_ejecta = comp > 1.5;
+    let hot = select(0.0, smoothstep(0.06, 0.32, heat), is_ejecta);
     // Keep nearby debris in scale when the camera moves in to follow a planet.
     let focus = clamp(scene.camera_pos.w, 0.0, 1.0);
     let spark_limit = mix(0.014, 0.005, focus);
-    let world_size = p.vel_size.w * select(mix(0.44, 0.54, gas), 1.38, is_ejecta);
-    let min_world = clip_center.w * select(0.0017, 0.0020, is_ejecta);
+    let world_size = p.vel_size.w * mix(mix(0.44, 0.54, gas), 1.38, hot);
+    let min_world = clip_center.w * mix(0.0017, 0.0020, hot);
     // Crisp sub-pixel pinpoint cosmic grains & asteroid belts (tighter in cleared systems!)
-    let max_world = clip_center.w * select(mix(0.0026, 0.0032, gas), spark_limit, is_ejecta);
+    let max_world = clip_center.w * mix(mix(0.0026, 0.0032, gas), spark_limit, hot);
     var size = clamp(max(world_size, min_world), min_world, max_world);
     let area_comp = clamp(world_size / size, 0.34, 1.0);
-    let near_lens_fade = select(smoothstep(0.18, 0.85, clip_center.w), mix(1.0, smoothstep(0.06, 0.38, clip_center.w), focus), is_ejecta);
+    let near_lens_fade = mix(smoothstep(0.18, 0.85, clip_center.w), mix(1.0, smoothstep(0.06, 0.38, clip_center.w), focus), hot);
 
     // Subtle velocity-aligned micro-streaking for blazing hot impact ejecta sparks (capped in screen space!)
     var basis_r = scene.camera_right.xyz;
@@ -110,7 +111,7 @@ fn vs_main(
             basis_r = scene.camera_right.xyz * dir2.x + scene.camera_up.xyz * dir2.y;
             basis_u = -scene.camera_right.xyz * dir2.y + scene.camera_up.xyz * dir2.x;
             sx = 1.0 + 1.55 * clamp(heat - 0.42, 0.0, 1.0);
-            sy = 0.82;
+            sy = 1.0 - 0.18 * smoothstep(0.42, 0.75, heat);
             size = min(size, clip_center.w * (1.28 * spark_limit) / sx);
         }
     }
@@ -128,14 +129,9 @@ fn vs_main(
     var col: vec3<f32>;
     if (is_ejecta) {
         let ice_f = clamp(comp - 2.0, 0.0, 1.0);
-        let t_bb = clamp(heat * 0.58, 0.0, 1.0);
-        let rocky_bb = impact_blackbody(t_bb);
-        let icy_vapor = mix(
-            vec3<f32>(0.32, 0.54, 0.85),
-            vec3<f32>(2.40, 3.20, 4.10),
-            clamp(t_bb * 1.15, 0.0, 1.0),
-        );
-        col = mix(rocky_bb, icy_vapor, ice_f * 0.78);
+        let t_bb = clamp(heat * 0.5, 0.0, 1.0);
+        let dust = mix(rock_col, ice_col, ice_f) * 0.58;
+        col = mix(dust, impact_blackbody(t_bb), smoothstep(0.08, 0.21, t_bb));
     } else {
         let c_t = clamp(comp, 0.0, 1.0);
         let base_c = select(
@@ -156,17 +152,18 @@ fn vs_main(
     let sub_fade = select(1.0, smoothstep(r_sub * 0.58, r_sub * 1.45, r_star), gas > 0.02 && !is_ejecta);
 
     var lane_atten = 1.0;
-    if (gas > 0.02 && !is_ejecta) {
+    if (gas > 0.02 && hot < 1.0 && scene.flags.x > 0.5) {
         let view_edge = 1.0 - abs(scene.camera_forward.y);
         let h_p = 0.056 * pow(r_star, 1.22);
-        let y_mid = exp(-0.5 * pow(world_pos.y / max(h_p, 0.02), 2.0));
+        let height = world_pos.y / max(h_p, 0.02);
+        let y_mid = exp(-0.5 * height * height);
         // Attenuate the ENTIRE self-shadowed midplane (including front rim!) for crisp JWST HH 30 dark lanes
-        lane_atten = exp(-gas * view_edge * view_edge * 3.8 * y_mid);
+        lane_atten = mix(exp(-gas * view_edge * view_edge * 3.8 * y_mid), 1.0, hot);
     }
 
     let density_balance = mix(0.28, 0.17, gas);
     let ejecta_gain = mix(0.24, 0.54, clamp(heat * 0.65, 0.0, 1.0));
-    let intensity = bright * illum * fwd_glint * area_comp * lane_atten * near_lens_fade * sub_fade * select(density_balance, ejecta_gain, is_ejecta);
+    let intensity = bright * illum * fwd_glint * area_comp * lane_atten * near_lens_fade * sub_fade * mix(density_balance, ejecta_gain, hot);
 
     var out: VsOut;
     out.clip_pos = clip;

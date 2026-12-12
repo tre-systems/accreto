@@ -96,8 +96,9 @@ pub struct DiskGrid {
     pub r_co2: f64,
     pub r_co: f64,
 
-    /// Precomputed GPU upload buffer: [sigma_eff_norm, pressure_rim, eta, gap_factor].
-    pub gpu_bins: [[f32; 4]; GRID_BINS],
+    /// First bank is shared with the tracer integrator (gas, rim, eta, gap).
+    /// The second stores optical inputs (H/r, pebbles, H_peb/H, kelvins).
+    pub gpu_bins: [[f32; 4]; GRID_BINS * 2],
     sigma_ref_1au: f64,
     alpha_visc: f64,
     alpha_gap: f64,
@@ -241,7 +242,7 @@ impl DiskGrid {
             r_snow: 3.0,
             r_co2: 8.0,
             r_co: 20.0,
-            gpu_bins: [[0.0; 4]; GRID_BINS],
+            gpu_bins: [[0.0; 4]; GRID_BINS * 2],
             sigma_ref_1au: 60.0,
             alpha_visc: alpha_visc.clamp(1.5e-4, 4.0e-3),
             alpha_gap: (alpha_visc * 3.5).clamp(1.0e-3, 5.0e-3),
@@ -944,6 +945,14 @@ impl DiskGrid {
                 (gap_edge * 2.5 + peb_pile * (1.0 - g_in.min(g_out) as f32) + cb_rim)
                     .clamp(0.0, 2.0);
             self.gpu_bins[k] = [sigma_norm, pressure_rim, self.eta[k] as f32, g_curr as f32];
+            // Approximate settling against turbulent diffusion, assuming Schmidt number 1.
+            let settling = (self.alpha_visc / (self.alpha_visc + self.stokes[k]).max(1e-12)).sqrt();
+            self.gpu_bins[GRID_BINS + k] = [
+                self.h_over_r[k] as f32,
+                peb_pile * 4.0,
+                settling as f32,
+                self.temp_k[k] as f32,
+            ];
         }
     }
 }
@@ -951,6 +960,21 @@ impl DiskGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optical_bins_follow_settling_without_changing_tracer_inputs() {
+        let mut disk = DiskGrid::new(1.0, 1.15, 1.05, 4.0e-4);
+        let k = GRID_BINS / 2;
+        let gas = disk.gpu_bins[k];
+        let dust = disk.gpu_bins[k + GRID_BINS];
+        assert_eq!(dust[0], disk.h_over_r[k] as f32);
+        assert_eq!(dust[3], disk.temp_k[k] as f32);
+        assert!((0.0..1.0).contains(&dust[2]));
+        disk.stokes[k] *= 2.;
+        disk.pack_gpu_bins();
+        assert!(disk.gpu_bins[k + GRID_BINS][2] < dust[2]);
+        assert_eq!(disk.gpu_bins[k], gas);
+    }
 
     #[test]
     fn disk_grid_conserves_gas_and_pebbles_under_withdrawals() {

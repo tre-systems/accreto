@@ -485,6 +485,14 @@ impl PostProcess {
         &self.targets.scene_view
     }
 
+    pub fn nebula_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.single_layout
+    }
+
+    pub fn nebula_group(&self) -> &wgpu::BindGroup {
+        &self.targets.nebula_upsample_bg
+    }
+
     pub fn nebula_half_view(&self) -> &wgpu::TextureView {
         &self.targets.nebula_half_view
     }

@@ -529,7 +529,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     c.restore();
   };
 
-  const drawRingHalf = (c, x, y, rx, ry, tilt, isFront, ringStyle, seed, opacity = 1) => {
+  const drawRingHalf = (c, x, y, rx, ry, tilt, isFront, ringStyle, outer, opacity = 1) => {
     if (opacity <= 0.01) return;
     c.save();
     c.translate(x, y);
@@ -537,7 +537,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     const startA = isFront ? 0 : Math.PI;
     const endA = isFront ? Math.PI : Math.PI * 2;
     let bands;
-    if (ringStyle === 'synestia') {
+    if (ringStyle === 'debris') {
       bands = [
         { f: 1.36, w: 1.8, col: 'rgba(255, 198, 108, 0.62)' },
         { f: 1.62, w: 2.0, col: 'rgba(255, 118, 44, 0.50)' },
@@ -565,10 +565,12 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       ];
     }
     const alphaScale = (isFront ? 1.0 : 0.72) * Math.min(1, Math.max(0, opacity));
-    const jitter = 0.94 + 0.12 * hash01(seed * 31.3);
+    // Compress large young disks to fit the lineup. Preserve narrow rings.
+    const span = Math.min(2.2, outer) - 1.20;
     for (const band of bands) {
       c.beginPath();
-      c.ellipse(0, 0, rx * band.f * jitter, ry * band.f * jitter, 0, startA, endA);
+      const radius = 1.20 + (band.f - 1.20) * span;
+      c.ellipse(0, 0, rx * radius, ry * radius, 0, startA, endA);
       c.strokeStyle = band.col;
       c.globalAlpha = alphaScale;
       c.lineWidth = Math.max(0.9, band.w * (rx / 18));
@@ -582,24 +584,22 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     return t * t * (3 - 2 * t);
   };
 
-  const drawPlanetSphereOn = (c, x, y, r, b, gasFrac = 0) => {
+  const drawPlanetSphereOn = (c, x, y, r, b) => {
     const seed = b.seed || 0.3;
     const fract = (v) => v - Math.floor(v);
     const h1 = fract(seed * 13.37 + 0.19);
     const h2 = fract(seed * 37.91 + 0.43);
     const h3 = fract(seed * 73.13 + 0.71);
 
-    // Continuous C1 physical planet weights synchronized 1:1 with planets.wgsl (zero hard jumps!)
+    // Match the material weights used for close-ups in planets.wgsl.
     const massMe = Math.max(1e-4, b.mass_me || 0.1);
     const ironF = (b.iron_pct || 0) / 100;
     const waterF = (b.water_pct || 0) / 100;
     const gasF = (b.gas_pct || 0) / 100;
     const tempK = b.temperature_k || 280;
     const excessK = b.excess_heat_k || 0;
-    const eqTempK = Math.pow(
-      Math.max(Math.pow(Math.max(tempK, 20), 4) - Math.pow(Math.max(excessK, 0), 4), 160000),
-      0.25,
-    );
+    const eqTempK = b.eq_temp_k ?? tempK;
+    const air = b.air_weight ?? 0;
 
     const wGasGiant = smoothstep01(0.18, 0.42, gasF) * smoothstep01(20.0, 50.0, massMe);
     const wIceRaw = Math.max(
@@ -618,7 +618,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     const wMagma = smoothstep01(1080, 1620, tempK);
     const notMagma = 1 - wMagma;
     const wOcean =
-      notMagma *
+      notMagma * air * (1 - smoothstep01(330, 420, tempK)) *
       smoothstep01(0.025, 0.09, waterF) *
       smoothstep01(195, 228, eqTempK) *
       (1 - smoothstep01(276, 312, eqTempK)) *
@@ -629,7 +629,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       smoothstep01(0.16, 0.32, waterF) *
       (1 - smoothstep01(200, 250, eqTempK));
     const wVenus =
-      notMagma *
+      notMagma * air *
       (1 - wOcean) *
       (1 - wIcy) *
       smoothstep01(325, 395, eqTempK) *
@@ -651,26 +651,27 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
 
     // Smooth ring fade-in & crossfade between CPD sub-disk and icy Saturnian rings (zero hard pop!)
     const icyRingOp = r >= 7.5 ? smoothstep01(0.04, 0.24, b.has_rings || 0) : 0;
-    const synRingOp = icyRingOp <= 0.02 && r >= 6.0 ? smoothstep01(0.04, 0.20, b.synestia_strength || 0) : 0;
-    const ringOp = Math.max(icyRingOp, synRingOp);
+    const debrisOp = icyRingOp <= 0.02 && r >= 6.0 ? smoothstep01(0.04, 0.20, b.synestia_strength || 0) : 0;
+    const ringOp = Math.max(icyRingOp, debrisOp);
     const hasRings = ringOp > 0.02;
-    const cpdBlend = smoothstep01(0.08, 0.34, gasFrac);
+    const cpdBlend = b.ring_accreting ?? 0;
     const ringTilt = Math.max(
       -0.42,
       Math.min(0.42, (b.axial_tilt || 0.25) * 0.45 + (seed > 0.5 ? 0.22 : -0.18)),
     );
     const ringRy = r * 0.27;
+    const outer = b.ring_outer_rp ?? 2.2;
     const drawRingsPass = (isFront) => {
       if (!hasRings) return;
-      if (synRingOp > 0.02) {
-        drawRingHalf(c, x, y, r, ringRy, ringTilt, isFront, 'synestia', seed, synRingOp);
+      if (debrisOp > 0.02) {
+        drawRingHalf(c, x, y, r, ringRy, ringTilt, isFront, 'debris', outer, debrisOp);
       } else {
         const matureStyle = wIceGiant > 0.5 ? 'ice' : 'saturn';
         if (cpdBlend < 0.98) {
-          drawRingHalf(c, x, y, r, ringRy, ringTilt, isFront, matureStyle, seed, icyRingOp * (1 - cpdBlend));
+          drawRingHalf(c, x, y, r, ringRy, ringTilt, isFront, matureStyle, outer, icyRingOp * (1 - cpdBlend));
         }
         if (cpdBlend > 0.02) {
-          drawRingHalf(c, x, y, r, ringRy, ringTilt, isFront, 'cpd', seed, icyRingOp * cpdBlend);
+          drawRingHalf(c, x, y, r, ringRy, ringTilt, isFront, 'cpd', outer, icyRingOp * cpdBlend);
         }
       }
     };
@@ -778,13 +779,13 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       c.fillStyle = g;
       c.fillRect(x - r, y - r, r * 2, r * 2);
 
-      c.fillStyle = h2 > 0.72 ? '#a86442' : h2 > 0.40 ? '#2e7c6c' : '#4e9c63';
+      c.fillStyle = h2 > 0.72 ? '#a86442' : h2 > 0.40 ? '#947963' : '#b59b76';
       c.globalAlpha = alpha * 0.78;
       const c1x = x + (h1 - 0.55) * r * 0.75;
       const c1y = y + (h2 - 0.52) * r * 0.65;
       const c2x = x + (h3 - 0.45) * r * 0.72;
       const c2y = y + (0.5 - h1) * r * 0.68;
-      const landScale = 0.75 + (1.0 - h1) * 0.45;
+      const landScale = (0.75 + (1.0 - h1) * 0.45) * (1 - smoothstep01(0.05, 0.40, waterF));
       c.beginPath();
       c.ellipse(c1x, c1y, r * 0.30 * landScale, r * 0.21 * landScale, h3 * 1.6, 0, Math.PI * 2);
       c.ellipse(c2x, c2y, r * 0.24 * landScale, r * 0.18 * landScale, -h2 * 1.4, 0, Math.PI * 2);
@@ -1055,7 +1056,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     // 4. Sunlit left Fresnel atmospheric rim glow (continuous across physical weights!)
     const coolRimW = Math.min(1, wOcean + wIceGiant + wSubNep + smoothstep01(1.2, 3.2, massMe) * wSolid * 0.6);
     const warmRimW = Math.min(1, wGasGiant + wVenus * wSolid);
-    const rimAlpha = Math.max(0, (0.28 + 0.24 * coolRimW + 0.10 * warmRimW) * (1 - wMercury * wSolid));
+    const rimAlpha = air * Math.max(0, (0.28 + 0.24 * coolRimW + 0.10 * warmRimW) * (1 - wMercury * wSolid));
     if (rimAlpha > 0.02) {
       const rR = Math.round(255 * (1 - coolRimW) + 130 * coolRimW);
       const rG = Math.round(220 * (1 - coolRimW) + 216 * coolRimW);
@@ -1121,7 +1122,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     }
   };
 
-  const drawPlanetSphere = (x, y, r, b, gasFrac = 0) => drawPlanetSphereOn(ctx, x, y, r, b, gasFrac);
+  const drawPlanetSphere = (x, y, r, b) => drawPlanetSphereOn(ctx, x, y, r, b);
   const drawMoons = (x, y, r, moons, isHighlighted) => drawMoonsOn(ctx, x, y, r, moons, isHighlighted, 1);
 
   const renderTooltipDom = (target) => {
@@ -1687,7 +1688,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         ctx.fill();
       }
 
-      drawPlanetSphere(px, cy, pr, b, gasFrac);
+      drawPlanetSphere(px, cy, pr, b);
       ctx.restore();
 
       if (isSelected || isHovered) {
@@ -1752,7 +1753,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         ctx.restore();
       }
 
-      drawPlanetSphere(x, y, r, b, gasFrac);
+      drawPlanetSphere(x, y, r, b);
       drawMoons(x, y, r, b.moons, isSelected || isHovered);
 
       const target = {
@@ -1860,7 +1861,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     // Keep planetTargets strictly sorted left-to-right for intuitive ArrowLeft / ArrowRight navigation!
     planetTargets.sort((a, b) => a.x - b.x);
 
-    // 7. Live Collision Shockwave Flashes & Debris Sparks on the Bottom Lineup Strip!
+    // 7. Compact impact markers follow the survivor across the lineup.
     const impacts = tel.impacts || [];
     if (impacts.length > 0) {
       const survivorX = new Map();
@@ -1878,7 +1879,8 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         const iy = cy;
         const isIcy = (imp.ice_fraction || 0) > 0.35;
         const inten = Math.max(0.6, Math.min(2.1, imp.intensity || 1.0));
-        const coreRgb = isIcy ? '170, 232, 255' : '255, 196, 108';
+        const hot = smoothstep01(1500, 6200, imp.peak_temp_k * (1 - age));
+        const coreRgb = [255, Math.round(126 + hot * 121), Math.round(58 + hot * 172)].join(', ');
         const outerRgb = isIcy ? '96, 178, 255' : '255, 96, 36';
 
         ctx.save();
@@ -1888,7 +1890,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         const maxFxR = Math.max(12, H * 0.44);
         const bloomR = Math.min(maxFxR, (10 + age * 22 * Math.sqrt(inten)) * scale);
         const glow = ctx.createRadialGradient(ix, iy, 0.5, ix, iy, bloomR);
-        glow.addColorStop(0.0, `rgba(255, 250, 238, ${(0.88 * fade).toFixed(3)})`);
+        glow.addColorStop(0.0, `rgba(${coreRgb}, ${(0.72 * fade).toFixed(3)})`);
         glow.addColorStop(0.32, `rgba(${coreRgb}, ${(0.56 * fade).toFixed(3)})`);
         glow.addColorStop(0.72, `rgba(${outerRgb}, ${(0.22 * fade).toFixed(3)})`);
         glow.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
@@ -1897,7 +1899,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         ctx.arc(ix, iy, bloomR, 0, Math.PI * 2);
         ctx.fill();
 
-        // Expanding double shockwave rings
+        // One expanding ripple leaves the planet and its label readable.
         const ring1 = Math.min(maxFxR, (5 + age * 26 * Math.sqrt(inten)) * scale);
         ctx.strokeStyle = `rgba(${coreRgb}, ${(0.85 * fade).toFixed(3)})`;
         ctx.lineWidth = Math.max(1.0, (2.2 - age * 1.4) * scale);
@@ -1905,42 +1907,16 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         ctx.arc(ix, iy, ring1, 0, Math.PI * 2);
         ctx.stroke();
 
-        const ring2 = Math.min(maxFxR * 0.85, (3 + age * 17 * Math.sqrt(inten)) * scale);
-        ctx.strokeStyle = `rgba(${outerRgb}, ${(0.58 * fade).toFixed(3)})`;
-        ctx.lineWidth = Math.max(0.7, (1.4 - age * 0.8) * scale);
-        ctx.beginPath();
-        ctx.arc(ix, iy, ring2, 0, Math.PI * 2);
-        ctx.stroke();
-
-        // Contact flash 4-point diffraction sparkle during initial impact moment (age < 0.34)
-        if (age < 0.34) {
-          const fl = Math.pow(1.0 - age / 0.34, 1.6);
-          const arm = (14 + 10 * inten) * fl * scale;
-          ctx.strokeStyle = `rgba(255, 252, 244, ${(0.95 * fl).toFixed(3)})`;
-          ctx.lineWidth = 1.4;
-          ctx.beginPath();
-          ctx.moveTo(ix - arm, iy);
-          ctx.lineTo(ix + arm, iy);
-          ctx.moveTo(ix, iy - arm * 0.78);
-          ctx.lineTo(ix, iy + arm * 0.78);
-          ctx.stroke();
-        }
-
-        // Ballistic glowing ember sparks fanning outward from impact point
-        const nSparks = 10;
-        const baseSeed = (imp.seed || 0.37) * 53.1 + ii * 11.7;
+        const nSparks = imp.regime === 'Erosive Shatter' ? 8 : 4;
+        const baseSeed = imp.seed * 53.1;
         for (let s = 0; s < nSparks; s++) {
-          const ang = (s / nSparks) * Math.PI * 2 + (hash01(baseSeed + s * 3.7) - 0.5) * 0.45;
-          const spd = 0.55 + hash01(baseSeed + s * 7.3) * 0.85;
-          const dist = (4 + age * 28 * spd * Math.sqrt(inten)) * scale;
-          const sx = ix + Math.cos(ang) * dist;
-          const sy = iy + Math.sin(ang) * dist * 0.72;
-          const sr = Math.max(0.7, (1.6 - age * 0.9) * scale);
-          ctx.fillStyle = s % 2 === 0
-            ? `rgba(255, 236, 180, ${(0.88 * fade).toFixed(3)})`
-            : `rgba(${outerRgb}, ${(0.78 * fade).toFixed(3)})`;
+          const angle = (s / nSparks) * Math.PI * 2 + hash01(baseSeed + s * 3.7) * 0.52;
+          const speed = 0.62 + hash01(baseSeed + s * 7.3) * 0.68;
+          const dist = ring1 * speed;
+          ctx.fillStyle = `rgba(${coreRgb}, ${(0.75 * fade).toFixed(3)})`;
           ctx.beginPath();
-          ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+          ctx.arc(ix + Math.cos(angle) * dist, iy + Math.sin(angle) * dist * 0.72,
+            Math.max(0.65, (1.35 - age) * scale), 0, Math.PI * 2);
           ctx.fill();
         }
 
@@ -2447,7 +2423,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       c.moveTo(x, y + r + 6);
       c.lineTo(trueX, axisY - 2);
       c.stroke();
-      drawPlanetSphereOn(c, x, y, r, b, gasFrac);
+      drawPlanetSphereOn(c, x, y, r, b);
       drawMoonsOn(c, x, y, r, b.moons, false, 1.85);
 
       const subText = `${formatAuLabel(b.semi_major_axis_au)} · ${formatMass(b.mass_me, b.mass_mj)}`;

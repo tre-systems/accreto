@@ -36,17 +36,29 @@ struct GpuPlanet {
     thermal_spin: vec4<f32>,
     // x = kind (0..8 = planet, 9 = protostar, 10 = impact, 11 = moon, 12 = xuv tail), y = seed/age_t, z = ring_strength/intensity, w = selected
     props: vec4<f32>,
-    scar: vec4<f32>,
+    scars: array<vec4<f32>, 4>,
+    scar_age: vec4<f32>,
+    rings: vec4<f32>,
+    medium: vec4<f32>,
+    visibility: vec4<f32>,
+    fill_direction: vec4<f32>,
+    fill_color: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> scene: SceneUniforms;
 @group(0) @binding(1) var<storage, read> planets: array<GpuPlanet>;
+
+@group(1) @binding(0) var disk_light: texture_2d<f32>;
+@group(1) @binding(1) var disk_sampler: sampler;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) @interpolate(flat) instance_id: u32,
     @location(1) quad_uv: vec2<f32>,
 };
+
+// WGSL pow has an indeterminate result for a negative base.
+fn square(x: f32) -> f32 { return x * x; }
 
 fn safe_norm3(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     let l2 = dot(v, v);
@@ -104,7 +116,7 @@ fn vs_main(
         scale = 7.2;
         cam_shift = 0.30;
     } else if (abs(ring_s) > 0.005) {
-        // Expanded for PDS 70c sub-disk / Saturn rings / molten synestia rings without clipping
+        // Allow for the largest circumplanetary disk.
         scale = 3.35;
         cam_shift = 0.45;
     } else if (kind < 1.5) {
@@ -286,9 +298,6 @@ fn impact_blackbody(t_norm: f32) -> vec3<f32> {
     return mix(c2, c3, (t - 0.72) / 0.28);
 }
 
-fn ign_hash(pos: vec2<f32>) -> f32 {
-    return fract(52.9829189 * fract(dot(pos, vec2<f32>(0.06711056, 0.00583715))));
-}
 
 fn hash33(p: vec3<f32>) -> vec3<f32> {
     var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
@@ -319,7 +328,7 @@ fn crater_field(p: vec3<f32>) -> vec3<f32> {
                     if (u < 1.85) {
                         // Gentle realistic impact bowl + crisp annular rim + subtle outer ejecta rays
                         let bowl = -max(1.0 - u * u, 0.0) * 0.46;
-                        let rim = exp(-pow((u - 0.96) / 0.21, 2.0)) * 0.25;
+                        let rim = exp(-square((u - 0.96) / 0.21)) * 0.25;
                         elev += (bowl + rim) * cr;
                         rim_acc = max(rim_acc, rim * 1.45);
                         if (rnd.z > 0.78 && u > 0.75) {
@@ -375,9 +384,13 @@ fn ring_band(delta: f32, width: f32, footprint: f32) -> f32 {
     return width * inverseSqrt(variance) * exp(-delta * delta / variance);
 }
 
-// Shared Cassini-grade aperiodic radial ring optical-depth profile (C, B, Cassini Div, A, Encke, Keeler, F)
-// Guarantees identical ringlet & Cassini Division geometry on BOTH the rings and the shadow cast onto clouds!
-fn cassini_ring_profile(r_ring: f32, seed: f32, footprint: f32) -> vec2<f32> {
+// The same radial optical-depth field drives transmission and shadows.
+// Normalize radii only for texture lookup, never for intersections.
+fn ring_profile(radius: f32, outer: f32, seed: f32, pixel: f32, narrow: f32) -> vec2<f32> {
+    let scale = 1.24 / max(outer - 1.22, 0.08);
+    let r_ring = 1.22 + (radius - 1.22) * scale;
+    let footprint = pixel * scale;
+    let shift = 0.11 * sin(seed * 24.1);
     let s1 = sin(r_ring * 46.0 + seed * 15.0);
     let s2 = cos(r_ring * 23.7 - seed * 9.3);
     let s3 = sin(r_ring * 118.0 + seed * 31.0);
@@ -392,15 +405,23 @@ fn cassini_ring_profile(r_ring: f32, seed: f32, footprint: f32) -> vec2<f32> {
     let a_shelf = mix(1.0, 0.72, smoothstep(1.94, 2.02, r_ring));
     let outer_edge = 1.0 - smoothstep(2.31, 2.36, r_ring);
 
-    let cassini = 1.0 - 0.94 * ring_band(r_ring - 1.895, 0.048, footprint);
-    let huygens = 0.26 * ring_band(r_ring - 1.862, 0.008, footprint);
-    let encke = 1.0 - 0.82 * ring_band(r_ring - 2.225, 0.015, footprint);
+    let cassini = 1.0 - 0.94 * ring_band(r_ring - 1.895 - shift, 0.036 + 0.012 * cos(seed * 23.0), footprint);
+    let huygens = 0.26 * ring_band(r_ring - 1.862 - shift, 0.008, footprint);
+    let encke = 1.0 - 0.82 * ring_band(r_ring - 2.225 + shift * 0.38, 0.015, footprint);
     let keeler = 1.0 - 0.65 * ring_band(r_ring - 2.312, 0.009, footprint);
     let f_ring = 0.42 * ring_band(r_ring - 2.415, 0.014, footprint);
 
     let tau = max(c_ring * b_boost * a_shelf * outer_edge * ringlets * max(cassini, huygens) * encke * keeler, f_ring);
     let b_warmth = smoothstep(1.48, 1.64, r_ring) * (1.0 - smoothstep(1.86, 1.96, r_ring));
-    return vec2<f32>(tau, b_warmth);
+    let arcs = 0.68 * ring_band(r_ring - 2.24 - shift, 0.033, footprint)
+        + 0.44 * ring_band(r_ring - 1.92, 0.023, footprint)
+        + 0.30 * ring_band(r_ring - 1.72 + shift, 0.042, footprint);
+    return vec2<f32>(mix(tau, arcs, narrow), b_warmth);
+}
+
+fn disk_taper(r: f32) -> f32 {
+    return smoothstep(1.22, 1.53, r) * exp(-(r - 1.22) * 0.82)
+        * (1.0 - smoothstep(2.28, 3.05, r));
 }
 
 // Continuous C1 physical planet appearance weights derived directly from continuous mass,
@@ -428,6 +449,7 @@ fn compute_planet_weights(
     temp_k: f32,
     eq_temp_k: f32,
     h1: f32,
+    air: f32,
 ) -> PlanetWeights {
     // 1. Envelope hierarchy (strictly sums to 1.0: gas giant -> ice giant -> sub-Neptune -> exposed solid core)
     let w_gg = smoothstep(0.18, 0.42, gas_f) * smoothstep(20.0, 50.0, mass_me);
@@ -448,7 +470,7 @@ fn compute_planet_weights(
     // 2. Continuous solid-core regimes (magma ocean -> liquid ocean -> glacial ice -> Venus -> Mercury -> desert/rock)
     let w_magma = smoothstep(1080.0, 1620.0, temp_k);
     let not_magma = 1.0 - w_magma;
-    let w_ocean = not_magma
+    let w_ocean = not_magma * air * (1.0 - smoothstep(330.0, 420.0, temp_k))
         * smoothstep(0.025, 0.09, water_f)
         * smoothstep(195.0, 228.0, eq_temp_k)
         * (1.0 - smoothstep(276.0, 312.0, eq_temp_k))
@@ -457,7 +479,7 @@ fn compute_planet_weights(
         * (1.0 - w_ocean)
         * smoothstep(0.16, 0.32, water_f)
         * (1.0 - smoothstep(200.0, 250.0, eq_temp_k));
-    let w_venus = not_magma
+    let w_venus = not_magma * air
         * (1.0 - w_ocean)
         * (1.0 - w_icy)
         * smoothstep(325.0, 395.0, eq_temp_k)
@@ -474,7 +496,7 @@ fn compute_planet_weights(
             smoothstep(390.0, 470.0, eq_temp_k) * (1.0 - smoothstep(0.58, 0.70, h1)),
         );
     let w_desert = smoothstep(295.0, 355.0, eq_temp_k);
-    let w_super_atmo = smoothstep(1.2, 3.2, mass_me) * (1.0 - w_mercury) * not_magma;
+    let w_super_atmo = air * smoothstep(1.2, 3.2, mass_me) * (1.0 - w_mercury) * not_magma;
     let hot_giant = smoothstep(720.0, 1320.0, temp_k);
 
     return PlanetWeights(
@@ -610,8 +632,7 @@ fn premul_over(src: vec4<f32>, dst: vec4<f32>) -> vec4<f32> {
     return src + dst * (1.0 - src.a);
 }
 
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+fn shade(in: VsOut) -> vec4<f32> {
     let body = planets[in.instance_id];
     let center = body.pos_rad.xyz;
     let rad = body.pos_rad.w;
@@ -660,8 +681,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let r_box = tail_len * 0.68 + rad * 1.4;
         let oc_t = ro - tail_mid;
         let b_t = dot(oc_t, rd);
-        let c_t = dot(oc_t, oc_t) - r_box * r_box;
-        let disc_t = b_t * b_t - c_t;
+        let near_tail = oc_t - b_t * rd;
+        let disc_t = r_box * r_box - dot(near_tail, near_tail);
         if (disc_t <= 0.0) {
             discard;
         }
@@ -687,9 +708,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         var accum_t = vec3<f32>(0.0);
         let steps_t = 10;
         let dt_t = (t1 - t0) / f32(steps_t);
-        let jitter_t = ign_hash(in.clip_pos.xy);
         for (var st_i = 0; st_i < steps_t; st_i = st_i + 1) {
-            let tc = t0 + (f32(st_i) + jitter_t) * dt_t;
+            let tc = t0 + (f32(st_i) + 0.5) * dt_t;
             let dp = oc + rd * tc;
             let s_along = dot(dp, anti_star) / tail_len;
             if (s_along < -0.02 || s_along > 1.02) {
@@ -796,9 +816,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
         let n_local = rotate_y(n, -spin);
         let seed_off = vec3<f32>(seed * 27.3, seed * 19.1, seed * 41.9);
-        let octs_m = select(3, 2, ang_rad_m < 0.015);
-        let base_n = fbm3_oct(n_local * 5.2 + seed_off, octs_m);
-        let fine_n = fbm3_oct(n_local * 11.8 - seed_off, 2);
+        // Fade topography by projected radius, including foreshortening.
+        let pixels = ang_rad_m * scene.viewport.y / (2.0 * scene.viewport.w) * sqrt(max(ndotv, 0.06));
+        let relief = smoothstep(18.0, 58.0, pixels);
+        let fine = smoothstep(32.0, 88.0, pixels);
+        let base_n = mix(0.5, fbm3_lod(n_local * 5.2 + seed_off, 1.0 + 2.0 * relief), smoothstep(3.0, 14.0, pixels));
+        let fine_n = mix(0.5, fbm3_oct(n_local * 11.8 - seed_off, 2), relief);
 
         var albedo = vec3<f32>(0.55, 0.53, 0.50);
         var emissive = vec3<f32>(0.0);
@@ -822,13 +845,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let lineae = pow(1.0 - abs(fbm3_oct(n_local * 8.8 + seed_off, 2) * 2.0 - 1.0), 5.2);
             let chaos = smoothstep(0.62, 0.82, fine_n);
             albedo = mix(vec3<f32>(0.68, 0.80, 0.92), vec3<f32>(0.95, 0.98, 1.0), smoothstep(0.28, 0.72, base_n));
-            albedo = mix(albedo, vec3<f32>(0.58, 0.34, 0.22), clamp(lineae * 0.68 + chaos * 0.22, 0.0, 0.82));
-            if (ang_rad_m > 0.014) {
-                n = apply_rock_bump(n_local, 9.2, seed_off, 0.016, 5.2, 0.012, 0.008, 0.0, 3.6, spin, 0.0);
+            albedo = mix(albedo, vec3<f32>(0.58, 0.34, 0.22), clamp(lineae * 0.68 * relief + chaos * 0.22, 0.0, 0.82));
+            if (relief > 0.01) {
+                n = apply_rock_bump(n_local, 9.2, seed_off, 0.016 * relief, 5.2, 0.012 * relief, 0.008 * relief, 0.0, 3.6, spin, 0.0);
             }
             spec_s = 0.30;
-            atmo_col = vec3<f32>(0.58, 0.86, 1.0);
-            atmo_s = 0.22;
             moon_rough = 0.32;
         } else if (comp_code > 0.5) {
             // Io-like tidally heated sulfur-volcanic moon with dark patera calderas & incandescent vents!
@@ -839,19 +860,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             albedo = mix(albedo, vec3<f32>(0.36, 0.16, 0.08), caldera * 0.78);
             let hotspot = smoothstep(0.81, 0.93, fine_n * base_n * 1.48);
             emissive = vec3<f32>(2.5, 0.68, 0.08) * hotspot * 1.15;
-            atmo_col = vec3<f32>(1.0, 0.74, 0.32);
-            atmo_s = 0.22;
             moon_rough = 0.68;
         } else {
             // Apollo-grade Cratered Lunar / Rocky Moon: dark basalt maria, cellular impact bowls & ray ejecta!
             let maria = smoothstep(0.42, 0.64, base_n);
-            let cr = crater_field(n_local * 5.6 + seed_off * 0.5);
-            let cr_fine = crater_field(n_local * 12.0 - seed_off * 0.3);
+            let cr = crater_field(n_local * 5.6 + seed_off * 0.5) * relief;
+            let cr_fine = crater_field(n_local * 12.0 - seed_off * 0.3) * fine;
             albedo = mix(vec3<f32>(0.21, 0.21, 0.23), vec3<f32>(0.68, 0.66, 0.63), maria);
             albedo *= clamp(0.86 + cr.y * 0.26 - max(-cr.x, 0.0) * 0.45 + cr_fine.y * 0.14, 0.58, 1.24);
             albedo = mix(albedo, vec3<f32>(0.88, 0.87, 0.85), clamp(cr.z * 0.55, 0.0, 0.55));
-            if (ang_rad_m > 0.012) {
-                n = apply_rock_bump(n_local, 9.5, seed_off, 0.016, 5.6, 0.048, 0.006, 0.016, 4.0, spin, 0.0);
+            if (relief > 0.01) {
+                n = apply_rock_bump(n_local, 9.5, seed_off, 0.016 * relief, 5.6, 0.048 * relief, 0.006 * relief, 0.016 * fine, 4.0, spin, 0.0);
             }
             spec_s = 0.02;
             moon_rough = 0.95;
@@ -873,6 +892,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         var m_spec_col = vec3<f32>(0.0);
         var m_atmo_acc = vec3<f32>(0.0);
         var m_ecl_avg = 0.0;
+        var planetshine = vec3<f32>(0.0);
+        let to_host = normalize(host_center - hit_p);
         for (var si = 0u; si < 3u; si = si + 1u) {
             let sl = scene.star_col_lum[si].w;
             if (sl <= 1.0e-5) {
@@ -881,7 +902,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let d_s = scene.star_pos_rad[si].xyz - hit_p;
             let d_s2 = max(dot(d_s, d_s), 0.0025);
             let l_dir = d_s * inverseSqrt(d_s2);
-            let w_s = (sl / d_s2) * m_inv_flux;
+            let w_s = body.visibility[si] * (sl / d_s2) * m_inv_flux;
             let s_tint = mix(vec3<f32>(1.0), scene.star_col_lum[si].rgb, 0.42);
 
             let dp_host = hit_p - host_center;
@@ -892,6 +913,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 eclipse = smoothstep(0.90, 1.10, perp_p);
             }
             m_ecl_avg += eclipse * w_s;
+            let phase = 0.5 - 0.5 * dot(l_dir, to_host);
+            planetshine += s_tint * (0.42 * phase * max(dot(n, to_host), 0.0) * w_s
+                / max(body.medium.x * body.medium.x, 1.0));
 
             let ndotl = dot(n, l_dir);
             let geom_horizon_m = smoothstep(-0.04, 0.08, dot(n_geom_m, l_dir));
@@ -904,19 +928,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let m_backlit = pow(max(dot(l_dir, -view_dir), 0.0), 3.0) * 0.55;
             m_atmo_acc += s_tint * ((0.14 + (0.86 * smoothstep(-0.2, 0.6, ndotl) + m_backlit) * eclipse) * w_s);
         }
-        // Subtle planetshine ambient + warm copper atmospheric-refraction lunar eclipse umbra!
-        let umbra_tint = mix(vec3<f32>(0.032, 0.010, 0.005), vec3<f32>(0.008), clamp(m_ecl_avg, 0.0, 1.0));
-        var m_col = albedo * (umbra_tint + m_diff_col) + m_spec_col + emissive;
+        let umbra = vec3<f32>(0.018, 0.004, 0.001) * (1.0 - m_ecl_avg) * body.medium.y;
+        var m_col = albedo * (vec3<f32>(0.003) + umbra + planetshine + m_diff_col) + m_spec_col + emissive;
         m_col += atmo_col * fresnel * atmo_s * m_atmo_acc;
         let m_alpha = sphere_aa * moon_fade * m_solid;
         return vec4<f32>(m_col * m_alpha + m_glint, m_alpha);
     }
 
     // === CASE 0: 3D VOLUMETRIC DOMAIN-WARPED BLACKBODY GIANT-IMPACT PLUME (kind == 10) ===
-    // Renders: (1) brief 6500 K blue-white contact flash + 4-point diffraction sparkle,
-    // (2) 12-step 3D ridged FBM volumetric vapor & dust cloud shaped by collision regime
-    // (Oblique Synestia + polar vapor jets vs Grazing Hit-and-Run curved molten tidal bridge),
-    // cooling through Planckian blackbody (gold -> crimson) or icy cyan steam into starlit silicate dust!
     if (kind > 9.5) {
         let age_t = clamp(seed, 0.0, 1.0);
         let intensity = clamp(ring_s, 0.45, 2.6);
@@ -925,13 +944,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let b_param = clamp(body.comp.w, 0.0, 1.0);
         let ice_f = clamp(body.thermal_spin.w, 0.0, 1.0);
 
-        // Orthonormal collision frame: u_ax = contact axis, v_sh = orbital shear tangent, w_n = plane normal
-        let u_ax = safe_norm3(body.comp.xyz, vec3<f32>(1.0, 0.0, 0.0));
-        let v_raw = body.thermal_spin.xyz - u_ax * dot(body.thermal_spin.xyz, u_ax);
-        let v_sh = safe_norm3(v_raw, vec3<f32>(0.0, 0.0, 1.0));
-        let w_n = safe_norm3(cross(u_ax, v_sh), vec3<f32>(0.0, 1.0, 0.0));
-
-        // 1. Compact structured hypervelocity contact flash + blackbody shock ring + delicate 4-point glint
+        // Same relative velocity and plane as the ballistic ejecta.
+        let w_n = safe_norm3(body.medium.xyz, vec3<f32>(0.0, 1.0, 0.0));
+        let v_raw = body.thermal_spin.xyz - w_n * dot(body.thermal_spin.xyz, w_n);
+        let v_sh = safe_norm3(v_raw, vec3<f32>(1.0, 0.0, 0.0));
+        let u_ax = safe_norm3(cross(v_sh, w_n), vec3<f32>(0.0, 0.0, 1.0));
+        let peak = clamp(body.medium.w / 7500.0, 0.0, 1.0);
         var accum = vec3<f32>(0.0);
         var transmittance = 1.0;
         let flash_t = pow(max(1.0 - age_t / 0.14, 0.0), 2.8);
@@ -942,20 +960,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let shock_rays = 0.72 + 0.28 * sin(f_ang * 7.0 + seed_p * 19.0) * cos(f_ang * 11.0 - seed_p * 13.0);
             let core_pin = exp(-r_norm * r_norm * 54.0);
             let shock_halo = exp(-r_norm * r_norm * 16.0) * shock_rays;
-            let glint_h = exp(-abs(sy) * 28.0) * exp(-abs(sx) * 2.8);
-            let glint_v = exp(-abs(sx) * 28.0) * exp(-abs(sy) * 2.8);
-            let core_col = mix(vec3<f32>(3.4, 3.6, 4.5), vec3<f32>(2.8, 3.8, 5.2), ice_f);
-            let rim_col = mix(vec3<f32>(2.4, 0.96, 0.24), vec3<f32>(0.65, 1.65, 2.8), ice_f);
-            let flash_rgb = core_col * core_pin * 1.15
-                + rim_col * shock_halo * 0.55
-                + core_col * (glint_h + glint_v) * 0.34;
+            let core_col = impact_blackbody(peak);
+            let rim_col = impact_blackbody(peak * 0.65);
+            let flash_rgb = core_col * core_pin * 1.15 + rim_col * shock_halo * 0.55;
             accum += flash_rgb * flash_t * intensity;
         }
 
         // 2. 12-step 3D volumetric raymarch through expanding anisotropic vapor & dust envelope
-        let r_env = rad * (0.95 + 2.65 * pow(age_t, 0.56));
-        let c_env = dot(oc, oc) - r_env * r_env;
-        let disc_env = b * b - c_env;
+        let expansion = select(select(2.25, 2.65, regime > 2.5), 1.35, regime < 0.5);
+        let r_env = rad * (0.75 + expansion * pow(age_t, 0.56));
+        let disc_env = r_env * r_env - dot(p_closest, p_closest);
         if (disc_env > 0.0) {
             let s_disc = sqrt(disc_env);
             let t0 = max(-b - s_disc, 0.02);
@@ -963,14 +977,23 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             if (t1 > t0) {
                 let steps = 12;
                 let dt_s = (t1 - t0) / f32(steps);
-                let jitter_p = ign_hash(in.clip_pos.xy);
-                let star_dir = safe_norm3(-center, vec3<f32>(1.0, 0.0, 0.0));
-                let star_phase = 0.35 + 1.65 * hg_phase(dot(star_dir, -rd), 0.42);
+                var scatter = vec3<f32>(0.0);
+                var flux = 0.0;
+                for (var si = 0u; si < 3u; si++) {
+                    let source = scene.star_col_lum[si];
+                    if (source.w <= 0.0) { break; }
+                    let ray = center - scene.star_pos_rad[si].xyz;
+                    let d2 = max(dot(ray, ray), 1e-6);
+                    let mu = dot(ray * inverseSqrt(d2), -rd);
+                    scatter += source.rgb * (source.w / d2) * (0.35 + 1.65 * hg_phase(mu, 0.42));
+                    flux += source.w / d2;
+                }
+                let star_phase = scatter / max(flux, 1e-8);
                 let seed_vec = vec3<f32>(seed_p * 11.7, seed_p * 17.3, seed_p * 23.9);
                 let fade_env = smoothstep(0.0, 0.06, age_t) * pow(1.0 - age_t, 1.35) * intensity;
 
                 for (var s_i = 0; s_i < steps; s_i = s_i + 1) {
-                    let t_cur = t0 + (f32(s_i) + jitter_p) * dt_s;
+                    let t_cur = t0 + (f32(s_i) + 0.5) * dt_s;
                     let q = (oc + rd * t_cur) / max(r_env, 1e-4);
 
                     let qx = dot(q, u_ax);
@@ -982,7 +1005,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     if (regime > 1.5 && regime < 2.5) {
                         // Grazing Hit-and-Run: curved molten tidal bridge stretching along shear tangent!
                         let qy_c = (qy - 0.38 * qx * qx * (0.4 + age_t)) / (1.0 + 1.55 * age_t);
-                        q_aniso = vec3<f32>(qx * 0.62, qy_c, qz * 2.35);
+                        q_aniso = vec3<f32>(qx * 2.6, qy_c - 0.16, qz * 3.1);
                     } else if (regime > 0.5 && regime < 1.5) {
                         // Oblique Giant / Synestia: oblate swirling vapor torus + sheared crescent!
                         let swirl = 1.65 * age_t / (0.35 + qx * qx + qy * qy);
@@ -992,8 +1015,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                         let ry = (qx * sn + qy * cs) / (1.0 + 1.15 * age_t);
                         q_aniso = vec3<f32>(rx, ry, qz * 2.05);
                         polar_jet = exp(-(qx * qx + qy * qy) * 14.0) * exp(-abs(qz) * 2.5) * (1.0 - age_t);
+                    } else if (regime > 2.5) {
+                        // A wide, expanding spray biased along the incoming direction.
+                        q_aniso = vec3<f32>(qx, qy - 0.18 * age_t, qz * 1.14);
                     } else {
-                        // Accretion / Erosive Shatter: expanding equatorial sheet + asymmetric lobes
+                        // Compact, rapidly collapsing accretion splash.
                         let stretch = 1.0 + (0.65 + 0.55 * b_param) * age_t;
                         q_aniso = vec3<f32>(qx, qy / stretch, qz * 1.65);
                         polar_jet = exp(-(qx * qx + qy * qy) * 16.0) * exp(-abs(qz) * 2.8) * (1.0 - age_t) * 0.7;
@@ -1022,14 +1048,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
                     // Local temperature cools over age_t and drops toward outer wispy rims
                     let local_t = clamp((1.0 - age_t * 0.94) * (1.04 - 0.54 * r_aniso) + 0.28 * ridged + polar_jet * 0.35, 0.0, 1.0);
-                    let rocky_emit = impact_blackbody(local_t);
-                    let icy_emit = mix(vec3<f32>(0.28, 0.52, 0.86), vec3<f32>(2.4, 3.3, 4.3), local_t);
-                    let emit_col = mix(rocky_emit, icy_emit, ice_f * 0.76);
-
-                    // Transition from blazing incandescent vapor -> backlit translucent silicate/ice dust smoke!
+                    // Composition tints cool dust, temperature sets incandescence.
+                    let emit_col = impact_blackbody(peak * local_t) * smoothstep(0.06, 0.23, peak * local_t);
                     let dust_phase = smoothstep(0.24, 0.68, age_t);
                     let dust_col = mix(vec3<f32>(0.44, 0.26, 0.16), vec3<f32>(0.42, 0.56, 0.72), ice_f) * star_phase;
-                    let step_rad = emit_col * (1.0 - dust_phase * 0.72) + dust_col * dust_phase * 0.65;
+                    let step_rad = emit_col * (1.0 - dust_phase * 0.86) + dust_col * dust_phase * 0.55;
 
                     let ds = dt_s / max(r_env, 1e-4);
                     let sigma_abs = dens * dust_phase * 0.55;
@@ -1056,7 +1079,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (kind > 8.5) {
         let is_outer_or_flyby = selected > 0.5;
         let star_rgb = body.comp.rgb;
-        let flare = select(1.0 + scene.star_and_hz.y * 0.45, 1.04, is_outer_or_flyby);
+        let flare = select(1.0 + scene.star_and_hz.y * 0.35, 1.04, is_outer_or_flyby);
         let cam_dist_s = max(length(oc), 0.05);
 
         // Pure-additive radial corona + animated streamers + zoom-fading 4-point JWST/Hubble diffraction glints!
@@ -1069,7 +1092,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let sx = dot(p_closest, scene.camera_right.xyz) / corona_rad;
         let sy = dot(p_closest, scene.camera_up.xyz) / corona_rad;
         let ang_s = atan2(sy, sx);
-        let streamer = 0.82 + 0.18 * sin(ang_s * 6.0 + time * 0.6) * cos(ang_s * 3.0 - time * 0.35);
+        let streamer = 0.91 + 0.09 * sin(ang_s * 6.0 + time * 0.6) * cos(ang_s * 3.0 - time * 0.35);
 
         let quad_fade = (1.0 - smoothstep(2.2, 5.8, r_corona)) * quad_edge_fade;
         let r_edge_start = 0.86 * core_ratio;
@@ -1094,7 +1117,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let spike_h = exp(-abs(sy) * 16.5) * exp(-abs(sx) * 0.55);
         let spike_v = exp(-abs(sx) * 16.5) * exp(-abs(sy) * 0.55);
         let spike_zoom_fade = 1.0 - smoothstep(0.04, 0.18, corona_rad / cam_dist_s);
-        let spike_mask = (spike_h + spike_v) * 0.30 * c_gain * smoothstep(0.55 * core_ratio + 0.10, 1.4, r_corona) * quad_fade * spike_zoom_fade;
+        let spike_mask = (spike_h + spike_v) * 0.12 * c_gain * smoothstep(0.55 * core_ratio + 0.10, 1.4, r_corona) * quad_fade * spike_zoom_fade;
         // Subtle optical diffraction chromatic dispersion along telescope spider spikes
         let disp_w = clamp((r_corona - 1.1) * 0.32, 0.0, 1.0);
         let spike_tint = mix(star_rgb, star_rgb * vec3<f32>(1.12, 0.98, 0.90) + vec3<f32>(0.0, 0.04, 0.10) * sin(r_corona * 5.0), disp_w * 0.45);
@@ -1115,7 +1138,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 let cell = 1.0 - abs(g_coarse * 2.0 - 1.0);
                 let gran_cells = 0.48 + 0.88 * pow(cell, 1.40) + 0.26 * g_fine;
                 // Active stellar magnetic spots (cooler dark umbrae + bright surrounding plage/faculae near active latitudes)
-                let active_lat = exp(-pow((abs(n.y) - 0.32) / 0.28, 2.0));
+                let active_lat = exp(-square((abs(n.y) - 0.32) / 0.28));
                 let spot_n = fbm3_oct(n_rot_a * 3.1 + vec3<f32>(19.4, 7.2, 3.8), 3);
                 let spot_umbra = smoothstep(0.76, 0.86, spot_n) * active_lat * (0.45 + 0.45 * gas);
                 let faculae = (smoothstep(0.75, 0.95, g_coarse * 0.65 + g_fine * 0.55) + smoothstep(0.68, 0.77, spot_n) * active_lat * 0.55) * (1.0 - ndotv * 0.42);
@@ -1162,9 +1185,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let gas_f = body.comp.w;
     let temp_k = body.thermal_spin.x;
     let excess_k = body.thermal_spin.y;
-    let t4_eq = max(pow(max(temp_k, 20.0), 4.0) - pow(max(excess_k, 0.0), 4.0), 160000.0);
-    let eq_temp_k = pow(t4_eq, 0.25);
-    let pw = compute_planet_weights(mass_me, iron_f, water_f, gas_f, temp_k, eq_temp_k, h1);
+    let eq_temp_k = body.medium.z;
+    let air = body.medium.y;
+    let pw = compute_planet_weights(mass_me, iron_f, water_f, gas_f, temp_k, eq_temp_k, h1, air);
 
     // Driven purely by projected angular size so growing protoplanets condense smoothly out of
     // luminous starlit clumps into solid 3D spheres, and True Scale planets shine as crisp pinpoints.
@@ -1261,20 +1284,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let d_s2 = max(dot(d_s, d_s), 0.004);
         let fl = sl / d_s2;
         p_tot_flux += fl;
-        if (fl > dom_flux) {
-            dom_flux = fl;
+        if (fl * body.visibility[si] > dom_flux) {
+            dom_flux = fl * body.visibility[si];
             dom_light_dir = d_s * inverseSqrt(d_s2);
         }
     }
     let p_inv_flux = 1.0 / max(p_tot_flux, 1.0e-6);
 
-    // Analytic planetary ring / filamentary PDS 70c circumplanetary sub-disk / braided synestia ring!
+    // Particulate rings, circumplanetary accretion disks and impact debris.
     var hit_ring = false;
     var t_ring = 1e9;
     var ring_premul = vec4<f32>(0.0);
     let abs_ring_s = abs(ring_s);
     let ring_fade_in = smoothstep(0.005, 0.14, abs_ring_s);
-    let is_synestia_ring = ring_s < -0.005;
+    let is_debris = ring_s < -0.005;
     if (abs_ring_s > 0.005) {
         // Strictly aligned to planet's true equatorial spin plane (matches shadow & 3D moon orbits!)
         let ring_n = normalize(rotate_x(vec3<f32>(0.0, 1.0, 0.0), tilt));
@@ -1284,8 +1307,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             if (tr > 0.0) {
                 let rp = oc + rd * tr;
                 let r_ring = length(rp) / max(rad, 1e-5);
-                let cpd_t = smoothstep(0.08, 0.34, gas);
-                let r_outer = select(mix(2.46, 3.05, cpd_t), 2.68, is_synestia_ring);
+                let cpd_t = body.rings.y;
+                let r_outer = body.rings.x;
                 if (r_ring > 1.22 && r_ring < r_outer) {
                     hit_ring = true;
                     t_ring = tr;
@@ -1293,8 +1316,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     // Multi-star penumbral shadow + forward/back scatter sum across up to 3 stars!
                     let rp_loc = rotate_x(rp, -tilt);
                     let r_ang = atan2(rp_loc.z, rp_loc.x);
-                    let slant_tau = 1.0 / clamp(abs(denom), 0.18, 1.0);
-                    let tau_boost = clamp(0.75 + 0.25 * slant_tau, 1.0, 2.1);
+                    let tau_boost = 1.0 / max(abs(denom), 0.10);
+                    let radial_fraction = (r_ring - 1.22) / (r_outer - 1.22);
                     let ring_detail = smoothstep(0.025, 0.11, ang_rad);
                     let ring_lod = 2.4 + ring_detail * select(2.6, 1.6, scene.camera_forward.w > 0.5);
 
@@ -1305,7 +1328,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     let radial = rp / length(rp);
                     let footprint = pixel_radius * (tr / cam_dist)
                         * length(radial - ring_n * (dot(rd, radial) / denom));
-                    let prof_ring = cassini_ring_profile(r_ring, seed, footprint);
+                    let prof_ring = ring_profile(r_ring, r_outer, seed, footprint, pw.w_ice_giant);
                     for (var si = 0u; si < 3u; si = si + 1u) {
                         let sl = scene.star_col_lum[si].w;
                         if (sl <= 1.0e-5) {
@@ -1314,24 +1337,30 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                         let d_s = scene.star_pos_rad[si].xyz - center;
                         let d_s2 = max(dot(d_s, d_s), 0.004);
                         let to_star = d_s * inverseSqrt(d_s2);
-                        let w_s = (sl / d_s2) * p_inv_flux;
+                        let w_s = body.visibility[si] * (sl / d_s2) * p_inv_flux;
                         let along = dot(rp, to_star);
                         var sh = 1.0;
                         if (along < 0.0) {
                             let perp = length(rp - to_star * along) / max(rad, 1e-5);
-                            sh = smoothstep(0.92, 1.08, perp);
+                            let penumbra = clamp(footprint + 0.032 * abs(along) / rad, 0.024, 0.23);
+                            sh = smoothstep(1.0 - penumbra, 1.0 + penumbra, perp);
                         }
                         shadow_avg += sh * w_s;
                         let cos_ring = dot(-to_star, -rd);
                         let back_surge = 0.62 + 0.58 * hg_phase(-cos_ring, 0.55);
-                        let fwd_glow = 0.76 * hg_phase(cos_ring, 0.54) * mix(1.38, 0.55, prof_ring.y);
+                        let incidence = abs(dot(ring_n, to_star));
+                        let trans = exp(-prof_ring.x * abs_ring_s / max(incidence, 0.08));
+                        let lit_side = smoothstep(-0.025, 0.025, -denom * dot(ring_n, to_star));
+                        let direct = mix(0.12 + 0.88 * trans, 1.0, lit_side) * sqrt(incidence);
+                        let fwd_glow = 0.82 * hg_phase(cos_ring, 0.62) * mix(1.38, 0.55, prof_ring.y);
                         let s_tint = mix(vec3<f32>(1.0), scene.star_col_lum[si].rgb, 0.36);
-                        ring_lit_rgb += s_tint * (back_surge + fwd_glow) * (0.03 + 1.04 * sh) * w_s;
+                        ring_lit_rgb += s_tint * (back_surge * (0.12 + direct) + fwd_glow) * (0.03 + 1.04 * sh) * w_s;
                     }
 
-                    if (is_synestia_ring) {
-                        // Crisp braided incandescent Roche-limit rocky-vapor & molten debris ring!
-                        let syn_ang = r_ang + time * 0.42 - r_ring * 3.4;
+                    if (is_debris) {
+                        // Short-lived asymmetric post-impact debris.
+                        let cooling = body.rings.w;
+                        let syn_ang = r_ang + time * 0.42 - r_ring * (2.8 + 6.2 * cooling);
                         let syn_p = vec3<f32>(
                             cos(syn_ang) * r_ring * 3.6,
                             r_ring * 6.8,
@@ -1342,14 +1371,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                         let fine_ringlets = 0.72 + 0.28 * ring_filter(64.0, footprint) * sin(r_ring * 64.0 + syn_f * 5.0 + seed * 19.0);
                         let shear = 0.48 + 0.52 * sin(r_ang * 3.0 + time * 1.4 - r_ring * 7.2 + syn_f * 2.2 + seed * 14.0);
                         let syn_fade = smoothstep(1.22, 1.36, r_ring) * exp(-(r_ring - 1.22) * 1.32)
-                            * (1.0 - smoothstep(2.24, 2.68, r_ring));
+                            * (1.0 - smoothstep(0.70, 1.0, radial_fraction));
                         let roche_t = clamp(1.0 - (r_ring - 1.24) / 1.26, 0.0, 1.0);
                         let molten_col = impact_blackbody(0.20 + 0.68 * roche_t * (0.38 + 0.62 * syn_streams));
                         let dust_cool = vec3<f32>(0.50, 0.31, 0.21) * (0.18 + 0.82 * shadow_avg);
-                        let syn_col = mix(dust_cool, molten_col, clamp(0.26 + 0.74 * roche_t * (0.65 + 0.35 * syn_streams), 0.0, 1.0));
+                        let syn_col = mix(dust_cool, molten_col, exp(-18.0 * cooling) * roche_t * (0.65 + 0.35 * syn_streams));
                         let syn_raw = syn_fade * (0.32 + 0.88 * syn_streams) * fine_ringlets * shear * abs_ring_s * ring_fade_in * 0.78 * tau_boost;
                         let syn_a = clamp(1.0 - exp(-syn_raw * 1.42), 0.0, 0.86);
-                        ring_premul = vec4<f32>(syn_col * syn_a, syn_a * 0.52) * solid_blend;
+                        ring_premul = vec4<f32>(syn_col * syn_a, syn_a) * solid_blend;
                     } else {
                         // 1. Cassini-grade icy Saturnian rings (Epoch IV-V): crisp aperiodic C/B/Cassini/A/Encke/Keeler/F
                         // Close-up micro-ringlet & azimuthal icy clump texture adds photorealistic Cassini grain!
@@ -1362,35 +1391,29 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                         let b_tint = vec3<f32>(0.97, 0.88, 0.72);
                         let c_to_a = mix(c_tint, a_tint, smoothstep(1.42, 1.56, r_ring));
                         let base_tint = mix(c_to_a, b_tint, prof_ring.y);
-                        let icy_tint = mix(base_tint, vec3<f32>(0.58, 0.84, 1.00), pw.w_ice_giant);
-                        let icy_tau = prof_ring.x * micro_ring * abs_ring_s * ring_fade_in * 1.15 * tau_boost;
+                        let regolith = vec3<f32>(0.38, 0.30, 0.25);
+                        let icy_tint = mix(regolith, base_tint, body.rings.z) * mix(1.0, 0.60, pw.w_ice_giant);
+                        let icy_tau = prof_ring.x * micro_ring * abs_ring_s * ring_fade_in * tau_boost;
                         let icy_alpha = clamp(1.0 - exp(-icy_tau), 0.0, 0.94);
                         let icy_col = icy_tint * ring_lit_rgb;
 
-                        // 2. Filamentary ALMA PDS 70c circumplanetary accretion sub-disk (Epoch II-III!)
-                        let cpd_ang = r_ang + time * 0.55 - log(max(r_ring, 1.0)) * 5.8;
-                        let cpd_warp = fbm3_lod(
-                            vec3<f32>(cos(cpd_ang) * 2.8, r_ring * 4.5, sin(cpd_ang) * 2.8) + vec3<f32>(seed * 9.3),
-                            ring_lod,
-                        );
-                        let cpd_fil = ridged3_lod(
-                            vec3<f32>(cos(cpd_ang) * 3.4 + cpd_warp * 1.1, r_ring * 10.5, sin(cpd_ang) * 3.4) + vec3<f32>(seed * 17.1),
-                            ring_lod,
-                        );
-                        let spiral_arm = 0.50 + 0.50 * sin(r_ang * 2.0 + time * 1.2 - r_ring * 5.4 + cpd_warp * 2.6 + seed * 9.0);
-                        let cpd_ringlets = 0.76 + 0.24 * ring_filter(54.0, footprint) * sin(r_ring * 54.0 + cpd_warp * 4.2 + seed * 11.0);
-                        let cpd_fade = smoothstep(1.24, 1.44, r_ring) * exp(-(r_ring - 1.24) * 1.32)
-                            * (1.0 - smoothstep(2.55, 3.05, r_ring));
-                        let inner_glow = 1.0 - smoothstep(1.26, 2.05, r_ring);
-                        let cpd_struct = (0.38 + 0.62 * spiral_arm) * (0.48 + 0.72 * cpd_fil) * cpd_ringlets;
-                        let cpd_col = mix(vec3<f32>(0.82, 0.42, 0.17), vec3<f32>(1.92, 1.14, 0.52), clamp(inner_glow * 0.75 + cpd_fil * 0.35, 0.0, 1.0))
-                            * (0.24 + 0.76 * shadow_avg);
-                        let cpd_alpha = clamp(cpd_fade * cpd_struct * abs_ring_s * ring_fade_in * 0.68 * clamp(tau_boost, 1.0, 1.6), 0.0, 0.78);
+                        // A diffuse, two-armed accretion disk. Its illuminated
+                        // face has much less radial structure than mature rings.
+                        let disk_r = 1.22 + 1.83 * radial_fraction;
+                        let cpd_ang = r_ang + time * 0.23 - log(disk_r) * 3.6;
+                        let uv = vec3<f32>(cos(cpd_ang), sin(cpd_ang), disk_r);
+                        let warp = fbm3_lod(uv * 2.4 + vec3<f32>(seed * 9.3), ring_lod);
+                        let flow = ridged3_lod(uv * 4.2 + vec3<f32>(warp * 1.6), ring_lod);
+                        let arms = 0.5 + 0.5 * cos(cpd_ang * 2.0 + warp * 2.6 + seed * 9.0);
+                        let resolved = 1.0 - smoothstep(0.045, 0.23, footprint);
+                        let filaments = mix(0.92, 0.31 + 0.52 * arms + 0.57 * flow, resolved);
+                        let dust_color = mix(vec3<f32>(1.04, 0.71, 0.44), vec3<f32>(0.57, 0.52, 0.49), radial_fraction);
+                        let cpd_col = dust_color * (ring_lit_rgb + vec3<f32>(0.22, 0.12, 0.05) * (1.0 - radial_fraction));
+                        let cpd_tau = disk_taper(disk_r) * filaments * abs_ring_s * ring_fade_in * 0.64;
+                        let cpd_alpha = 1.0 - exp(-cpd_tau * tau_boost);
 
-                        let final_r_col = mix(icy_col, cpd_col, cpd_t);
-                        let final_r_a = mix(icy_alpha, cpd_alpha, cpd_t);
-                        // Sub-disk blends partially additive so it glows warmly inside dark ALMA gaps
-                        ring_premul = vec4<f32>(final_r_col * final_r_a, final_r_a * mix(1.0, 0.60, cpd_t)) * solid_blend;
+                        let rgb = mix(icy_col * icy_alpha, cpd_col * cpd_alpha, cpd_t);
+                        ring_premul = vec4<f32>(rgb, mix(icy_alpha, cpd_alpha, cpd_t)) * solid_blend;
                     }
                 }
             }
@@ -1429,7 +1452,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let l_tan_local = l_local - n_local * dot(l_local, n_local);
         let seed_off = vec3<f32>(seed * 31.7, seed * 17.3, seed * 53.1);
         let lat = n_local.y;
-        let lon = atan2(n_local.z, n_local.x);
+        // Latitude-dependent drift is bounded, so narrow jets and their
+        // shadows stay coherent at late times. The orbital clock stops on pause.
+        let wind = (0.016 + h2 * 0.014) * time
+            + 0.065 * sin(lat * (8.0 + h3 * 5.0) + seed * 6.0) * sin(time * 0.25);
+        let weather = rotate_y(n_local, wind);
+        let weather_light = rotate_y(l_tan_local, wind);
+        let lon = atan2(weather.z, weather.x);
 
         // Weighted C1 material accumulators (sum of weights == 1.0 across all planetary regimes!)
         var albedo = vec3<f32>(0.0);
@@ -1453,26 +1482,27 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let warp_amp = mix(0.095, 0.24, mix(h3, h3 * 0.38, calm_w));
 
             // 2-stage domain-warped zonal jets + crisp Kelvin-Helmholtz vorticity filaments (Juno / Cassini detail!)
-            let warp = fbm3_lod(vec3<f32>(n_local.x * 3.8, lat * 6.8, n_local.z * 3.8) + seed_off, detail_lod);
-            let shear_lat = lat + (warp - 0.5) * warp_amp;
+            let warp = fbm3_lod(vec3<f32>(weather.x * 3.8, lat * 6.8, weather.z * 3.8) + seed_off, detail_lod);
+            let shear_lat = lat + (warp - 0.5) * warp_amp
+                + 0.032 * sin(7.0 * lat + h1 * 6.28) + 0.018 * lat * lat;
             let eddy_p = vec3<f32>(
-                n_local.x * 7.8 + (warp - 0.5) * 2.4,
+                weather.x * 7.8 + (warp - 0.5) * 2.4,
                 shear_lat * 17.5,
-                n_local.z * 7.8 - (warp - 0.5) * 1.9,
+                weather.z * 7.8 - (warp - 0.5) * 1.9,
             ) + seed_off;
             let eddy = fbm3_lod(eddy_p, detail_lod);
             let curl_fil = ridged3_lod(
-                vec3<f32>(n_local.x * 11.5 + eddy * 2.1, shear_lat * 27.0 + (eddy - 0.5) * 2.8, n_local.z * 11.5) - seed_off * 0.5,
+                vec3<f32>(weather.x * 11.5 + eddy * 2.1, shear_lat * 27.0 + (eddy - 0.5) * 2.8, weather.z * 11.5) - seed_off * 0.5,
                 detail_mid,
             );
             var micro_fil = 0.5;
             if (closeup_t > 0.01) {
                 micro_fil = fbm3_lod(
-                    vec3<f32>(n_local.x * 20.0 + eddy * 3.0, (shear_lat + (eddy - 0.5) * 0.075) * 44.0, n_local.z * 20.0) - seed_off * 0.7,
+                    vec3<f32>(weather.x * 20.0 + eddy * 3.0, (shear_lat + (eddy - 0.5) * 0.075) * 44.0, weather.z * 20.0) - seed_off * 0.7,
                     detail_mid,
                 );
             }
-            let festoon_env = exp(-pow((abs(lat) - 0.16) / 0.14, 2.0)) * (1.0 - calm_w);
+            let festoon_env = exp(-square((abs(lat) - 0.16) / 0.14)) * (1.0 - calm_w);
             let festoon_wave = sin(lon * (11.0 + floor(h3 * 6.0)) + warp * 5.2 + lat * 15.0);
             let jet_lat = shear_lat + (eddy - 0.5) * mix(0.042, 0.016, calm_w) + festoon_wave * 0.024 * festoon_env;
 
@@ -1481,7 +1511,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let band_primary = smoothstep(0.14, 0.86, b_raw);
             let b_sub = sin(jet_lat * (band_freq * 2.45) + eddy * 3.8 + (micro_fil - 0.5) * 2.0 + seed * 5.0) * 0.5 + 0.5;
             let band_fine = smoothstep(0.18, 0.82, b_sub);
-            let belt_edge = exp(-pow((b_raw - 0.5) / 0.14, 2.0));
+            let belt_edge = exp(-square((b_raw - 0.5) / 0.14));
             let wispy = pow(clamp(curl_fil * 0.54 + eddy * 0.28 + micro_fil * 0.18, 0.0, 1.0), 1.85);
 
             var zone_hi = vec3<f32>(0.96, 0.89, 0.76);
@@ -1556,9 +1586,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             // Close-up 3D cloud-top relief micro-shadowing & delicate tangent normal relief near the terminator!
             var n_gg = n_geom;
             if (closeup_t > 0.01) {
-                let n_sh = normalize(n_local + l_tan_local * 0.014);
+                let n_sh = normalize(weather + weather_light * 0.014);
                 let w_sh = fbm3_lod(vec3<f32>(n_sh.x * 3.8, n_sh.y * 6.8, n_sh.z * 3.8) + seed_off, min(detail_mid, 4.0));
-                let s_sh = n_sh.y + (w_sh - 0.5) * warp_amp;
+                let s_sh = n_sh.y + (w_sh - 0.5) * warp_amp
+                    + 0.032 * sin(7.0 * n_sh.y + h1 * 6.28) + 0.018 * n_sh.y * n_sh.y;
                 let b_sh = smoothstep(0.14, 0.86, sin(s_sh * band_freq + seed * 11.0) * 0.5 + 0.5);
                 let c_sh = ridged3_lod(vec3<f32>(n_sh.x * 11.5 + eddy * 2.1, s_sh * 27.0, n_sh.z * 11.5) - seed_off * 0.5, min(detail_mid, 3.6));
                 let cloud_h = (1.0 - band_primary) * 0.55 + curl_fil * 0.45;
@@ -1583,11 +1614,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 let ov_r2 = rx * rx + ry * ry;
                 if (ov_r2 < 2.4) {
                     let ov_r = sqrt(ov_r2);
-                    let ov_ang = atan2(ry, rx) + (1.0 - clamp(ov_r, 0.0, 1.0)) * 5.6;
+                    let ov_ang = atan2(ry, rx) + time * 0.22 + (1.0 - clamp(ov_r, 0.0, 1.0)) * 5.6;
                     let swirl_v = 0.5 + 0.5 * sin(ov_ang * 2.0 + ov_r * 9.0 + eddy * 3.2 + micro_fil * 2.2);
                     let ov_core = exp(-ov_r2 * 1.85);
                     let ov_eye = exp(-ov_r2 * 6.5);
-                    let ov_collar = exp(-pow(ov_r - 1.04, 2.0) * 15.0);
+                    let ov_collar = exp(-square(ov_r - 1.04) * 15.0);
                     let spot_shade = mix(oval_col * 0.66, mix(oval_col * 1.18, zone_hi, 0.22), swirl_v);
                     gg_alb = mix(gg_alb, zone_hi * 1.04, ov_collar * 0.62 * show_oval);
                     gg_alb = mix(gg_alb, mix(spot_shade, oval_col * 0.80, ov_eye * 0.6), ov_core * 0.92 * show_oval);
@@ -1597,9 +1628,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 var p_dlon = lon - (oval_lon + 1.45);
                 if (p_dlon > 3.1415926) { p_dlon -= 6.2831853; }
                 if (p_dlon < -3.1415926) { p_dlon += 6.2831853; }
-                let pr2 = pow(p_dlon / 0.11, 2.0) + pow((lat - p_lat) / 0.048, 2.0);
+                let pr2 = square(p_dlon / 0.11) + square((lat - p_lat) / 0.048);
                 if (pr2 < 2.2) {
-                    let p_ring = exp(-pow(sqrt(pr2) - 0.95, 2.0) * 12.0);
+                    let p_ring = exp(-square(sqrt(pr2) - 0.95) * 12.0);
                     gg_alb = mix(gg_alb, belt_deep * 0.78, p_ring * 0.46 * show_oval);
                     gg_alb = mix(gg_alb, zone_hi * 1.06, exp(-pr2 * 2.1) * 0.82 * show_oval);
                 }
@@ -1622,7 +1653,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 gg_alb = mix(gg_alb, dark_alkali, hot_t * 0.96);
                 let east_dir = normalize(rotate_y(light_dir, 0.42));
                 let hotspot_bias = 0.24 + 0.76 * smoothstep(-0.22, 0.92, dot(n_geom, east_dir));
-                let rift_field = ridged3_lod(vec3<f32>(n_local.x * 5.2, lat * 12.0, n_local.z * 5.2) + seed_off * 1.4, detail_mid);
+                let rift_field = ridged3_lod(vec3<f32>(weather.x * 5.2, lat * 12.0, weather.z * 5.2) + seed_off * 1.4, detail_mid);
                 let cloud_rifts = pow(clamp(rift_field * (0.55 + 0.55 * (1.0 - band_primary)), 0.0, 1.0), 2.8);
                 let thermal_col = mix(vec3<f32>(1.15, 0.14, 0.01), vec3<f32>(2.40, 0.66, 0.07), cloud_rifts);
                 gg_emit += thermal_col * (0.04 + 1.50 * cloud_rifts) * hotspot_bias * max(hot_t, kh_glow * 0.65);
@@ -1648,9 +1679,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // === LAYER 2: ICE GIANT (Voyager 2 / JWST Neptune & Uranus with razor-fine sheared methane cirrus!) ===
         if (pw.w_ice_giant > 0.004) {
             let w_i = pw.w_ice_giant;
-            let turb = fbm3_lod(n_local * (3.8 + h2 * 1.8) + seed_off, detail_lod);
+            let turb = fbm3_lod(weather * (3.8 + h2 * 1.8) + seed_off, detail_lod);
             let fine_z = fbm3_lod(
-                vec3<f32>(n_local.x * 11.5 + (turb - 0.5) * 2.0, lat * 26.0, n_local.z * 11.5) - seed_off * 0.6,
+                vec3<f32>(weather.x * 11.5 + (turb - 0.5) * 2.0, lat * 26.0, weather.z * 11.5) - seed_off * 0.6,
                 detail_mid,
             );
             let jet_lat_i = lat + (turb - 0.5) * 0.13 + (fine_z - 0.5) * 0.025;
@@ -1659,14 +1690,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
             // Strongly sheared zonal Voyager-2 cirrus wisps (never blobby!) + crisp dark shadowed underside
             let cirrus_p = vec3<f32>(
-                n_local.x * 4.8 + (turb - 0.5) * 2.2,
+                weather.x * 4.8 + (turb - 0.5) * 2.2,
                 jet_lat_i * 36.0,
-                n_local.z * 4.8 - (turb - 0.5) * 1.8,
+                weather.z * 4.8 - (turb - 0.5) * 1.8,
             ) + seed_off * 1.7;
-            let cirrus_env = fbm3_lod(vec3<f32>(n_local.x * 3.2, lat * 12.0, n_local.z * 3.2) + seed_off * 2.1, detail_mid);
+            let cirrus_env = fbm3_lod(vec3<f32>(weather.x * 3.2, lat * 12.0, weather.z * 3.2) + seed_off * 2.1, detail_mid);
             let cirrus_fil = ridged3_lod(cirrus_p, detail_lod);
             let cirrus_sh_fil = ridged3_lod(
-                cirrus_p + vec3<f32>(l_tan_local.x * 0.09, l_tan_local.y * 0.48, l_tan_local.z * 0.09),
+                cirrus_p + vec3<f32>(weather_light.x * 0.09, weather_light.y * 0.48, weather_light.z * 0.09),
                 min(detail_mid, 3.8),
             );
             let cirrus_wisp = smoothstep(0.56, 0.86, cirrus_fil) * smoothstep(0.46, 0.72, cirrus_env);
@@ -1680,9 +1711,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 ig_alb = mix(ig_alb, vec3<f32>(0.94, 0.98, 1.0), cirrus_wisp * 0.82);
                 let s_lat = lat + mix(0.14, 0.32, h3);
                 let s_lon = lon - 0.6;
-                let spot_r2 = pow(s_lat / 0.105, 2.0) + pow(s_lon / 0.25, 2.0);
+                let spot_r2 = square(s_lat / 0.105) + square(s_lon / 0.25);
                 ig_alb = mix(ig_alb, vec3<f32>(0.020, 0.065, 0.32), exp(-spot_r2 * 2.5) * 0.74);
-                let comp_r2 = pow((s_lat + 0.082) / 0.036, 2.0) + pow((s_lon - 0.04) / 0.16, 2.0);
+                let comp_r2 = square((s_lat + 0.082) / 0.036) + square((s_lon - 0.04) / 0.16);
                 ig_alb = mix(ig_alb, vec3<f32>(0.95, 0.98, 1.0), exp(-comp_r2 * 2.8) * 0.78);
                 ig_atmo = vec3<f32>(0.34, 0.76, 1.0);
             } else if (h1 < 0.70) {
@@ -1698,7 +1729,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 ig_alb = mix(ig_alb, vec3<f32>(0.92, 0.98, 0.97), cirrus_wisp * 0.74);
                 let s_lat = lat - mix(0.15, 0.30, h2);
                 let s_lon = lon + 0.85;
-                let spot_r2 = pow(s_lat / 0.095, 2.0) + pow(s_lon / 0.22, 2.0);
+                let spot_r2 = square(s_lat / 0.095) + square(s_lon / 0.22);
                 ig_alb = mix(ig_alb, vec3<f32>(0.025, 0.17, 0.28), exp(-spot_r2 * 2.6) * 0.65);
                 let polar_collar = smoothstep(0.68, 0.93, abs(lat) + (fine_z - 0.5) * 0.04);
                 ig_alb = mix(ig_alb, vec3<f32>(0.58, 0.86, 0.88), polar_collar * 0.36);
@@ -1734,20 +1765,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // === LAYER 3: SUB-NEPTUNE / HYCEAN ENVELOPE (Crisp banded decks, sheared cirrus & thermal rifts!) ===
         if (pw.w_subnep > 0.004) {
             let w_s = pw.w_subnep;
-            let haze = fbm3_lod(n_local * 4.4 + seed_off, detail_lod);
+            let haze = fbm3_lod(weather * 4.4 + seed_off, detail_lod);
             let jet_lat_s = lat + (haze - 0.5) * 0.18;
             let swirl_sn = fbm3_lod(
-                vec3<f32>(n_local.x * 10.2 + (haze - 0.5) * 2.4, jet_lat_s * 22.0, n_local.z * 10.2) - seed_off * 0.8,
+                vec3<f32>(weather.x * 10.2 + (haze - 0.5) * 2.4, jet_lat_s * 22.0, weather.z * 10.2) - seed_off * 0.8,
                 detail_lod,
             );
             let sn_bands = smoothstep(0.16, 0.84, sin(jet_lat_s * (11.0 + h2 * 7.5) + (swirl_sn - 0.5) * 1.4 + seed * 5.0) * 0.5 + 0.5);
-            let sn_cirrus_p = vec3<f32>(n_local.x * 5.8 + (swirl_sn - 0.5) * 1.8, jet_lat_s * 28.0, n_local.z * 5.8) + seed_off * 1.4;
+            let sn_cirrus_p = vec3<f32>(weather.x * 5.8 + (swirl_sn - 0.5) * 1.8, jet_lat_s * 28.0, weather.z * 5.8) + seed_off * 1.4;
             let sn_cirrus_fil = ridged3_lod(sn_cirrus_p, detail_lod);
             let sn_sh_fil = ridged3_lod(
-                sn_cirrus_p + vec3<f32>(l_tan_local.x * 0.09, l_tan_local.y * 0.36, l_tan_local.z * 0.09),
+                sn_cirrus_p + vec3<f32>(weather_light.x * 0.09, weather_light.y * 0.36, weather_light.z * 0.09),
                 min(detail_mid, 3.6),
             );
-            let sn_env = fbm3_lod(vec3<f32>(n_local.x * 3.6, lat * 10.0, n_local.z * 3.6) - seed_off * 1.1, detail_mid);
+            let sn_env = fbm3_lod(vec3<f32>(weather.x * 3.6, lat * 10.0, weather.z * 3.6) - seed_off * 1.1, detail_mid);
             let mist = smoothstep(0.54, 0.84, sn_cirrus_fil) * smoothstep(0.42, 0.72, sn_env);
             let sn_c_sh = smoothstep(0.56, 0.84, sn_sh_fil) * smoothstep(0.42, 0.72, sn_env) * 0.38 * (0.5 + 0.5 * closeup_t);
 
@@ -1833,33 +1864,26 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 let l_cloud = rotate_y(l_local, time * 0.042 + coriolis_shear);
                 let l_tan = l_cloud - n_coriolis * dot(l_cloud, n_coriolis);
                 let cloud_p = n_coriolis * (4.1 + h2 * 1.5) + vec3<f32>(cloud_warp * 1.15, -cloud_warp * 0.45, cloud_warp * 0.85) + seed_off * 1.3;
-                let itcz = exp(-pow(lat / 0.16, 2.0)) * 0.10;
+                let itcz = exp(-square(lat / 0.16)) * 0.10;
                 let clouds = fbm3_lod(cloud_p, detail_lod) + itcz;
-                let cloud_sh = fbm3_lod(cloud_p + l_tan * 0.075, min(detail_mid, 4.2)) + itcz;
+                let parallax = clamp(12.0 * body.medium.x / max(dot(l_local, n_local), 0.17), 0.012, 0.12);
+                let cloud_sh = fbm3_lod(cloud_p + l_tan * parallax, min(detail_mid, 4.2)) + itcz;
                 let cirrus_o = fbm3_lod(cloud_p * 2.25 + vec3<f32>(3.7, -1.9, 5.1), detail_mid);
 
                 // Smooth sea-level emergence as w_ocean ramps 0 -> 1 (basins fill gently with water!)
                 let sea_bias = mix(-0.06, 0.08, h1);
-                let sea_level = clamp(0.52 + sea_bias - water_f * 0.40 - (1.0 - w_oc) * 0.14, 0.24, 0.62);
-                let is_ocean = 1.0 - smoothstep(sea_level - 0.020, sea_level + 0.020, cont);
+                let sea_level = clamp(0.49 + sea_bias + water_f * 0.62 - (1.0 - w_oc) * 0.14, 0.26, 0.83);
+                let shore = clamp(1.45 * pixel_radius, 0.012, 0.08);
+                let is_ocean = 1.0 - smoothstep(sea_level - shore, sea_level + shore, cont);
                 let shallow_shelf = smoothstep(sea_level - 0.085, sea_level - 0.006, cont) * is_ocean;
                 let deep_water = mix(vec3<f32>(0.010, 0.082, 0.31), vec3<f32>(0.010, 0.145, 0.36), h2);
                 let shallow_water = mix(vec3<f32>(0.04, 0.42, 0.66), vec3<f32>(0.07, 0.56, 0.62), h1);
                 let ocean_col = mix(deep_water, shallow_water, shallow_shelf);
 
-                // Latitude-coupled Hadley desert belt + rainforests + rugged alpine cordilleras + snow peaks
-                let hadley = exp(-pow((abs(lat) - 0.36) / 0.20, 2.0));
-                let aridity = hadley * smoothstep(sea_level + 0.03, sea_level + 0.18, cont);
-                var forest = mix(vec3<f32>(0.06, 0.26, 0.10), vec3<f32>(0.18, 0.38, 0.15), relief);
-                var desert = vec3<f32>(0.66, 0.49, 0.29);
-                if (h2 > 0.72) {
-                    forest = mix(vec3<f32>(0.34, 0.16, 0.12), vec3<f32>(0.50, 0.29, 0.16), relief);
-                    desert = vec3<f32>(0.72, 0.56, 0.36);
-                } else if (h2 > 0.40) {
-                    forest = mix(vec3<f32>(0.055, 0.23, 0.19), vec3<f32>(0.15, 0.36, 0.26), relief);
-                    desert = vec3<f32>(0.60, 0.38, 0.24);
-                }
-                var land_col = mix(forest, desert, clamp(aridity * 0.85, 0.0, 0.85));
+                // Mineral palettes avoid inferring vegetation or life.
+                let lowland = mix(vec3<f32>(0.15, 0.14, 0.14), vec3<f32>(0.49, 0.32, 0.21), relief);
+                let sediment = mix(vec3<f32>(0.46, 0.39, 0.33), vec3<f32>(0.74, 0.54, 0.31), h2);
+                var land_col = mix(sediment, lowland, smoothstep(sea_level, sea_level + 0.12, cont));
                 let mtn_elev = smoothstep(sea_level + 0.10, sea_level + 0.32, cont + ridge_mtn * 0.24);
                 land_col = mix(land_col, vec3<f32>(0.34, 0.32, 0.30), mtn_elev * 0.52);
                 let snow_peaks = smoothstep(0.58, 0.84, mtn_elev + abs(lat) * 0.24);
@@ -1917,13 +1941,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
             // --- 4B: MOLTEN MAGMA WORLD (Fractured cooling basalt plates + braided incandescent lava rifts!) ---
             if (w_mg > 0.004) {
+                let plates = fbm3_lod(n_local * 2.8 + seed_off, detail_mid);
                 let crust = fbm3_lod(n_local * 5.2 + seed_off, detail_lod);
+                let edge = exp(-square((plates - 0.52) / max(0.030, pixel_radius * 1.5)));
                 let primary_rifts = ridged3_lod(n_local * 7.4 + seed_off * 2.1, detail_lod);
                 let fine_rifts = ridged3_lod(n_local * 16.8 - seed_off, detail_mid);
                 let rift_net = pow(clamp(primary_rifts, 0.0, 1.0), 3.4) * 0.85
                     + pow(clamp(fine_rifts, 0.0, 1.0), 4.6) * 0.55;
                 let lava_lake = smoothstep(0.68, 0.88, crust) * 0.36;
-                let lava = clamp(rift_net + lava_lake, 0.0, 1.4);
+                let lava = clamp(rift_net * (0.54 + 0.80 * plates) + lava_lake
+                    + edge * (0.12 + 0.55 * fine_rifts) * closeup_t, 0.0, 1.4);
                 let heat_fac = clamp((max(temp_k, excess_k) - 1000.0) / 1600.0, 0.38, 1.65);
 
                 // Dark fractured volcanic basalt crust catching grazing starlight!
@@ -1988,14 +2015,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 let p_sil = max(1.0 - p_icy - p_merc, 0.0);
 
                 // 3-tier hierarchical 3D cellular impact craters (ancient basins + sharp terraced craters + close-up micro-craters!)
-                let cr_lod = smoothstep(0.007, 0.022, ang_rad);
-                let micro_cr_lod = smoothstep(0.038, 0.11, ang_rad);
+                let resolved = sqrt(max(ndotv, 0.06)) / pixel_radius;
+                let cr_lod = smoothstep(14.0, 44.0, resolved);
+                let micro_cr_lod = smoothstep(92.0, 185.0, resolved);
                 var cr = vec3<f32>(0.0);
                 let cr_freq = mix(5.8, 7.2, p_merc);
                 if (cr_lod > 0.01) {
                     let cr_main = crater_field(n_local * cr_freq + seed_off * 0.5);
                     let cr_fine = crater_field(n_local * (cr_freq * 2.15) - seed_off * 0.35);
-                    cr = (cr_main + cr_fine * vec3<f32>(0.40, 0.44, 0.32)) * cr_lod;
+                    cr = (cr_main + cr_fine * vec3<f32>(0.40, 0.44, 0.32) * smoothstep(34.0, 85.0, resolved)) * cr_lod;
                     if (micro_cr_lod > 0.01 && !is_compact) {
                         let cr_micro = crater_field(n_local * (cr_freq * 4.4) + seed_off * 1.15);
                         cr += cr_micro * vec3<f32>(0.22, 0.28, 0.18) * micro_cr_lod;
@@ -2069,11 +2097,26 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     icy_alb *= clamp(0.94 + cr.y * 0.14 - max(-cr.x, 0.0) * 0.18, 0.78, 1.12);
                 }
 
+                // Large-scale provinces remain legible when individual vents,
+                // metallic exposures and paired glacial ridges fall below a pixel.
+                let province = fbm3_lod(n_local * (1.8 + h2) + seed_off * 0.35, detail_mid);
+                let basalt = smoothstep(0.52, 0.72, province + (detail - 0.5) * 0.22);
+                let metal = p_merc * smoothstep(0.32, 0.68, iron_f)
+                    * smoothstep(0.53, 0.74, detail * 0.52 + province * 0.48) * cr_lod;
+                if (p_icy > 0.004) {
+                    let fault = abs(province - 0.48 + 0.04 * (terrain - 0.5));
+                    let width = max(0.009, 0.9 / resolved);
+                    let seam = exp(-square(fault / width));
+                    let ridge = exp(-square((fault - 0.019) / width));
+                    icy_alb *= 1.0 + (0.16 * ridge - 0.44 * seam) * cr_lod;
+                }
                 var rk_alb = sil_alb * p_sil + merc_alb * p_merc + icy_alb * p_icy;
+                rk_alb *= 1.0 - 0.36 * basalt * p_sil;
+                rk_alb = mix(rk_alb, vec3<f32>(0.37, 0.34, 0.31), metal * 0.48);
                 let cr_bump = 0.038 * p_sil + 0.056 * p_merc + 0.018 * p_icy;
                 let ridge_bump = (0.016 * p_sil + 0.010 * p_merc + 0.020 * p_icy) * (0.4 + 0.6 * closeup_t);
                 var n_rk = n_geom;
-                let bump_lod_r = smoothstep(0.009, 0.026, ang_rad);
+                let bump_lod_r = smoothstep(16.0, 52.0, resolved);
                 if (bump_lod_r > 0.01) {
                     n_rk = apply_rock_bump(
                         n_local,
@@ -2106,9 +2149,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     rk_sunset = mix(rk_sunset, max(rk_sunset, 0.76), pw.w_super_atmo);
                 }
 
-                // Residual incandescent impact lava fissures cooling smoothly down to 280 K!
+                // Restrict visible incandescence to hot, recently heated rock.
                 var rk_emit = vec3<f32>(0.0);
-                let glow_fiss = smoothstep(280.0, 1380.0, excess_k);
+                let glow_fiss = smoothstep(780.0, 1480.0, temp_k) * smoothstep(0.0, 640.0, excess_k);
                 if (glow_fiss > 0.005) {
                     let pulse = 0.86 + 0.14 * sin(time * 0.75 + terrain * 9.0);
                     let veins = pow(clamp(ridged3_lod(n_local * 8.2 + seed_off, detail_mid), 0.0, 1.0), 3.6);
@@ -2127,23 +2170,26 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 let patina = mix(vec3<f32>(0.86, 0.94, 1.08), vec3<f32>(1.19, 0.92, 0.77), dry);
                 rk_alb *= mix(vec3<f32>(1.0), patina * (0.88 + upland * 0.24), crust * p_sil);
 
-                // The last impact stays fixed in the planet's rotating frame.
-                // Its luminous rim cools with the simulated thermal excess.
-                if (body.scar.w > 0.0 && bump_lod_r > 0.0) {
-                    let offset = n_local - body.scar.xyz;
-                    let d = length(offset) / body.scar.w + (detail - 0.5) * 0.16;
+                // Weathered basins persist after the local heat has dissipated.
+                for (var j = 0u; j < 4u; j++) {
+                    let scar = body.scars[j];
+                    if (scar.w <= 0.0 || bump_lod_r <= 0.0) { break; }
+                    let elapsed = body.scar_age[j];
+                    let offset = n_local - scar.xyz;
+                    let d = length(offset) / scar.w + (detail - 0.5) * 0.16;
+                    if (d > 2.50) { continue; }
                     let rim = 1.0 - smoothstep(0.015, 0.18, abs(d - 1.0));
                     let basin = 1.0 - smoothstep(0.66, 1.02, d);
                     let rays = smoothstep(0.97, 1.20, d) * (1.0 - smoothstep(1.23, 2.50, d))
                         * smoothstep(0.48, 0.70, noise3(offset * (11.0 / max(length(offset), 0.001)) + seed_off));
-                    let strength = bump_lod_r * smoothstep(0.003, 0.014, body.scar.w * ang_rad);
+                    let strength = bump_lod_r * smoothstep(2.0, 8.0, scar.w / pixel_radius) * exp(-0.07 * elapsed);
                     rk_alb *= 1.0 + strength * (0.36 * rim - 0.48 * basin + 0.26 * rays);
-                    rk_emit += vec3<f32>(2.6, 0.54, 0.09) * (rim + 0.36 * basin) * glow_fiss * strength;
+                    rk_emit += vec3<f32>(2.6, 0.54, 0.09) * (rim + 0.36 * basin) * glow_fiss * strength * exp(-65.0 * elapsed);
                 }
                 core_alb += rk_alb * w_rock;
                 core_emit += rk_emit * w_rock;
                 core_n += n_rk * w_rock;
-                core_spec += (0.03 * p_sil + 0.015 * p_merc + 0.26 * p_icy) * w_rock;
+                core_spec += (0.03 * p_sil + 0.015 * p_merc + 0.26 * p_icy + 0.32 * metal) * w_rock;
                 core_rough += (0.83 * p_sil + 0.96 * p_merc + 0.36 * p_icy) * w_rock;
                 core_atmo_col += rk_atmo_c * (rk_atmo_s * w_rock);
                 core_atmo_s += rk_atmo_s * w_rock;
@@ -2168,14 +2214,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let n = safe_norm3(n_acc, n_geom);
         let atmo_col = select(vec3<f32>(0.5, 0.7, 1.0), atmo_col_acc / max(atmo_strength, 1e-4), atmo_strength > 1e-4);
 
+        atmo_strength *= air;
+        rayleigh_veil *= air;
+        has_sunset *= air;
+
         // Multi-star illumination loop (up to 3 stars): separate Cassini ring shadows, C1 blended BRDFs,
         // twin GGX ocean sun-glints, Rayleigh aerial perspective, Fresnel day-rim, and dual colored sunsets!
         let r_body = length(center);
         let bounce_tint = mix(vec3<f32>(0.95, 0.58, 0.28), vec3<f32>(0.34, 0.58, 0.95), smoothstep(scene.time_and_disk.w * 0.7, scene.time_and_disk.w * 1.4, r_body));
         let ambient_vec = vec3<f32>(0.0038) + bounce_tint * (0.028 * gas);
         let ring_n_sh = normalize(rotate_x(vec3<f32>(0.0, 1.0, 0.0), tilt));
-        let cpd_sh = smoothstep(0.08, 0.34, gas);
-        let r_out_sh = mix(2.46, 3.05, cpd_sh);
+        let cpd_sh = body.rings.y;
+        let r_out_sh = body.rings.x;
         let rego_blend = smoothstep(0.32, 0.72, surf_roughness);
         let minnaert_w = smoothstep(0.02, 0.45, minnaert_k);
         let air_wrap = smoothstep(0.14, 0.38, atmo_strength) * 0.035;
@@ -2196,22 +2246,26 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let d_s = scene.star_pos_rad[si].xyz - hit_p;
             let d_s2 = max(dot(d_s, d_s), 0.004);
             let l_dir = d_s * inverseSqrt(d_s2);
-            let w_s = (sl / d_s2) * p_inv_flux;
+            let w_s = body.visibility[si] * (sl / d_s2) * p_inv_flux;
             let s_tint = mix(vec3<f32>(1.0), scene.star_col_lum[si].rgb, 0.44);
 
             // Exact analytic Cassini ring shadow cast onto planet clouds for star `si`!
             var ring_shadow_i = 1.0;
-            if (ring_s > 0.005) {
+            if (abs_ring_s > 0.005) {
                 let d_l = dot(l_dir, ring_n_sh);
                 if (abs(d_l) > 1.0e-4) {
                     let tl = -dot(hit_rel, ring_n_sh) / d_l;
                     if (tl > 0.0) {
                         let r_hit = length(hit_rel + l_dir * tl) / max(rad, 1.0e-5);
-                        if (r_hit > 1.24 && r_hit < r_out_sh) {
-                            let sh_prof = cassini_ring_profile(r_hit, seed, pixel_radius / max(abs(d_l), 0.05));
-                            let cpd_tau = smoothstep(1.24, 1.45, r_hit) * (1.0 - smoothstep(r_out_sh - 0.35, r_out_sh, r_hit)) * 0.65;
-                            let ring_tau = mix(sh_prof.x, cpd_tau, cpd_sh);
-                            ring_shadow_i = 1.0 - clamp(ring_tau * ring_s * ring_fade_in * mix(0.86, 0.52, cpd_sh), 0.0, 0.88);
+                        if (r_hit > 1.22 && r_hit < r_out_sh) {
+                            let penumbra = (pixel_radius + 0.012 * tl / rad) / max(abs(d_l), 0.05);
+                            let sh_prof = ring_profile(r_hit, r_out_sh, seed, penumbra, pw.w_ice_giant);
+                            let disk_r = 1.22 + 1.83 * (r_hit - 1.22) / (r_out_sh - 1.22);
+                            let tau = mix(sh_prof.x, disk_taper(disk_r) * 0.6, cpd_sh);
+                            let ring_tau = select(tau, 0.40 * disk_taper(disk_r), is_debris);
+                            // Diffuse light partially fills the shadow of a dusty disk.
+                            let direct = exp(-ring_tau * abs_ring_s * ring_fade_in / max(abs(d_l), 0.09));
+                            ring_shadow_i = mix(direct, 1.0, 0.06 + 0.26 * cpd_sh);
                         }
                     }
                 }
@@ -2254,9 +2308,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             }
 
             let day_rim_i = 0.04 + 0.96 * smoothstep(-0.18, 0.56, ndotl_geom);
-            day_rim_acc += s_tint * (day_rim_i * w_s);
+            day_rim_acc += s_tint * (day_rim_i * ring_shadow_i * w_s);
 
-            let twilight_band = exp(-pow((ndotl_geom + 0.01) / 0.125, 2.0)) * smoothstep(-0.15, 0.14, ndotl_geom) * has_sunset * ring_shadow_i;
+            let twilight_width = clamp(2.8 * sqrt(body.medium.x), 0.043, 0.19);
+            let twilight_band = exp(-square((ndotl_geom + 0.01) / twilight_width)) * smoothstep(-0.15, 0.14, ndotl_geom) * has_sunset * ring_shadow_i;
             let sunset_col = vec3<f32>(1.10, 0.38, 0.10) * mix(vec3<f32>(1.0), scene.star_col_lum[si].rgb, 0.35);
             sunset_acc += sunset_col * (twilight_band * (fresnel * 0.48 + cloud_sunset_mask * 0.30) * w_s);
         }
@@ -2269,15 +2324,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             lit_surface = mix(lit_surface, rayleigh_acc / max(rayleigh_w_acc, 1.0e-4), veil_blend);
         }
 
-        var sphere_col = lit_surface + spec_acc + emissive;
-        // Whispered ring-shine bounce light onto planet nightside (molten orange for synestia, subtle icy sheen!)
+        let flash = body.fill_color.rgb * max(dot(n, body.fill_direction.xyz), 0.0);
+        var sphere_col = lit_surface + spec_acc + emissive + flash * albedo;
+        // Ring light on the planet’s night side.
         if (abs_ring_s > 0.005) {
             let eq_w = 1.0 - abs(n_local.y) * 0.65;
             let night_w = 1.0 - clamp(lit_geom_max, 0.0, 1.0);
-            if (is_synestia_ring) {
-                sphere_col += albedo * vec3<f32>(0.52, 0.15, 0.03) * abs_ring_s * ring_fade_in * eq_w * (0.35 + 0.65 * night_w);
+            if (is_debris) {
+                sphere_col += albedo * vec3<f32>(0.52, 0.15, 0.03) * exp(-18.0 * body.rings.w) * abs_ring_s * ring_fade_in * eq_w * (0.35 + 0.65 * night_w);
             } else {
-                sphere_col += albedo * vec3<f32>(0.011, 0.010, 0.009) * ring_s * ring_fade_in * eq_w * night_w;
+                sphere_col += albedo * mix(vec3<f32>(0.024, 0.016, 0.010), vec3<f32>(0.038, 0.037, 0.035), body.rings.z) * abs(dot(ring_n_sh, dom_light_dir)) * ring_s * ring_fade_in * eq_w * night_w;
             }
         }
         sphere_col += atmo_col * fresnel * atmo_strength * day_rim_acc;
@@ -2292,13 +2348,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         out = vec4<f32>(out.rgb + embryo_glint, out.a);
     }
 
-    // Razor-crisp physical scale-height outer Rayleigh/Mie atmosphere hugging the exact oblate silhouette:
-    // - Zero fake aura on airless rocky / Mercury worlds!
-    // - Tight Cassini / Voyager / Apollo hairline limb glow at close-up zoom (expands only for boiling impact vapor!)
+    // Atmospheric scale height is physical. The limb covers several scale
+    // heights, broadened for pixel coverage and capped for extended envelopes.
     let outer_atmo = planet_outer_atmo(pw, mass_me, h1, h2, excess_k);
-    if (outer_atmo.w > 0.005 && solid_blend > 0.02) {
+    if (outer_atmo.w * air > 0.005 && solid_blend > 0.02) {
         let glow_k = smoothstep(420.0, 1850.0, excess_k);
-        let close_limb = smoothstep(0.020, 0.11, ang_rad);
         let limb_dir = safe_norm3(p_closest, vec3<f32>(1.0, 0.0, 0.0));
         var halo_lit = vec3<f32>(0.0);
         for (var si = 0u; si < 3u; si = si + 1u) {
@@ -2309,23 +2363,19 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let d_s = scene.star_pos_rad[si].xyz - center;
             let d_s2 = max(dot(d_s, d_s), 0.004);
             let sun_dir = d_s * inverseSqrt(d_s2);
-            let w_s = (sl / d_s2) * p_inv_flux;
+            let w_s = body.visibility[si] * (sl / d_s2) * p_inv_flux;
             let backlit = pow(max(dot(sun_dir, rd), 0.0), 3.0);
-            let day_halo_i = mix(
-                0.015 + 0.985 * smoothstep(-0.18, 0.55, dot(limb_dir, sun_dir)) + backlit * 0.72,
-                1.0,
-                glow_k,
-            );
-            let s_tint = mix(vec3<f32>(1.0), scene.star_col_lum[si].rgb, 0.30);
-            halo_lit += s_tint * (day_halo_i * w_s);
+            let altitude = dot(limb_dir, sun_dir);
+            let day = smoothstep(-0.09, 0.41, altitude);
+            let crescent = exp(-square(altitude / 0.15)) * backlit;
+            let sunset = mix(vec3<f32>(1.0), vec3<f32>(1.40, 0.61, 0.24), crescent);
+            let s_tint = mix(vec3<f32>(1.0), scene.star_col_lum[si].rgb, 0.36);
+            halo_lit += sunset * s_tint * ((day + 0.92 * crescent + 0.18 * glow_k) * w_s);
         }
-        // Physical atmospheric scale height: tight (~2-4% radius) on mature worlds in close-up, wider for impact vapor!
-        let giant_tight = pw.w_gas_giant + pw.w_ice_giant * 0.85;
-        let base_scale_h = mix(mix(16.5, 28.0, close_limb), mix(21.0, 38.0, close_limb), giant_tight);
-        let scale_h = mix(base_scale_h, 8.2, glow_k);
-        let halo_edge_fade = (1.0 - smoothstep(1.03, mix(1.38, 1.54, glow_k), r_ellip)) * quad_edge_fade;
-        // Strictly outside solid silhouette (1.0 - ellip_aa) -> zero bowtie bleed across planet face!
-        let halo = exp(-max(r_ellip - 1.0, 0.0) * scale_h) * outer_atmo.w * 0.44 * halo_edge_fade * (1.0 - ellip_aa) * solid_blend;
+        let thickness = min(body.medium.x * 3.8, 0.030);
+        let width = length(vec2<f32>(thickness, min(0.85 * pixel_radius, 0.05)));
+        let halo = exp(-max(r_ellip - 1.0, 0.0) / max(width, 1e-5)) * air * outer_atmo.w
+            * sqrt(thickness / max(width, 1e-5)) * quad_edge_fade * (1.0 - ellip_aa) * solid_blend;
         if (halo > 0.003) {
             out = vec4<f32>(out.rgb + outer_atmo.rgb * halo_lit * halo, out.a);
         }
@@ -2340,4 +2390,27 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     return out;
+}
+
+// Reuse the integrated optical depth. Approximate the fraction in front
+// of each object by a smooth column in the disk's flattened metric. The
+// premultiplied foreground replaces only the light the object obscures.
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let color = shade(in);
+    if (scene.flags.x < 0.5 || scene.time_and_disk.z <= 0.004) { return color; }
+    let disk = textureSampleLevel(disk_light, disk_sampler, in.clip_pos.xy / scene.viewport.xy, 0.0);
+    if (disk.a < 0.001) { return color; }
+    let scale = vec3<f32>(1.0, 18.0, 1.0);
+    let origin = scene.camera_pos.xyz * scale;
+    let delta = planets[in.instance_id].pos_rad.xyz * scale - origin;
+    let distance = length(delta);
+    let dir = delta / max(distance, 1e-6);
+    let mid = -dot(dir, origin);
+    let width = max(length(origin + mid * dir), max(scene.camera_right.w, 0.04));
+    let near = atan(mid / width);
+    let fraction = clamp((atan((distance - mid) / width) + near) / max(1.570796 + near, 0.001), 0.0, 1.0);
+    let transmission = pow(max(1.0 - disk.a, 1e-4), fraction);
+    let light = disk.rgb * ((1.0 - transmission) * color.a / disk.a);
+    return vec4<f32>(color.rgb * transmission + light, color.a);
 }

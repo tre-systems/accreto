@@ -16,7 +16,7 @@ struct GpuImpactBurst {
     axis_bparam: vec4<f32>,   // xyz = unit impact_axis, w = b_param
     rel_vel_ice: vec4<f32>,   // xyz = unit rel_vel_dir, w = ice_fraction
     plane_seed: vec4<f32>,    // xyz = unit plane_normal, w = seed
-    slice_regime: vec4<u32>,  // x = slice_start, y = slice_quota, z = regime (0..3), w = 0
+    slice_regime: vec4<u32>,  // x = slice_start, y = slice_quota, z = regime (0..3), w = peak temperature bits
 };
 
 struct SimUniforms {
@@ -222,7 +222,10 @@ fn main(
                 }
             }
 
-            let spread_r = 0.014 + 0.065 * pow(h3, 0.8);
+            let peak = bitcast<f32>(burst.slice_regime.w) / 7500.0;
+            init_heat *= peak;
+            let cloud = min(0.08, 0.045 * length(burst.pos_intensity.xyz));
+            let spread_r = cloud * (0.06 + 0.94 * pow(h3, 0.8));
             let p_size = 0.020 + 0.024 * pow(h2, 1.3);
             p.pos_temp = vec4<f32>(burst.pos_intensity.xyz + dir * spread_r, init_heat);
             p.vel_size = vec4<f32>(burst.vel_speed.xyz + dir * (v_ej * spd_mult), p_size);
@@ -357,7 +360,7 @@ fn main(
     if (comp > 1.5) {
         // Hybrid dynamical + real-time cooling so sheared debris arcs glow across 1-2 orbits at 0.30x AND stay crisp at 10x!
         let cool_rate = dt_orb_total * (0.038 / sqrt(max(r_xz_now, 0.25))) + real_dt * (0.095 + 0.085 * seed);
-        heat = max(heat - cool_rate, 0.0);
+        heat = max(heat - cool_rate * (0.37 + 0.46 * heat), 0.0);
         bright = max(bright - cool_rate * 0.45, 0.55);
         if (heat < 0.06) {
             comp = smoothstep(r_snow * 0.74, r_snow * 1.35, r_xz_now);

@@ -53,12 +53,18 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
     return out;
 }
 
-fn sample_disk_pre(r_au: f32, r_in: f32, r_out: f32, ln_r_in: f32, inv_ln_span_127: f32) -> vec4<f32> {
+struct DiskSample {
+    gas: vec4<f32>,
+    dust: vec4<f32>,
+};
+
+fn sample_disk_pre(r_au: f32, r_in: f32, r_out: f32, ln_r_in: f32, inv_ln_span_127: f32) -> DiskSample {
     let rc = clamp(r_au, r_in, r_out);
     let u = (log(rc) - ln_r_in) * inv_ln_span_127;
     let i0 = min(u32(floor(u)), 126u);
     let frac = u - f32(i0);
-    return mix(disk_bins[i0], disk_bins[i0 + 1u], frac);
+    return DiskSample(mix(disk_bins[i0], disk_bins[i0 + 1u], frac),
+        mix(disk_bins[i0 + 128u], disk_bins[i0 + 129u], frac));
 }
 
 fn hash21(p: vec2<f32>) -> f32 {
@@ -138,7 +144,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let r_snow = scene.time_and_disk.w;
     let r_disk_max = min(scene.flags.z * 0.58, 28.5);
     let giant_count = u32(scene.flags.w);
-    let star_lum = clamp(scene.star_and_hz.x, 0.2, 3.0);
     let gas_vis = pow(gas, 0.65);
 
     var accum = vec3<f32>(0.0);
@@ -169,10 +174,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let s = sign(limits) * asinh(abs(limits));
         let ds = (s.y - s.x) / f32(steps);
         var front = bounds.x;
-        let star_rgb = scene.star_color_rad.rgb;
-        // Blend host-star spectral tint into scattered disk light (warm mahogany for M-dwarfs, ivory-steel for G-stars, silver-blue for A-stars!)
-        let scatter_star = mix(vec3<f32>(1.0), star_rgb, 0.72);
-
         // Anchor inner dust cavity to the live 1450 K silicate sublimation front, expanding outward
         // during Epoch IV inside-out photoevaporation (zero harsh artificial ring near the star!)
         let r_sub = max(scene.camera_right.w, max(r_in_disk * 1.5, 0.045));
@@ -189,24 +190,26 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 continue;
             }
 
-            // Flared scale height H(r) with energy-conserving vertical thickness filter
-            let h = 0.056 * pow(r, 1.22);
-            let pixel = t * pixel_angle;
-            let h_eff = max(h, max(dt * view_face, pixel) * 0.34);
-            let y_norm = p.y / h_eff;
-            if (abs(y_norm) > 3.1) {
-                continue;
-            }
-            let vert = exp(-0.5 * y_norm * y_norm) * (h / h_eff);
-
-            // Sample precomputed live 1D DiskGrid bin (zero inner-loop log(r_in)/log(r_out) recomputes!)
             let bin = sample_disk_pre(r, r_in_disk, r_out_disk, ln_r_in, inv_ln_span_127);
-            let sigma_eff = bin.x;
-            let pressure_rim = bin.y;
-            let gap = bin.w;
-            if (sigma_eff < 1e-4) {
+            let sigma_eff = bin.gas.x;
+            let pressure_rim = bin.gas.y;
+            let pixel = t * pixel_angle;
+            let h = max(bin.dust.x, 0.008) * r;
+            // Convolve the vertical profiles with the sampling interval. Keep
+            // their columns constant as the settled layer becomes subpixel.
+            let blur = max(dt * view_face, pixel) * 0.34;
+            let h_eff = length(vec2<f32>(h, blur));
+            let y_norm = p.y / h_eff;
+            if (sigma_eff < 1e-4 || abs(y_norm) > 4.5) {
                 continue;
             }
+            let h_peb = length(vec2<f32>(h * bin.dust.z, blur));
+            let y_peb = p.y / h_peb;
+            let settled = exp(-0.5 * y_peb * y_peb) * h / h_peb;
+            let mixed = exp(-0.5 * y_norm * y_norm) * h / h_eff;
+            let haze = exp(-0.22 * y_norm * y_norm) * h / h_eff;
+            let pebble_weight = 0.24 * bin.dust.y / (bin.dust.y + sigma_eff);
+            let vert = mix(0.91 * mixed + 0.06 * haze, settled, pebble_weight);
 
             // Broad, natural inner feather into the dust-free cavity + strictly ascending outer taper
             let inner_edge = smoothstep(r_clear * 0.55, r_clear * 2.15 + 0.04 * max(r_snow, 0.2), r);
@@ -214,33 +217,31 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 * (1.0 - smoothstep(r_disk_max * 0.72, r_disk_max, r));
             let radial_base = inner_edge * outer_edge * pow(sigma_eff + 0.004, 0.62) * pow(r + 0.45, -0.56);
 
-            // Sharp ALMA dark gaps & pressure-bump rims
-            let deep_gap = pow(gap, 1.75);
-            let rim_boost = 1.0 + pressure_rim * 1.45;
-
-            // Filter unresolved spiral turns in both the pixel and ray directions.
-            // Differential rotation winds up the inner filaments over time.
+            // sigma_eff already contains the gap carved by the planet.
+            let rim_boost = 1.0 + pressure_rim * (0.38 + pebble_weight);
+            // A bounded shearing wave preserves a coherent outer eddy field
+            // even after long sessions, without winding into subpixel spirals.
             let y_strat = exp(-0.48 * y_norm * y_norm);
             let ang = atan2(p.z, p.x);
             let log_r = log(r + 0.22);
-            let omega = 0.55 / pow(r + 0.3, 1.15);
-            let spiral_phase = ang + time * omega - 3.8 * log_r;
+            let eddy = time * 0.16 - 1.8 * log_r;
+            let spiral_phase = ang + 0.085 * time - 3.8 * log_r + 0.48 * sin(eddy);
             let uv_a = vec2<f32>(cos(spiral_phase), sin(spiral_phase)) * (1.25 + 0.58 * log_r);
             let y_shift = vec2<f32>(y_norm * 0.58, -y_norm * 0.44);
             let n1 = fbm2_fast(uv_a + vec2<f32>(log_r * 2.8, 0.0) + y_shift * 0.45);
             let n2 = noise2(uv_a * 1.85 + vec2<f32>(n1 * 1.15, -log_r * 1.4) + y_shift);
             let footprint = max(pixel, dt * length(rd.xz));
-            let phase_span = footprint * (3.8 / (r + 0.22) + time * omega * 1.15 / (r + 0.3));
+            // A tangential ray spans much less radial structure than a
+            // radial ray. Resolve broad eddies even at shallow inclinations.
+            let radial_span = abs(dot(rd.xz, p.xz)) / max(r, 0.01);
+            let phase_span = max(pixel * 4.66, dt * (1.0 + radial_span * 3.66)) / (r + 0.22);
             let cells = phase_span * (1.25 + 0.58 * log_r);
             let fine = 1.0 - smoothstep(0.18, 0.55, cells);
             let coarse = 1.0 - smoothstep(0.45, 1.1, cells);
-            let swirl = mix(0.5, mix(n1, n2, 0.42 * fine), coarse);
-            let filaments = mix(1.0, mix(0.58, 1.34, swirl), 0.30 + 0.70 * y_strat);
-
-            // Fade radial texture before a cycle spans fewer than two samples.
-            let ring_wavelength = r * 0.66;
-            let ring_aa = smoothstep(footprint * 2.6, footprint * 5.6, ring_wavelength) * y_strat;
-            let micro_rings = mix(1.0, 0.93 + 0.07 * sin(log_r * 9.5 + n1 * 1.3), ring_aa);
+            let broad = noise2(uv_a * 0.54 + vec2<f32>(log_r, -0.6 * log_r) + y_shift * 0.10);
+            let swirl = mix(0.5, mix(n1, n2, 0.48 * fine), coarse);
+            let filaments = clamp(1.0 + (swirl - 0.5) * (0.84 + y_strat)
+                + (broad - 0.5) * 0.78 * (1.0 - smoothstep(0.64, 1.85, cells)), 0.32, 1.8);
 
             // Trailing spiral Lindblad density wakes (hoisted azimuths!)
             var wake_boost = 0.0;
@@ -261,51 +262,55 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 }
             }
 
-            let density = radial_base * vert * deep_gap * rim_boost * filaments * micro_rings * gas_vis * clamp(1.0 + wake_contrast, 0.64, 1.45);
+            // The grid supplies a surface density. Normalize the column by
+            // H before integration so cooler, thinner gas stays visible.
+            let column_scale = 0.084 * pow(r + 0.15, 0.25) / max(bin.dust.x, 0.012);
+            let density = radial_base * column_scale * vert * rim_boost * filaments * gas_vis * clamp(1.0 + wake_contrast, 0.64, 1.45);
             if (density < 1e-4) {
                 continue;
             }
 
-            // Henyey-Greenstein Mie forward dust scattering + physical 3D flared-surface skin vs shadowed midplane (HH 30 / IM Lup)!
-            let cos_theta = dot(normalize(p), -rd);
-            let phase = 0.50 + 2.35 * mix(hg_phase(cos_theta, 0.62), hg_phase(cos_theta, -0.15), 0.26);
+            // Each star contributes from its own direction. Compress the
+            // inverse-square response for the wide dynamic range of the disk.
+            var scatter = vec3<f32>(0.0);
+            var flux = 0.0;
+            for (var j = 0u; j < 3u; j++) {
+                let source = scene.star_col_lum[j];
+                if (source.w <= 0.0) { break; }
+                let ray = p - scene.star_pos_rad[j].xyz;
+                let d2 = max(dot(ray, ray), 0.0001);
+                let mu = dot(ray * inverseSqrt(d2), -rd);
+                let phase = 0.50 + 2.35 * mix(hg_phase(mu, 0.62), hg_phase(mu, -0.15), 0.26);
+                let weight = source.w / d2;
+                scatter += mix(vec3<f32>(1.0), source.rgb, 0.64) * weight * phase;
+                flux += weight;
+            }
+            scatter /= max(flux, 1e-8);
             let abs_y = abs(y_norm);
             let surface_lit = smoothstep(0.28, 1.42, abs_y);
             // Flared upper & lower disk surfaces intercept direct grazing starlight; inner dense midplane self-shadows!
             let rim_grazing = exp(-pow(abs(abs_y - 1.28) / 0.62, 2.0)) * 0.42;
-            let dust_lane = mix(mix(0.035, 1.08, surface_lit), mix(0.50, 1.04, surface_lit), view_face) + rim_grazing * (1.0 - view_face * 0.55);
+            let illumination = mix(mix(0.018, 1.0, surface_lit), mix(0.56, 1.05, surface_lit), view_face)
+                + rim_grazing * (1.0 - view_face * 0.55);
+            // The settled component is strongly shadowed near the plane.
+            // Grazing sight lines cross more of this column than polar ones.
+            let lane = exp(-2.6 * y_norm * y_norm) * (1.0 - smoothstep(0.02, 0.32, view_face));
+            let dust_lane = illumination * (1.0 - lane * 0.90);
 
-            // Physically grounded thermal + scattered-light disk palette (all smoothstep bounds strictly ascending!)
-            let hot_lo = max(r_clear * 0.95, 0.05);
-            let hot_hi = max(r_snow * 0.48, hot_lo + 0.08);
-            let inner_hot = 1.0 - smoothstep(hot_lo, hot_hi, r);
-            let snow_t = smoothstep(r_snow * 0.68, max(r_snow * 1.45, r_snow * 0.68 + 0.05), r);
-            let frost_band = exp(-pow(abs(r - r_snow * 1.02) / max(r_snow * 0.34, 0.12), 2.0));
-            let outer_lo = r_snow * 1.28;
-            let outer_hi = max(r_disk_max * 0.78, outer_lo + 0.5);
-            let outer_t = smoothstep(outer_lo, outer_hi, r);
+            // Illustrative scattered-light palette, keyed to local temperature.
+            let ice = 1.0 - smoothstep(125.0, 205.0, bin.dust.w);
+            let hot = smoothstep(190.0, 580.0, bin.dust.w);
+            let pearl = vec3<f32>(0.87, 0.76, 0.62);
+            let frost = mix(vec3<f32>(0.41, 0.49, 0.69), vec3<f32>(0.32, 0.52, 0.84), surface_lit);
+            var disk_col = mix(pearl, frost, ice);
+            disk_col = mix(disk_col, vec3<f32>(1.21, 0.54, 0.22), hot);
+            let rim_tint = mix(vec3<f32>(1.24, 0.88, 0.49), vec3<f32>(0.72, 0.83, 1.02), ice);
+            disk_col = mix(disk_col, rim_tint, clamp(pressure_rim * 0.34 + wake_boost * 0.42, 0.0, 0.70));
+            let exposure = clamp(pow(flux * 24.0, 0.10), 0.48, 1.25);
+            let radiance = disk_col * scatter * dust_lane * (1.0 + wake_boost * 0.56) * exposure
+                * mix(0.68, 1.0, smoothstep(0.0, 0.30, view_face));
 
-            let hot_rim   = vec3<f32>(1.28, 0.70, 0.28);
-            let silicate  = vec3<f32>(0.96, 0.46, 0.18) * mix(vec3<f32>(1.0), scatter_star, 0.45);
-            let champagne = vec3<f32>(0.88, 0.78, 0.62) * scatter_star;
-            // Outer scattered dust: natural warm-taupe/champagne icy midplane + subtle Rayleigh blue-silver on illuminated upper skin!
-            let frost_mid_core = vec3<f32>(0.48, 0.56, 0.74) * scatter_star;
-            let frost_mid_skin = vec3<f32>(0.38, 0.62, 0.98) * scatter_star;
-            let frost_mid = mix(frost_mid_core, frost_mid_skin, surface_lit * 0.75);
-            let outer_ice = vec3<f32>(0.15, 0.22, 0.38) * scatter_star;
-
-            var disk_col = mix(silicate, frost_mid, snow_t);
-            disk_col = mix(disk_col, champagne, frost_band * 0.42);
-            disk_col = mix(disk_col, outer_ice, outer_t);
-            disk_col = mix(disk_col, hot_rim, inner_hot * 0.48);
-
-            // ALMA millimeter-dust pressure-trap rims & Lindblad spiral-wake highlights (warm gold inside snow line, crisp frost-ivory outside!)
-            let rim_tint = mix(vec3<f32>(1.52, 0.92, 0.40), vec3<f32>(0.72, 0.86, 1.12) * scatter_star, snow_t);
-            disk_col = mix(disk_col, rim_tint, clamp(pressure_rim * 0.68 + wake_boost * 0.52, 0.0, 0.74));
-
-            let radiance = disk_col * phase * dust_lane * (1.0 + wake_boost * 0.82) * (0.64 + 0.42 * star_lum);
-
-            // Exact Beer-Lambert radiative transfer (strictly energy-conserving!)
+            // Beer-Lambert extinction across this interval.
             let sigma_t = density * 0.68;
             let step_trans = exp(-sigma_t * dt);
             accum += transmittance * radiance * (1.0 - step_trans);

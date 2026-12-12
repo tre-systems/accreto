@@ -146,8 +146,7 @@ impl AccretoApp {
             .selected_body_id
             .and_then(|id| self.sim.body_by_id(id));
         let (followed_pos, min_cam_dist) = if let Some(b) = followed {
-            let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
-                || b.synestia_ring_strength(self.sim.age_myr, self.sim.host_mass_solar()) > 0.05;
+            let has_r = b.has_visible_rings(&self.sim);
             // Lock camera min_distance to the target close-up radius (focus_blend = 1.0) so there is
             // zero zoom-floor oscillation while the sphere smoothly glides into inspection scale.
             let disp_r = b.display_radius_for_view(
@@ -255,8 +254,7 @@ impl AccretoApp {
             let star_r = self
                 .sim
                 .star_visual_radius_for_mode(eye_dist, self.visual.scale_mode);
-            let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
-                || b.synestia_ring_strength(self.sim.age_myr, self.sim.host_mass_solar()) > 0.05;
+            let has_r = b.has_visible_rings(&self.sim);
             let disp_r = b.display_radius_for_view(
                 star_r,
                 has_r,
@@ -680,8 +678,7 @@ impl AccretoApp {
         let same_body = self.sim.selected_body_id == Some(id);
         if let Some(b) = self.sim.body_by_id(id) {
             let pos = b.display_position(self.sim.display_dt());
-            let has_r = b.has_rings(self.sim.gas_fraction) > 0.05
-                || b.synestia_ring_strength(self.sim.age_myr, self.sim.host_mass_solar()) > 0.05;
+            let has_r = b.has_visible_rings(&self.sim);
             let is_bound = !b.is_rogue && b.eccentricity < 0.92;
             self.sim.selected_body_id = Some(id);
             self.sim.selection_merger = None;
@@ -721,8 +718,7 @@ impl AccretoApp {
         let star_r = self
             .sim
             .star_visual_radius_for_mode(b.pos.length() * 2.5, self.visual.scale_mode);
-        let rings = b.has_rings(self.sim.gas_fraction) > 0.05
-            || b.synestia_ring_strength(self.sim.age_myr, self.sim.host_mass_solar()) > 0.05;
+        let rings = b.has_visible_rings(&self.sim);
         let radius =
             b.display_radius_for_view(star_r, rings, 1., self.visual.scale_mode, true, 1.) as f32;
         let extent = if rings { 3.25 } else { 2.05 }
@@ -755,7 +751,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<GpuGravBody>(), 32);
         assert_eq!(std::mem::size_of::<GpuGiantWake>(), 16);
         assert_eq!(std::mem::size_of::<GpuParticle>(), 48);
-        assert_eq!(std::mem::size_of::<GpuPlanet>(), 80);
+        assert_eq!(std::mem::size_of::<GpuPlanet>(), 224);
         assert_eq!(std::mem::size_of::<OverlaySegment>(), 40);
     }
 
@@ -899,9 +895,9 @@ mod tests {
         // and NEVER snaps between planet classes (kind 0..8) with hard `if (kind > ...)` thresholds!
         let src = include_str!("shaders/planets.wgsl");
         let fs_body = src
-            .split("@fragment")
-            .nth(1)
-            .expect("planets.wgsl must contain @fragment");
+            .split_once("fn shade(")
+            .expect("planets.wgsl must contain the material shader")
+            .1;
         for forbidden in [
             "kind > 7.5",
             "kind > 6.5",
@@ -914,7 +910,7 @@ mod tests {
         ] {
             assert!(
                 !fs_body.contains(forbidden),
-                "planets.wgsl fs_main must not contain discrete planet branch `{forbidden}`"
+                "planets.wgsl shading must not contain discrete planet branch `{forbidden}`"
             );
         }
     }

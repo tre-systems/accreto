@@ -433,7 +433,7 @@ impl Camera {
             let dy = sy - ndc.y;
             let screen_dist = (dx * dx + dy * dy).sqrt();
 
-            let has_r = b.has_rings(sim.gas_fraction) > 0.05;
+            let has_r = b.has_visible_rings(sim);
             let is_focused = sim.selected_body_id == Some(b.id);
             let vis_r = b.display_radius_for_view(
                 star_vis_rad,

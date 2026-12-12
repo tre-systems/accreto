@@ -91,7 +91,7 @@ pub struct GpuImpactBurst {
     pub rel_vel_ice: [f32; 4],
     /// xyz = unit plane_normal, w = seed
     pub plane_seed: [f32; 4],
-    /// x = slice_start (u32), y = slice_quota (u32), z = regime (0..3), w = 0
+    /// x = slice_start (u32), y = slice_quota (u32), z = regime (0..3), w = peak temperature bits
     pub slice_regime: [u32; 4],
 }
 
@@ -152,7 +152,21 @@ pub struct GpuPlanet {
     pub thermal_spin: [f32; 4],
     /// x = kind (0..8 = BodyKind, 9 = protostar, 10 = impact flash), y = seed/age_t, z = ring_strength/intensity, w = selected
     pub props: [f32; 4],
-    pub scar: [f32; 4],
+    appearance: Appearance,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy, Pod, Zeroable)]
+struct Appearance {
+    scars: [[f32; 4]; 4],
+    scar_age: [f32; 4],
+    // Outer radius, accretion disk weight, ice fraction, debris age fraction.
+    rings: [f32; 4],
+    // Atmosphere H/R and retention weight. For impacts, plane normal and peak K.
+    medium: [f32; 4],
+    visibility: [f32; 4],
+    fill_direction: [f32; 4],
+    fill_color: [f32; 4],
 }
 
 #[repr(C)]
@@ -236,6 +250,46 @@ pub struct Renderer {
     last_focused_body_id: Option<u32>,
 }
 
+// Fraction of the source disk still visible. Treat the disks in their
+// common tangent plane and handle concentric/total eclipses explicitly.
+fn visible_disk(source: f32, blocker: f32, separation: f32) -> f32 {
+    if separation >= source + blocker || source <= 0. {
+        return 1.;
+    }
+    if separation <= (source - blocker).abs() {
+        return (1. - (blocker / source).powi(2)).max(0.);
+    }
+    let x = (separation * separation + source * source - blocker * blocker) / (2. * separation);
+    let a = (x / source).clamp(-1., 1.).acos();
+    let b = ((separation - x) / blocker).clamp(-1., 1.).acos();
+    let overlap = source * source * a + blocker * blocker * b - separation * source * a.sin();
+    (1. - overlap / (std::f32::consts::PI * source * source)).clamp(0., 1.)
+}
+
+// Compute stellar eclipses once per body. Display magnification must never
+// make an eclipse more likely. Triple overlaps use independent attenuation.
+fn light_visibility(pos: Vec3, lights: &[[f32; 4]; 3], radii: &[f32; 3]) -> [f32; 4] {
+    let mut visibility = [1.; 4];
+    if radii[1] <= 0. {
+        return visibility;
+    }
+    let rays = lights.map(|l| Vec4::from_array(l).truncate() - pos);
+    for (i, ray) in rays.iter().enumerate() {
+        if radii[i] <= 0. {
+            continue;
+        }
+        let dist = ray.length().max(1e-7);
+        for (j, other) in rays.iter().enumerate() {
+            let d = other.length().max(1e-7);
+            if d < dist && radii[j] > 0. {
+                let sep = (*ray / dist - *other / d).length();
+                visibility[i] *= visible_disk(radii[i] / dist, radii[j] / d, sep);
+            }
+        }
+    }
+    visibility
+}
+
 impl Renderer {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -273,7 +327,7 @@ impl Renderer {
 
         let disk_bins_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("DiskGrid GPU Bins Buffer"),
-            size: (GRID_BINS * std::mem::size_of::<[f32; 4]>()) as u64,
+            size: (2 * GRID_BINS * std::mem::size_of::<[f32; 4]>()) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -827,9 +881,18 @@ impl Renderer {
                 },
             ],
         });
+        let post = PostProcess::new(
+            device,
+            queue,
+            hdr_scene_format,
+            surface_format,
+            surface_is_srgb,
+            size,
+        );
+
         let planet_pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Planets Pipeline Layout"),
-            bind_group_layouts: &[Some(&planet_layout)],
+            bind_group_layouts: &[Some(&planet_layout), Some(post.nebula_layout())],
             immediate_size: 0,
         });
         let planet_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -857,15 +920,6 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
-
-        let post = PostProcess::new(
-            device,
-            queue,
-            hdr_scene_format,
-            surface_format,
-            surface_is_srgb,
-            size,
-        );
 
         Self {
             scene_buf,
@@ -1110,7 +1164,7 @@ impl Renderer {
                         ev.plane_normal.z as f32,
                         ev.seed,
                     ],
-                    slice_regime: [start, quota, ev.regime as u32, 0],
+                    slice_regime: [start, quota, ev.regime as u32, ev.peak_temp_k.to_bits()],
                 };
                 burst_count += 1;
             }
@@ -1269,8 +1323,10 @@ impl Renderer {
 
         let mut light_pos_rad = [[0.0_f32; 4]; 3];
         let mut light_col_lum = [[0.0_f32; 4]; 3];
+        let mut light_radii = [0.; 3];
         let mut n_lights = 0usize;
         for (si, st) in sim.stars.iter().take(3).enumerate() {
+            light_radii[si] = star_radius_au(st.mass_solar, sim.age_myr) as f32;
             let st_rad = sim.star_display_radius_for_mode(si, eye_dist, visual.scale_mode) as f32;
             let st_temp = star_effective_temp_k(st.mass_solar, sim.age_myr);
             let st_rgb = blackbody_rgb(st_temp);
@@ -1290,6 +1346,7 @@ impl Renderer {
         }
         // If a passing field star flyby is active and a light slot is free, let it illuminate planets too!
         if sim.flyby_star.active && n_lights < 3 {
+            light_radii[n_lights] = star_radius_au(sim.flyby_star.mass_solar, 100.) as f32;
             let fly_rgb = blackbody_rgb(sim.flyby_star.temp_k);
             let fly_lum = effective_luminosity(sim.flyby_star.mass_solar, 25.0, 0.0) as f32;
             light_pos_rad[n_lights] = [
@@ -1366,7 +1423,7 @@ impl Renderer {
             self.planet_scratch.push((
                 (sp - eye).length_squared(),
                 GpuPlanet {
-                    scar: [0.; 4],
+                    appearance: Appearance::default(),
                     pos_rad: [sp.x, sp.y, sp.z, st_rad],
                     comp: [st_rgb[0], st_rgb[1], st_rgb[2], corona_tight],
                     thermal_spin: [
@@ -1400,7 +1457,7 @@ impl Renderer {
             self.planet_scratch.push((
                 (fp - eye).length_squared(),
                 GpuPlanet {
-                    scar: [0.; 4],
+                    appearance: Appearance::default(),
                     pos_rad: [fp.x, fp.y, fp.z, fly_rad],
                     comp: [fly_rgb[0], fly_rgb[1], fly_rgb[2], 1.0],
                     thermal_spin: [
@@ -1422,21 +1479,23 @@ impl Renderer {
             let pos = b.display_position(sim.display_dt()).as_vec3();
             let total = b.total_mass_me().max(1e-9);
             let kind = b.classify();
-            let ring_s = b.has_rings(sim.gas_fraction);
-            let syn_s = if ring_s <= 0.05 {
-                b.synestia_ring_strength(sim.age_myr, host_mass)
-            } else {
-                0.0
-            };
-            // Positive ring_s = icy Cassini / PDS 70c rings; negative ring_s = molten post-impact synestia debris ring!
-            // Low 0.005 threshold + smooth shader fade eliminates any visible ring pop-in/out.
-            let encoded_ring = if ring_s > 0.005 {
-                ring_s
-            } else if syn_s > 0.005 {
-                -syn_s
-            } else {
-                0.0
-            };
+            let rings = b.rings(sim.gas_fraction, sim.age_myr, host_mass);
+            let encoded_ring = rings.strength;
+            let (height, air) = b.atmosphere();
+            let visibility = light_visibility(pos, &light_pos_rad, &light_radii);
+            // Irradiance from a nearby contact flash, fading as the plume cools.
+            let mut fill = Vec3::ZERO;
+            let mut fill_direction = Vec3::ZERO;
+            for ev in &sim.impact_events {
+                if ev.age_t >= 0.42 || ev.survivor_id == b.id {
+                    continue;
+                }
+                let delta = ev.pos.as_vec3() - pos;
+                let attenuation = 1. + delta.length_squared() / ev.radius_au.powi(2);
+                let energy = ev.intensity * (1. - ev.age_t / 0.42).powi(3) / attenuation;
+                fill_direction += delta.normalize_or_zero() * energy;
+                fill += Vec3::from_array(blackbody_rgb(f64::from(ev.peak_temp_k))) * energy;
+            }
             let has_any_ring = encoded_ring.abs() > 0.05;
             let is_selected = sim.selected_body_id == Some(b.id);
             let is_focus_blended = blend_focus_id == Some(b.id);
@@ -1452,7 +1511,22 @@ impl Renderer {
             self.planet_scratch.push((
                 (pos - eye).length_squared(),
                 GpuPlanet {
-                    scar: b.impact_scar,
+                    appearance: Appearance {
+                        scars: b.impact_scars,
+                        scar_age: b
+                            .scar_ages_myr
+                            .map(|epoch| (sim.age_myr - epoch).max(0.) as f32),
+                        rings: [
+                            rings.outer_rp,
+                            rings.accreting,
+                            rings.ice,
+                            b.debris_age(sim.age_myr).clamp(0., 1.) as f32,
+                        ],
+                        medium: [height, air, b.eq_temp_k as f32, 0.],
+                        visibility,
+                        fill_direction: fill_direction.normalize_or_zero().extend(0.).to_array(),
+                        fill_color: fill.extend(0.).to_array(),
+                    },
                     pos_rad: [pos.x, pos.y, pos.z, disp_rad],
                     comp: [
                         (b.iron_me / total) as f32,
@@ -1508,7 +1582,12 @@ impl Renderer {
                     self.planet_scratch.push((
                         (m_pos - eye).length_squared(),
                         GpuPlanet {
-                            scar: [0.; 4],
+                            appearance: Appearance {
+                                visibility,
+                                // Physical orbital distance in host radii for planetshine.
+                                medium: [moon.orbit_rp as f32, air, 0., 0.],
+                                ..Default::default()
+                            },
                             pos_rad: [m_pos.x, m_pos.y, m_pos.z, m_rad],
                             // Pass host planet center & display radius for exact analytic eclipse shadows!
                             comp: [pos.x, pos.y, pos.z, disp_rad],
@@ -1534,7 +1613,7 @@ impl Renderer {
                 self.planet_scratch.push((
                     tail_sort_key,
                     GpuPlanet {
-                        scar: [0.; 4],
+                        appearance: Appearance::default(),
                         pos_rad: [pos.x, pos.y, pos.z, disp_rad],
                         comp: [anti_star.x, anti_star.y, anti_star.z, tail_len],
                         thermal_spin: [vel_dir.x, vel_dir.y, vel_dir.z, b.temperature_k as f32],
@@ -1548,8 +1627,7 @@ impl Renderer {
         // Co-orbiting 3D volumetric blackbody giant-impact plumes (kind = 10.0, zero extra buffer bytes!)
         for ev in &sim.impact_events {
             let pos = Vec3::new(ev.pos.x as f32, ev.pos.y as f32, ev.pos.z as f32);
-            let vel_dir =
-                Vec3::new(ev.vel.x as f32, ev.vel.y as f32, ev.vel.z as f32).normalize_or_zero();
+            let vel_dir = ev.rel_vel_dir.as_vec3();
             let regime_seed = (ev.regime as u32 as f32) + ev.seed.clamp(0.0, 0.98) * 0.5;
             let plume_scale = match visual.scale_mode {
                 PlanetScaleMode::TrueScale => 0.12_f32,
@@ -1561,7 +1639,10 @@ impl Renderer {
             self.planet_scratch.push((
                 plume_sort_key,
                 GpuPlanet {
-                    scar: [0.; 4],
+                    appearance: Appearance {
+                        medium: ev.plane_normal.as_vec3().extend(ev.peak_temp_k).to_array(),
+                        ..Default::default()
+                    },
                     pos_rad: [pos.x, pos.y, pos.z, plume_rad],
                     comp: [
                         ev.impact_axis.x as f32,
@@ -1689,6 +1770,7 @@ impl Renderer {
             if !self.planet_upload.is_empty() {
                 rpass.set_pipeline(&self.planet_pipeline);
                 rpass.set_bind_group(0, &self.planet_bg, &[]);
+                rpass.set_bind_group(1, self.post.nebula_group(), &[]);
                 rpass.draw(0..6, 0..self.planet_upload.len() as u32);
             }
         }
@@ -1906,8 +1988,7 @@ impl Renderer {
             let eye_dist = camera.eye_position().length() as f64;
             let free_zoom_scale = adaptive_zoom_scale(eye_dist);
             let star_vis_rad_f64 = sim.star_visual_radius_for_mode(eye_dist, visual.scale_mode);
-            let has_r = b.has_rings(sim.gas_fraction) > 0.05
-                || b.synestia_ring_strength(sim.age_myr, sim.host_mass_solar()) > 0.05;
+            let has_r = b.has_visible_rings(sim);
             let disp_rad = b.display_radius_for_view(
                 star_vis_rad_f64,
                 has_r,
@@ -2175,6 +2256,17 @@ fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
 mod tests {
     use super::*;
     use crate::scenarios::{ScenarioId, SimConfig};
+
+    #[test]
+    fn stellar_eclipses_use_physical_radii_and_front_to_back_order() {
+        assert_eq!(visible_disk(1., 2., 0.5), 0.);
+        assert_eq!(visible_disk(1., 0.5, 0.), 0.75);
+        assert_eq!(visible_disk(1., 1., 2.), 1.);
+        assert!((visible_disk(1., 1., 1.) - 0.609).abs() < 0.001);
+        let lights = [[2., 0., 0., 10.], [1., 0., 0., 5.], [0.; 4]];
+        let result = light_visibility(Vec3::ZERO, &lights, &[0.01, 0.01, 0.]);
+        assert_eq!(result[..2], [0., 1.]);
+    }
 
     #[test]
     fn trail_stays_on_the_same_ellipse_as_its_head_advances() {

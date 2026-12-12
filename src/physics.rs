@@ -210,7 +210,6 @@ pub struct Body {
     pub impact_count: u32,
     pub giant_impact_count: u32,
     pub last_impact_age_myr: f64,
-    pub last_giant_impact_age_myr: f64,
     pub seed: f32,
     pub alive: bool,
     /// Provenance & evolutionary chronicle fields (used for emergent planet origin biographies).
@@ -232,11 +231,29 @@ pub struct Body {
     pub true_anomaly_rad: f64,
     pub age_myr_cache: f64,
     pub history: History,
-    /// Last impact direction in the rotating surface frame, plus a visual radius.
-    pub impact_scar: [f32; 4],
+    /// Rotating surface directions and illustrative angular radii, newest first.
+    pub impact_scars: [[f32; 4]; 4],
+    pub scar_ages_myr: [f64; 4],
+    debris_epoch_myr: f64,
+}
+
+/// Display parameters only. A negative optical weight denotes impact debris.
+#[derive(Default, Clone, Copy)]
+pub struct RingProfile {
+    pub strength: f32,
+    pub outer_rp: f32,
+    pub accreting: f32,
+    pub ice: f32,
 }
 
 impl Body {
+    // Illustrative visibility window for particulate debris, not vapor lifetime.
+    const DEBRIS_WINDOW_MYR: f64 = 0.02;
+
+    pub fn debris_age(&self, age: f64) -> f64 {
+        (age - self.debris_epoch_myr) / Self::DEBRIS_WINDOW_MYR
+    }
+
     pub fn display_position(&self, dt: f64) -> DVec3 {
         self.pos + (self.vel + self.acc * (0.5 * dt)) * dt
     }
@@ -265,8 +282,11 @@ impl Body {
     }
 
     pub fn density_g_cm3(&self) -> f64 {
-        let r = self.physical_radius_earth().max(0.05);
-        (5.514 * self.total_mass_me() / (r * r * r)).clamp(0.05, 16.0)
+        self.density_at_radius(self.physical_radius_earth().max(0.05))
+    }
+
+    fn density_at_radius(&self, radius_re: f64) -> f64 {
+        (5.514 * self.total_mass_me() / radius_re.powi(3)).clamp(0.05, 16.)
     }
 
     pub fn physical_radius_au(&self) -> f64 {
@@ -341,32 +361,77 @@ impl Body {
         }
     }
 
-    /// Transient incandescent Roche-limit molten debris ring (Canup & Asphaug / Lock et al. 2018 synestia)
-    /// orbiting a newly giant-impact-heated rocky/super-Earth world for ~2.8 Myr (smoothly fading to 0!).
-    pub fn synestia_ring_strength(&self, age_myr: f64, star_mass_solar: f64) -> f32 {
-        let m = self.total_mass_me();
-        let gas_f = self.gas_me / m.max(1e-9);
-        let r_orb = if !self.is_rogue && self.eccentricity < 0.92 && self.semi_major_axis_au > 0.01
-        {
-            self.semi_major_axis_au * (1.0 - self.eccentricity.min(0.85))
+    /// Isothermal H/R = kT R/(mu m_u G M). Bulk inventories constrain an
+    /// illustrative molecular weight and opacity, not a measured atmosphere.
+    pub fn atmosphere(&self) -> (f32, f32) {
+        let mass = self.total_mass_me().max(1e-9);
+        let envelope = (self.gas_me / mass / 0.018).clamp(0., 1.);
+        let volatile = (self.water_me / mass / 0.01).clamp(0., 1.);
+        let vapor = ((self.excess_heat_k - 700.) / 1000.).clamp(0., 1.);
+        let mu = (32. - 14. * volatile) * (1. - envelope) + 2.3 * envelope;
+        let h = 1.33e-4 * self.temperature_k.max(1.) * self.physical_radius_earth() / (mu * mass);
+        let bound = ((1. / h - 8.) / 32.).clamp(0., 1.);
+        let column = envelope.max(volatile).max(vapor);
+        (h as f32, (bound * column) as f32)
+    }
+
+    pub fn has_visible_rings(&self, sim: &Simulation) -> bool {
+        self.rings(sim.gas_fraction, sim.age_myr, sim.host_mass_solar())
+            .strength
+            .abs()
+            > 0.05
+    }
+
+    /// Compact display of a young accretion disk, a particulate ring or
+    /// short-lived debris. Use physical radii throughout, including at zoom.
+    pub fn rings(&self, gas: f64, age: f64, host: f64) -> RingProfile {
+        let mass = self.total_mass_me();
+        let debris_age = self.debris_age(age);
+        let debris = (0.0..1.0).contains(&debris_age) && self.gas_me < 0.12 * mass;
+        if self.is_rogue || (!debris && (mass < 7. || self.eq_temp_k >= 460.)) {
+            return RingProfile::default();
+        }
+        let peri = self.semi_major_axis_au * (1. - self.eccentricity);
+        if peri <= 0. {
+            return RingProfile::default();
+        }
+        let radius = self.physical_radius_earth().max(0.05);
+        let stable = 0.3 * hill_radius_au(peri, mass, host) / (radius * EARTH_RADIUS_IN_AU);
+        let ice = if debris {
+            0.
         } else {
-            self.pos.length()
+            ((175. - self.eq_temp_k) / 45.).clamp(0., 1.)
         };
-        let dt_imp = age_myr - self.last_giant_impact_age_myr;
-        let r_min_syn = (0.20 * star_mass_solar.max(0.1).sqrt()).max(0.045);
-        if self.excess_heat_k <= 820.0 || !(0.0..2.8).contains(&dt_imp) {
-            return 0.0;
+        // Fluid Roche approximation for strengthless icy or rocky particles.
+        let density = self.density_at_radius(radius);
+        let roche = 2.44 * (density / (3.0 - 2.1 * ice)).cbrt();
+        let variety = 0.5 + 0.5 * (self.seed as f64 * 17.31).sin();
+        let mature_edge = roche.min(2.1 + 0.56 * variety).min(stable);
+        let width = ((mature_edge - 1.30) / 0.42).clamp(0., 1.);
+        let t = ((gas - 0.04) / 0.40).clamp(0., 1.);
+        let young = t * t * (3. - 2. * t);
+        let (strength, outer, accreting) = if debris {
+            let fading = (1. - debris_age).powi(2);
+            (
+                -fading * width * (self.excess_heat_k / 1400.).clamp(0., 1.),
+                mature_edge,
+                0.,
+            )
+        } else {
+            let cool = ((460. - self.eq_temp_k) / 140.).clamp(0., 1.);
+            let grow = ((mass - 7.) / 16.).clamp(0., 1.);
+            let dust = young * ((stable - 1.30) / 1.2).clamp(0., 1.);
+            let particles = (1. - young) * width * (0.15 + 0.85 * variety);
+            let fraction = dust / (dust + particles).max(1e-9);
+            let edge = mature_edge + (stable.min(3.05) - mature_edge) * fraction;
+            (cool * grow * (dust + particles), edge, fraction)
+        };
+        RingProfile {
+            strength: strength as f32,
+            outer_rp: outer as f32,
+            accreting: accreting as f32,
+            ice: ice as f32,
         }
-        let m_gate = ((m - 0.18) / 0.14).clamp(0.0, 1.0) * ((22.0 - m) / 6.0).clamp(0.0, 1.0);
-        let gas_gate = ((0.12 - gas_f) / 0.06).clamp(0.0, 1.0);
-        let r_gate = ((r_orb - r_min_syn * 0.85) / (r_min_syn * 0.35)).clamp(0.0, 1.0);
-        let gate = m_gate * gas_gate * r_gate;
-        if gate <= 1e-4 {
-            return 0.0;
-        }
-        let heat_t = ((self.excess_heat_k - 820.0) / 1400.0).clamp(0.0, 1.0);
-        let age_fade = (1.0 - dt_imp / 2.8).clamp(0.0, 1.0).powf(0.8);
-        ((heat_t * age_fade).powf(0.75) * gate).clamp(0.0, 1.0) as f32
     }
 
     /// Summarize the planet’s tracked history and model classifications.
@@ -472,7 +537,18 @@ impl Body {
         let local = glam::DQuat::from_rotation_y(-self.spin_angle)
             * glam::DQuat::from_rotation_x(-f64::from(self.axial_tilt))
             * axis;
-        self.impact_scar = local
+        // Tiny later accretions must not overwrite a basin. A resurfacing
+        // event erases old relief, otherwise keep the last four significant hits.
+        if ratio < 0.001 && self.impact_scars[0][3] > 0. {
+            return;
+        }
+        if ratio >= 0.25 && self.excess_heat_k > 1500. {
+            self.impact_scars = [[0.; 4]; 4];
+        }
+        self.impact_scars.rotate_right(1);
+        self.scar_ages_myr.rotate_right(1);
+        self.scar_ages_myr[0] = self.last_impact_age_myr;
+        self.impact_scars[0] = local
             .as_vec3()
             .extend((0.48 * ratio.cbrt()).clamp(0.045, 0.48) as f32)
             .to_array();
@@ -525,7 +601,8 @@ impl Body {
         }
     }
 
-    pub fn has_rings(&self, gas_fraction: f64) -> f32 {
+    /// Coupling in the spin evolution model, independent of visible ring size.
+    fn ring_coupling(&self, gas_fraction: f64) -> f32 {
         let m = self.total_mass_me();
         // Scorching close-in giants (< 0.25 AU or T_eq > 460 K, e.g. Hot Jupiters) sublimate ice
         // and rapidly lose rings to Poynting-Robertson drag & stellar tides (Schlichting & Chang 2011).
@@ -599,6 +676,7 @@ pub struct ImpactSnapshot {
     pub age_t: f32,
     pub intensity: f32,
     pub regime: &'static str,
+    pub peak_temp_k: f32,
     pub ice_fraction: f32,
     pub survivor_id: u32,
     pub seed: f32,
@@ -663,6 +741,10 @@ pub struct PlanetSnapshot {
     pub xuv_tail_strength: f32,
     pub has_rings: f32,
     pub synestia_strength: f32,
+    pub ring_outer_rp: f32,
+    pub ring_accreting: f32,
+    pub air_weight: f32,
+    pub eq_temp_k: f64,
     pub axial_tilt: f32,
     pub seed: f32,
     pub impact_count: u32,
@@ -1299,7 +1381,6 @@ impl Simulation {
                 impact_count: 0,
                 giant_impact_count: 0,
                 last_impact_age_myr: -100.0,
-                last_giant_impact_age_myr: -100.0,
                 seed: rng.random::<f32>(),
                 alive: true,
                 birth_a_au: el.semi_major_axis_au,
@@ -1318,7 +1399,9 @@ impl Simulation {
                 true_anomaly_rad: el.true_anomaly_rad,
                 age_myr_cache: 0.0,
                 history: History::default(),
-                impact_scar: [0.; 4],
+                impact_scars: [[0.; 4]; 4],
+                scar_ages_myr: [0.; 4],
+                debris_epoch_myr: -100.,
             });
         }
 
@@ -1403,7 +1486,6 @@ impl Simulation {
                 impact_count: 0,
                 giant_impact_count: 0,
                 last_impact_age_myr: -100.0,
-                last_giant_impact_age_myr: -100.0,
                 seed: rng.random::<f32>(),
                 alive: true,
                 birth_a_au: el.semi_major_axis_au,
@@ -1422,7 +1504,9 @@ impl Simulation {
                 true_anomaly_rad: el.true_anomaly_rad,
                 age_myr_cache: 0.0,
                 history: History::default(),
-                impact_scar: [0.; 4],
+                impact_scars: [[0.; 4]; 4],
+                scar_ages_myr: [0.; 4],
+                debris_epoch_myr: -100.,
             });
         }
 
@@ -1483,7 +1567,6 @@ impl Simulation {
                 impact_count: 0,
                 giant_impact_count: 0,
                 last_impact_age_myr: -100.0,
-                last_giant_impact_age_myr: -100.0,
                 seed: rng.random::<f32>(),
                 alive: true,
                 birth_a_au: el.semi_major_axis_au,
@@ -1502,7 +1585,9 @@ impl Simulation {
                 true_anomaly_rad: el.true_anomaly_rad,
                 age_myr_cache: 0.0,
                 history: History::default(),
-                impact_scar: [0.; 4],
+                impact_scars: [[0.; 4]; 4],
+                scar_ages_myr: [0.; 4],
+                debris_epoch_myr: -100.,
             });
         }
 
@@ -1589,7 +1674,6 @@ impl Simulation {
             impact_count: 0,
             giant_impact_count: 0,
             last_impact_age_myr: -100.0,
-            last_giant_impact_age_myr: -100.0,
             seed: rng.random::<f32>(),
             alive: true,
             birth_a_au: r0,
@@ -1608,7 +1692,9 @@ impl Simulation {
             true_anomaly_rad: el.true_anomaly_rad,
             age_myr_cache: self.age_myr,
             history: History::default(),
-            impact_scar: [0.; 4],
+            impact_scars: [[0.; 4]; 4],
+            scar_ages_myr: [0.; 4],
+            debris_epoch_myr: -100.,
         };
 
         self.monitor.transfers.injected_me += rogue.total_mass_me();
@@ -2756,7 +2842,7 @@ impl Simulation {
                         Self::maybe_spawn_cpd_moons(&mut self.bodies[idx], t_mid, m_star);
                     }
                     // Gently ease ringed giant axial obliquity via secular spin-orbit torque (no 1-frame snap!)
-                    if self.bodies[idx].has_rings(gas_frac) > 0.15
+                    if self.bodies[idx].ring_coupling(gas_frac) > 0.15
                         && self.bodies[idx].axial_tilt.abs() < 0.22
                     {
                         let sgn = if self.bodies[idx].axial_tilt != 0.0 {
@@ -3155,8 +3241,6 @@ impl Simulation {
         self.bodies[small].giant_impact_count += 1;
         self.bodies[big].last_impact_age_myr = self.age_myr;
         self.bodies[small].last_impact_age_myr = self.age_myr;
-        self.bodies[big].last_giant_impact_age_myr = self.age_myr;
-        self.bodies[small].last_giant_impact_age_myr = self.age_myr;
 
         let host = self.host_mass_solar();
         self.bodies[big].mark_impact(rel_pos, m_small / m_big);
@@ -3320,7 +3404,11 @@ impl Simulation {
             ) || (mass_ratio >= 0.08 && m_tot >= 0.15);
             if is_giant_impact {
                 target.giant_impact_count += 1;
-                target.last_giant_impact_age_myr = self.age_myr;
+                target.debris_epoch_myr = if regime == ImpactRegime::ObliqueGiant {
+                    self.age_myr
+                } else {
+                    -100.
+                };
             }
             target.last_impact_age_myr = self.age_myr;
             // Radiative flux combination (T_old^4 + T_imp^4)^0.25 avoids linear stacking of tiny impacts!
@@ -3887,12 +3975,7 @@ impl Simulation {
                         kind,
                         BodyKind::Terrestrial | BodyKind::OceanWorld | BodyKind::SuperEarth
                     );
-                let ring_s = b.has_rings(self.gas_fraction);
-                let syn_s = if ring_s <= 0.05 {
-                    b.synestia_ring_strength(self.age_myr, m_host)
-                } else {
-                    0.0
-                };
+                let rings = b.rings(self.gas_fraction, self.age_myr, m_host);
                 PlanetSnapshot {
                     id: b.id,
                     label,
@@ -3914,8 +3997,12 @@ impl Simulation {
                     gas_pct: 100.0 * b.gas_me / total,
                     photoevap_lost_me: b.photoevap_lost_me,
                     xuv_tail_strength: b.xuv_tail_strength,
-                    has_rings: ring_s,
-                    synestia_strength: syn_s,
+                    has_rings: rings.strength.max(0.),
+                    synestia_strength: (-rings.strength).max(0.),
+                    ring_outer_rp: rings.outer_rp,
+                    ring_accreting: rings.accreting,
+                    air_weight: b.atmosphere().1,
+                    eq_temp_k: b.eq_temp_k,
                     axial_tilt: b.axial_tilt,
                     seed: b.seed,
                     impact_count: b.impact_count,
@@ -3982,6 +4069,7 @@ impl Simulation {
                     age_t: ev.age_t.clamp(0.0, 1.0),
                     intensity: ev.intensity,
                     regime: ev.regime.label(),
+                    peak_temp_k: ev.peak_temp_k,
                     ice_fraction: ev.ice_fraction,
                     survivor_id: ev.survivor_id,
                     seed: ev.seed,
@@ -4473,7 +4561,7 @@ mod tests {
         let rel_vel = sim.bodies[1].vel - sim.bodies[0].vel;
         sim.apply_hit_and_run(0, 1, rel_pos, rel_vel, 0.35, 0.18, 0.78, 0.002);
         for (body, direction) in sim.bodies.iter().zip([rel_pos, -rel_pos]) {
-            let local = glam::Vec4::from_array(body.impact_scar);
+            let local = glam::Vec4::from_array(body.impact_scars[0]);
             assert!(local.w > 0.);
             let world = glam::DQuat::from_rotation_x(f64::from(body.axial_tilt))
                 * glam::DQuat::from_rotation_y(body.spin_angle)
@@ -4809,7 +4897,7 @@ mod tests {
         b.eq_temp_k = 1320.0;
         b.temperature_k = 1320.0;
 
-        let ring_s = b.has_rings(0.0);
+        let ring_s = b.rings(0.0, 0.0, 1.0).strength;
         assert_eq!(
             ring_s, 0.0,
             "scorching 0.068 AU Hot Jupiter must NOT carry icy Saturn rings"
@@ -4885,7 +4973,7 @@ mod tests {
     }
 
     #[test]
-    fn planet_origin_biography_and_synestia_ring_activation() {
+    fn planet_origin_biography_and_impact_debris() {
         let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
         sim.age_myr = 12.0;
         sim.bodies.truncate(1);
@@ -4900,14 +4988,21 @@ mod tests {
         b.birth_a_au = 1.02;
         b.excess_heat_k = 2100.0;
         b.last_impact_age_myr = 11.4;
-        b.last_giant_impact_age_myr = 11.4;
         b.giant_impact_count = 1;
         b.temperature_k = 2100.0;
 
-        let syn = b.synestia_ring_strength(sim.age_myr, sim.config.star_mass_solar);
+        b.debris_epoch_myr = sim.age_myr;
+        let syn = -b
+            .rings(0., sim.age_myr, sim.config.star_mass_solar)
+            .strength;
+        assert_eq!(
+            b.rings(0., sim.age_myr + 0.03, sim.config.star_mass_solar)
+                .strength,
+            0.
+        );
         assert!(
             syn > 0.35,
-            "freshly impact-heated Earth analog must activate molten synestia ring, got {syn:.3}"
+            "an oblique giant impact should leave transient debris, got {syn:.3}"
         );
         let bio = b.origin_summary(false, sim.disk.r_in);
         assert!(
@@ -5460,6 +5555,67 @@ mod tests {
     }
 
     #[test]
+    fn visible_rings_respect_tides_and_thermal_composition() {
+        let sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        let mut b = sim.bodies[0].clone();
+        b.iron_me = 7.;
+        b.silicate_me = 10.;
+        b.water_me = 6.;
+        b.gas_me = 80.;
+        b.eq_temp_k = 110.;
+        b.age_myr_cache = 50.;
+        b.semi_major_axis_au = 6.;
+        b.eccentricity = 0.1;
+        let cold = b.rings(0., 50., 1.);
+        assert!(cold.strength > 0. && cold.ice == 1. && cold.accreting == 0.);
+        assert!(cold.outer_rp as f64 <= 2.44 * (b.density_g_cm3() / 0.9).cbrt() + 1e-6);
+        b.eq_temp_k = 270.;
+        assert_eq!(b.rings(0., 50., 1.).ice, 0.);
+        b.semi_major_axis_au = 0.06;
+        let stable = 0.30 * hill_radius_au(0.054, b.total_mass_me(), 1.) / b.physical_radius_au();
+        let young = b.rings(0.7, 1., 1.);
+        assert!(young.outer_rp as f64 <= stable + 1e-6);
+        b.semi_major_axis_au = 0.004;
+        assert_eq!(b.rings(0.7, 1., 1.).strength, 0.);
+    }
+
+    #[test]
+    fn scale_height_tracks_temperature_and_dry_bodies_have_no_haze() {
+        let sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        let mut b = sim.bodies[0].clone();
+        b.iron_me = 0.32;
+        b.silicate_me = 0.68;
+        b.water_me = 0.;
+        b.gas_me = 0.;
+        b.excess_heat_k = 0.;
+        b.temperature_k = 288.;
+        let (h, air) = b.atmosphere();
+        assert!((0.001..0.0015).contains(&h));
+        assert_eq!(air, 0.);
+        b.temperature_k *= 2.;
+        assert!((b.atmosphere().0 - 2. * h).abs() < 1e-6);
+        b.water_me = 0.02;
+        assert!(b.atmosphere().1 > 0.95);
+    }
+
+    #[test]
+    fn scars_retain_directions_epochs_and_reset_after_resurfacing() {
+        let sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        let mut b = sim.bodies[0].clone();
+        b.last_impact_age_myr = 1.;
+        b.mark_impact(DVec3::X, 0.1);
+        let first = b.impact_scars[0];
+        b.last_impact_age_myr = 2.;
+        b.mark_impact(DVec3::Y, 0.08);
+        b.mark_impact(DVec3::Z, 0.0001);
+        assert_eq!(b.impact_scars[1], first);
+        assert_eq!(b.scar_ages_myr[..2], [2., 1.]);
+        b.excess_heat_k = 2100.;
+        b.mark_impact(DVec3::Z, 0.5);
+        assert_eq!(b.impact_scars[1][3], 0.);
+    }
+
+    #[test]
     fn ring_strength_transitions_continuously_without_gas_or_orbit_cliffs() {
         let sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
         let mut b = sim.bodies[0].clone();
@@ -5474,10 +5630,11 @@ mod tests {
         b.pos = DVec3::new(3.2 * 0.75, 0.0, 0.0);
 
         // 1. Zero jump across gas_fraction = 0.0..=1.0
-        let mut prev = b.has_rings(0.0);
+        let mut prev = b.rings(0., 10., 1.).strength;
+        assert!(prev > 0.0);
         for step in 1..=100 {
             let gf = step as f64 / 100.0;
-            let cur = b.has_rings(gf);
+            let cur = b.rings(gf, 10., 1.).strength;
             assert!(
                 (cur - prev).abs() < 0.04,
                 "has_rings jumped abruptly between gas={:.2} ({prev:.4}) and gas={gf:.2} ({cur:.4})",
@@ -5487,9 +5644,9 @@ mod tests {
         }
 
         // 2. Zero flicker between perihelion and aphelion on an eccentric orbit
-        let r_peri = b.has_rings(0.20);
+        let r_peri = b.rings(0.20, 10., 1.).strength;
         b.pos = DVec3::new(-3.2 * 1.25, 0.0, 0.0);
-        let r_apo = b.has_rings(0.20);
+        let r_apo = b.rings(0.20, 10., 1.).strength;
         assert!(
             (r_peri - r_apo).abs() < 1e-6,
             "has_rings must not flicker across perihelion/aphelion: {r_peri} vs {r_apo}"
