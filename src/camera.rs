@@ -526,7 +526,7 @@ impl Camera {
             if !b.alive {
                 continue;
             }
-            let pos = b.display_position(sim.display_dt()).as_vec3();
+            let pos = sim.display_position(b).as_vec3();
             let clip = vp * Vec4::new(pos.x, pos.y, pos.z, 1.0);
             if clip.w <= 0.002 {
                 continue;

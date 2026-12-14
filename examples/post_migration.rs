@@ -1,4 +1,4 @@
-//! Matched, freely evolving systems. No forced giant trajectories.
+//! Matched physical-contact Verlet controls. No forced giant trajectories.
 use accreto::physics::{BodyKind, Simulation};
 use accreto::scenarios::{ScenarioId, SimConfig};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -47,6 +47,7 @@ fn run(k: usize, trial: &str) {
     let mut cfg = SimConfig::for_scenario(ScenarioId::HotJupiter);
     cfg.seed += k as u64 * 7919;
     let mut sim = Simulation::with_steps(cfg, 0, u8::from(trial == "half-step"));
+    sim.use_verlet_control();
     if trial == "expanded" {
         sim.use_enlarged_radii();
     }
@@ -54,7 +55,7 @@ fn run(k: usize, trial: &str) {
         sim.use_short_clock();
     }
     // Compare complete ticks with freshly measured elements. Continue the
-    // production prescription beyond the paired epoch for every seed.
+    // physical-contact control beyond the paired epoch for every seed.
     for target in [10_f64, 40., 100.] {
         if target == 100. && trial != "physical" {
             break;

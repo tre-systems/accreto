@@ -98,3 +98,60 @@ test('post-migration totals and integrated times match the six paired systems', 
     }
   });
 });
+
+test('giant survival comparisons share seeds, physical ages and complete cutoff states', () => {
+  const article = readFileSync('static/physics.html', 'utf8');
+  const [header, ...lines] = readFileSync('static/data/giant-survival.csv', 'utf8').trim().split('\n');
+  const keys = header.split(',');
+  const samples = new Map();
+  for (const line of lines) {
+    const fields = line.split(',');
+    assert.equal(fields.length, keys.length);
+    const row = Object.fromEntries(keys.map((key, i) => [key, fields[i]]));
+    const id = [row.seed, row.trial, row.epoch].join('/');
+    assert.ok(!samples.has(id));
+    samples.set(id, row);
+    assert.ok(Number(row.max_residual_me) < 1e-6);
+    assert.ok(Number(row.post_gas_impacts) <= Number(row.impacts));
+    for (const key of ['ids', 'axes_au', 'eccentricities']) {
+      const values = row[key] ? row[key].split('|').map(Number) : [];
+      assert.equal(values.length, Number(row.giants));
+      assert.ok(values.every(Number.isFinite));
+      if (key === 'ids') assert.equal(new Set(values).size, values.length);
+      if (key === 'axes_au') assert.ok(values.every(a => a > 0));
+      if (key === 'eccentricities') assert.ok(values.every(e => e >= 0 && e < 1));
+    }
+  }
+  const sample = (index, trial, epoch) => {
+    const row = samples.get([20260303 + 7919 * index, trial, epoch].join('/'));
+    assert.ok(row);
+    return row;
+  };
+  assert.equal(samples.size, 84);
+  const labels = { standard: 'Browser settings', half: 'Half step throughout', 'late-half': 'Half step after cutoff' };
+  for (const [trial, label] of Object.entries(labels)) {
+    const group = Array.from({ length: 6 }, (_, i) => sample(i, trial, 40));
+    const counts = ['giants', 'giant_mergers', 'post_gas_impacts'].map(key => group.reduce((n, r) => n + Number(r[key]), 0));
+    counts.push(group.filter(r => Number(r.giants) >= 2).length + '/6');
+    assert.ok(article.includes('<tr><td>' + label + '</td><td>' + counts.join('</td><td>') + '</td></tr>'));
+    group.forEach((r, i) => {
+      const start = sample(i, trial, 'cutoff');
+      assert.equal(Number(r.age_myr), 40.0007);
+      assert.equal(Number(start.post_gas_yr), 0);
+      assert.ok(Math.abs(Number(r.orbital_yr) - Number(start.orbital_yr) - Number(r.post_gas_yr)) < 1e-5);
+      assert.equal(Number(r.impacts) - Number(start.impacts), Number(r.post_gas_impacts));
+      if (trial === 'late-half') {
+        assert.deepEqual(start, { ...sample(i, 'standard', 'cutoff'), trial });
+        assert.equal(r.ids, sample(i, 'standard', 40).ids);
+      }
+    });
+  }
+  for (let i = 0; i < 18; i++) {
+    const trials = i < 6 ? ['standard', 'half', 'quarter', 'disk-half'] : ['standard', 'half'];
+    for (const trial of trials) {
+      const r = sample(i, trial, 10);
+      assert.equal(Number(r.age_myr), 9.99925);
+      assert.equal(Number(r.orbital_yr), 140.53);
+    }
+  }
+});

@@ -145,7 +145,7 @@
 
       <!-- 02 -->
       <section id="s02">
-        <h2><span class="num">02</span>Adaptive Verlet integration and dual clocks</h2>
+        <h2><span class="num">02</span>Orbital integration and the two clocks</h2>
         <p>
           A planet at 0.05&nbsp;AU around a solar-mass star orbits in about four days.
           Its gas disk can last millions of years, and collisions can continue for much longer.
@@ -171,28 +171,56 @@
         <p>
           Every disk update spans 0.026 years of orbital motion. That corresponds
           to 1,850 years of growth during migration and 462.5 years after the gas cutoff.
-          Gravity advances in smaller kick–drift–kick Velocity Verlet steps
-          <a href="#r1">[1]</a>. During migration, each interval targets 36 steps
-          per orbit at the innermost body, subject to the disk edge and timestep
-          limits. A close binary has a separate target of 40 steps per orbit.
-          After gas dispersal, the target rises to 64 steps per local circular
-          period, including inside the disk edge. For a close binary the estimate
-          uses its starting pericentre. Holding this base step fixed until the
-          body count changes reduces energy drift as planets move around their orbits.
-          As bodies approach a star or each other,
-          the integrator can halve the next step up to 12 times within this interval.
-          It returns to longer steps on matching time boundaries.
+          The disk, growth and mass loss update at that boundary. Taking more
+          orbital steps within the interval keeps the growth sample at the same time.
         </p>
         <p>
-          The code checks each monitored pair along the straight drift between kicks.
+          For a single star, gravity advances through two forward moves with
+          a correction at the midpoint. The correction accounts for how the
+          gravitational field changes as the bodies accelerate. Gas damping
+          and migration also act at the midpoint. With multiple stars or an
+          active stellar flyby, Accreto uses velocity Verlet
+          <a href="#r1">[1]</a> for the whole system.
+        </p>
+        <details>
+          <summary>How are the steps chosen?</summary>
+          <p>
+            The single-star calculation uses the fourth-order forward method
+            described by <a href="https://arxiv.org/abs/2011.14984">Rantala, Naab
+            &amp; Springel (2021)</a>. It uses a common step for all bodies.
+            The force gradient includes the host’s reflex motion and uses the
+            same softening and pair selection as gravity. Fourth order applies
+            to smooth gravity at a fixed step. Gas forces, changing step sizes,
+            growth and collisions limit the accuracy of a full run.
+          </p>
+          <p>
+            Each interval targets 36 steps per innermost orbit during migration,
+            subject to the disk edge and step limits. A close binary has a separate
+            target of 40. At gas cutoff the base step targets 32 two-drift steps
+            per local circular period for a single star and 64 Verlet steps for
+            multiple stars. This includes bodies inside the disk edge. The binary
+            estimate uses the starting pericentre. The base step then stays fixed
+            until the body count changes.
+          </p>
+          <p>
+            During a <a href="#post-migration">close pass</a>, Accreto can halve
+            a step up to 12 times. Steps grow again only at matching time boundaries.
+          </p>
+        </details>
+        <p>
+          The code checks each monitored pair along the line joining the start
+          and end of a step.
           It checks for inward contact at the sum of the physical radii, even when both
           endpoints lie outside it. Each body takes part in at most one encounter per
           substep. Curved paths and simultaneous encounters remain approximate.
         </p>
         <p>
           Frame rate and playback speed determine how many steps run, leaving the physical
-          sequence independent of the display. The renderer interpolates motion between steps.
-          Both clocks slow together if a frame needs more than 240 steps. Select the clock in
+          sequence independent of the display. The renderer estimates motion between
+          steps. Speed is a target. Both clocks slow together if a frame needs
+          more than 240 steps or the browser runs short of time. Every eight
+          steps the simulator checks a soft limit of 7&nbsp;ms for orbital
+          calculations in the orrery and 10&nbsp;ms in Analysis. Select the clock in
           the simulator to compare system age with orbital time and see how many
           impacts occur after the gas cutoff.
         </p>
@@ -208,6 +236,30 @@
         <div class="note key">
           <span class="tag">Numerical verification</span>
           <p>
+            A planet can conserve energy and still arrive at the wrong place in
+            its orbit. <a href="https://arxiv.org/abs/1908.03468">Rein, Brown
+            &amp; Tamayo (2019)</a> explain why the direction of the orbit’s
+            closest approach also matters.
+          </p>
+          <p>
+            In an isolated test a 318&nbsp;M⊕ giant starts at the near or far
+            end of an orbit with semi-major axis 0.072&nbsp;AU and eccentricity
+            0.2. After 100 nominal periods, errors in its direction from the star
+            and in the orientation of closest approach are both below 1° with
+            the adaptive single-star method. These are final angles modulo 360°.
+          </p>
+          <details>
+            <summary>What is the reference orbit?</summary>
+            <p>
+              An independent fourth-order Runge–Kutta calculation uses the same
+              softened stellar gravity. At 2,048 and 4,096 steps per period the
+              reference angles agree within one millionth of a degree. With fixed
+              steps, increasing the forward calculation from 32 to 64 steps per
+              period reduces each error by a factor of about 16. This test excludes
+              the disk and other planets.
+            </p>
+          </details>
+          <p>
             In the unit-test 1,000-orbit pure <em>N</em>-body Earth–Jupiter–Saturn benchmark,
             Velocity Verlet maintains relative mechanical energy drift below
             10<sup>−5</sup> and barycentric angular-momentum drift below 10<sup>−10</sup>.
@@ -215,7 +267,7 @@
           <p>
             A separate gas-free test starts two Earth-mass planets at 0.0800
             and 0.0876&nbsp;AU. Over 10,000 inner orbital periods, the largest
-            sampled relative energy error stays below 0.01% and relative angular
+            sampled relative energy error stays below 0.0001% and relative angular
             momentum drift stays below 10<sup>−10</sup>. This checks one compact
             pair without impacts. Close encounters can be more sensitive.
           </p>
@@ -910,68 +962,128 @@
           million years in this phase. The factor of four is a computational choice.
         </p>
         <p>
-          The <a href="#s08">contact model</a> tests the estimated physical surfaces,
-          including envelopes. A planet that just misses can deflect its neighbour
-          without absorbing it. Expanding radii to accelerate impacts also changes
-          the competition between growth and scattering, as discussed in
-          <a href="https://arxiv.org/pdf/1810.07201#page=3">this study of planetesimal growth</a>.
-        </p>
-        <p>
-          We run the same six Hot Jupiter disks with four settings.
-          The giants migrate freely in each run. The first three counts below
-          sum events across all six disks by 40&nbsp;Myr. Impacts include
-          grazing encounters that leave two survivors. The last column counts
-          systems that still have two or more gas giants.
+          <strong>Does the same giant survive if we take smaller steps?</strong>
+          We follow six Hot Jupiter disks with the browser settings and with
+          half the orbital step from the start. A third run copies each system
+          exactly when gas torques end and halves the step from there.
+          All three reach the same system age. The first three counts are
+          totals across the six disks.
         </p>
         <div class="table-wrap">
           <table class="audit-table">
-            <thead><tr><th>Hot Jupiter at 40 Myr</th><th>All impacts</th><th>Impacts after cutoff</th><th>Giant mergers</th><th>Multiple gas giants</th></tr></thead>
+            <thead><tr><th>At 40 Myr</th><th>Gas giants</th><th>Giant mergers</th><th>Impacts after cutoff</th><th>Multiple gas giants</th></tr></thead>
             <tbody>
-              <tr><td>Physical radii</td><td>147</td><td>4</td><td>14</td><td>2/6</td></tr>
-              <tr><td>Enlarged radii</td><td>269</td><td>4</td><td>14</td><td>1/6</td></tr>
-              <tr><td>Shorter clock</td><td>144</td><td>1</td><td>14</td><td>2/6</td></tr>
-              <tr><td>Half orbital step</td><td>129</td><td>1</td><td>11</td><td>4/6</td></tr>
+              <tr><td>Browser settings</td><td>9</td><td>12</td><td>2</td><td>3/6</td></tr>
+              <tr><td>Half step throughout</td><td>9</td><td>10</td><td>0</td><td>3/6</td></tr>
+              <tr><td>Half step after cutoff</td><td>9</td><td>12</td><td>5</td><td>3/6</td></tr>
             </tbody>
           </table>
         </div>
         <p>
-          <strong>Every disk has fewer impacts with physical radii.</strong>
-          The total falls by 45%, yet both sets have 14 giant mergers.
-          Even the four impacts after cutoff occur in different disks.
-          Halving the orbital step changes the number of systems with multiple
-          giants from two to four. The survival count has yet to converge.
-          Six disks can reveal this sensitivity but cannot measure how often
-          real systems retain multiple giants.
+          <strong>Before gas cutoff, the totals hide important differences.</strong>
+          Halving the step from the start changes the giant count in two disks
+          by cutoff. A third disk retains two giants with a different set of
+          body IDs. These differences persist at 40&nbsp;Myr. A merger keeps
+          one parent’s ID, so matching IDs alone cannot establish identical histories.
         </p>
         <p>
-          The longer orbital history catches four impacts after the gas cutoff
-          across two disks, compared with one on the shorter clock. From 40 to
-          100&nbsp;Myr with the browser settings, each system completes
-          another 3,373 years of orbital motion without further impacts, ejections
-          or losses to the star. The innermost giants still range from 0.032 to
-          0.073&nbsp;AU. This short stretch of orbital motion cannot establish
-          long-term stability or rule out later planet formation.
-          <a href="/data/post-migration.csv" download>Download the matched runs (CSV)</a>.
+          <strong>After cutoff, all nine giant IDs agree</strong> between the
+          two runs that share their starting state. The largest difference in
+          a giant’s semi-major axis is about 2.3% of its standard value. The
+          largest eccentricity difference is 0.048. The two runs also disagree
+          on impacts involving smaller bodies. Each covers just 1,261–1,308
+          orbital years after cutoff. That is too short to establish long-term
+          stability, and six disks cannot give a population rate.
         </p>
+        <p><a href="/data/giant-survival.csv" download>Download the matched orbits and counts (CSV)</a></p>
         <details>
-          <summary>What changes in the three controls?</summary>
+          <summary>How sensitive is the formation phase?</summary>
           <p>
-            Each control varies one setting from the physical-radii row.
-            Enlarged radii use 14 times the physical radius above 8% gas
-            and 34 times at or below it, capped at 25% and 34% of the Hill radius
-            respectively, with the physical radius as a floor. The shorter clock
-            keeps 14 orbital years per Myr throughout. The half-step test halves
-            the nominal gravitational step and the close-pass time limits while
-            keeping the disk update interval unchanged.
+            At 10&nbsp;Myr the same six disks contain 14, 16 and 14 giants
+            at the standard, half and quarter orbital steps. Halving only the disk
+            interval gives 13 giants. Shortening the disk interval also changes
+            how orbital steps round to a whole number inside each update.
           </p>
           <p>
-            The file records the nearest full formation tick to each target age.
-            Each seed appears at 10 and 40&nbsp;Myr for all settings, then at
-            100&nbsp;Myr for the browser settings. Exterior solids count the solid
-            fraction of bodies other than gas giants with bound semi-major axes
-            of at least 0.1&nbsp;AU. This excludes material in the disk grid and
-            includes bodies that began outside the giant’s path.
+            In twelve additional Hot Jupiter disks, halving the orbital step
+            changes the giant count in four systems at 10&nbsp;Myr. The total
+            goes from 26 to 28. Individual formation histories remain sensitive
+            to resolution even when <a href="#s02">isolated orbits</a> are precise.
           </p>
+          <p>
+            The native runs use the nearest whole formation tick to each target
+            age. Orbital refinement also shortens the limits on close passes.
+            In the CSV, IDs, semi-major axes and eccentricities follow the same
+            order within each row, from the innermost giant outwards.
+          </p>
+        </details>
+        <details>
+          <summary>How much do collision radii change the outcome?</summary>
+          <p>
+            The <a href="#s08">contact model</a> tests the estimated physical surfaces,
+            including envelopes. A planet that just misses can deflect its neighbour
+            without absorbing it. Expanding radii to accelerate impacts also changes
+            the competition between growth and scattering, as discussed in
+            <a href="https://arxiv.org/pdf/1810.07201#page=3">this study of planetesimal growth</a>.
+          </p>
+          <p>
+            The contact experiment uses a velocity Verlet control. It samples gas
+            forces at the end of each step, updates the disk before the last step
+            in each interval and targets 64 steps per inner orbit after gas dispersal.
+            The same six Hot Jupiter disks run with four settings.
+            The giants migrate freely in each run. The first three counts below
+            sum events across all six disks by 40&nbsp;Myr. Impacts include
+            grazing encounters that leave two survivors. The last column counts
+            systems that still have two or more gas giants.
+          </p>
+          <div class="table-wrap">
+            <table class="audit-table">
+              <thead><tr><th>Hot Jupiter at 40 Myr</th><th>All impacts</th><th>Impacts after cutoff</th><th>Giant mergers</th><th>Multiple gas giants</th></tr></thead>
+              <tbody>
+                <tr><td>Physical radii</td><td>147</td><td>4</td><td>14</td><td>2/6</td></tr>
+                <tr><td>Enlarged radii</td><td>269</td><td>4</td><td>14</td><td>1/6</td></tr>
+                <tr><td>Shorter clock</td><td>144</td><td>1</td><td>14</td><td>2/6</td></tr>
+                <tr><td>Half orbital step</td><td>129</td><td>1</td><td>11</td><td>4/6</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            <strong>Every disk has fewer impacts with physical radii.</strong>
+            The total falls by 45%, yet both sets have 14 giant mergers.
+            Even the four impacts after cutoff occur in different disks.
+            Halving the orbital step changes the number of systems with multiple
+            giants from two to four. The survival count has yet to converge.
+            Six disks can reveal this sensitivity but cannot measure how often
+            real systems retain multiple giants.
+          </p>
+          <p>
+            The longer orbital history catches four impacts after the gas cutoff
+            across two disks, compared with one on the shorter clock. From 40 to
+            100&nbsp;Myr with physical radii in this control, each system completes
+            another 3,373 years of orbital motion without further impacts, ejections
+            or losses to the star. The innermost giants still range from 0.032 to
+            0.073&nbsp;AU. This short stretch of orbital motion cannot establish
+            long-term stability or rule out later planet formation.
+            <a href="/data/post-migration.csv" download>Download the matched runs (CSV)</a>.
+          </p>
+
+            <p>
+              Each control varies one setting from the physical-radii row.
+              Enlarged radii use 14 times the physical radius above 8% gas
+              and 34 times at or below it, capped at 25% and 34% of the Hill radius
+              respectively, with the physical radius as a floor. The shorter clock
+              keeps 14 orbital years per Myr throughout. The half-step test halves
+              the nominal gravitational step and the close-pass time limits while
+              keeping the disk update interval unchanged.
+            </p>
+            <p>
+              The file records the nearest full formation tick to each target age.
+              Each seed appears at 10 and 40&nbsp;Myr for all settings, then at
+              100&nbsp;Myr for the physical-radii row. Exterior solids count the solid
+              fraction of bodies other than gas giants with bound semi-major axes
+              of at least 0.1&nbsp;AU. This excludes material in the disk grid and
+              includes bodies that began outside the giant’s path.
+            </p>
         </details>
         <details>
           <summary>How Accreto resolves a close pass</summary>
@@ -1001,7 +1113,7 @@
           resolution for approaching pairs within four encounter radii, and rotates
           velocities to excite eccentricity in closely spaced pairs below 12% gas.
           It uses enlarged contact radii unless specified. See the
-          <a href="#post-migration">physical-contact experiment</a> for browser settings.
+          <a href="#post-migration">survival experiment</a> for browser settings.
         </p>
         <p>
           In the Hot Jupiter preset, a 1.10&nbsp;M☉ star puts the prescribed zero of
@@ -1293,8 +1405,8 @@
             A short simulated history can miss late instability or renewed growth.
           </li>
           <li>
-            <strong>Impact geometry.</strong> The drift velocity at the inward
-            crossing estimates impact speed. The angle from head-on follows from
+            <strong>Impact geometry.</strong> Relative displacement over the
+            step estimates impact velocity at the inward crossing. The angle from head-on follows from
             the relative position and velocity. Replay illustrates this approach.
             Detailed gas capture, tidal deformation and hydrodynamic fragmentation
             lie outside the model.
@@ -1408,8 +1520,8 @@
           </li>
         </ul>
         <p>
-          All bound stars (1 to 3), planets, and passing flyby stars are integrated together by the
-          same <code>f64</code> Velocity Verlet loop in the disk-host coordinate frame. In Single
+          In multiple-star systems and during stellar flybys, all stars and planets
+          advance together by <code>f64</code> velocity Verlet in the disk-host frame. In Single
           and Wide Binary systems, the origin tracks Star&nbsp;A
           (<var>a</var><sub>origin</sub>&nbsp;=&nbsp;<var>a</var><sub>A</sub>); in Close Binary and
           Trinary systems, it tracks the inner binary's center of mass:
@@ -1498,7 +1610,7 @@
         <ul>
           <li>
             <strong>CPU (<code>f64</code> Rust/WASM):</strong> Steps the 128-bin
-            <code>DiskGrid</code>, Velocity Verlet integrator, accretion, migration, XUV escape,
+            <code>DiskGrid</code>, orbital integration, accretion, migration, XUV escape,
             flybys, and collisions. Each frame uploads the 128 disk bins, the top 32 massive
             perturbers (&ge;&nbsp;0.05&nbsp;<var>M</var><sub>⊕</sub>) for GPU tidal wakes, up to
             256 visible bodies, and active impact plumes.
@@ -1614,7 +1726,7 @@
             <rect x="16" y="32" width="200" height="94" rx="10" fill="rgba(122,162,247,0.12)" stroke="#7aa2f7" stroke-width="1.3"/>
             <text x="116" y="52" text-anchor="middle" fill="#f3f6ff" font-size="11.5" font-weight="700">CPU · Rust / WASM (f64)</text>
             <text x="116" y="70" text-anchor="middle" fill="#c7d2fe" font-size="10">128-bin DiskGrid (Thomas PDE)</text>
-            <text x="116" y="86" text-anchor="middle" fill="#c7d2fe" font-size="10">Adaptive Verlet + Indirect Term</text>
+            <text x="116" y="86" text-anchor="middle" fill="#c7d2fe" font-size="10">Gravity + stellar reflex</text>
             <text x="116" y="102" text-anchor="middle" fill="#c7d2fe" font-size="10">Accretion · Migration · Impacts</text>
             <text x="116" y="117" text-anchor="middle" fill="#79d6ff" font-size="9.5">Up to 141 seeds (0 planets at t=0)</text>
 
@@ -1877,7 +1989,7 @@
               <tr>
                 <td><strong><em>N</em>-body gravity &amp; reflex</strong></td>
                 <td><span class="badge badge-real">Direct</span></td>
-                <td>Double-precision Velocity Verlet for 1–3 bound stars, planets and flyby stars with disk-host reflex motion. The base step targets 36 steps per inner orbit (40 for a close binary) during migration and 64 after gas dispersal. Close passes trigger finer steps within the 240-step frame budget. Minor bodies below 0.012&nbsp;M⊕ skip mutual gravity when <var>N</var>&nbsp;&gt;&nbsp;24.</td>
+                <td>Double-precision forward force-gradient integration for a single star and velocity Verlet for multiple stars or stellar flybys. Both include stellar reflex motion and <a href="#s02">adaptive steps</a>. Minor bodies below 0.012&nbsp;M⊕ skip mutual gravity when <var>N</var>&nbsp;&gt;&nbsp;24.</td>
               </tr>
               <tr>
                 <td><strong>Multi-star disk &amp; HZ</strong></td>

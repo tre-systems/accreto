@@ -1,7 +1,7 @@
 //! Core f64 astrophysics engine for real-time solar system formation.
 //!
 //! Combines:
-//! 1. Right-handed (+Y prograde) Velocity Verlet N-body integration with stellar indirect
+//! 1. Right-handed (+Y prograde) forward force-gradient and Verlet integration with stellar indirect
 //!    acceleration (-sum G m_j r_j / r_j^3), reduced mass (M_star + m_i), and adaptive inner-orbit substeps.
 //! 2. Coupled 128-bin conservative 1D Eulerian `DiskGrid` (Sigma_g Thomas viscous diffusion +
 //!    Owen-Clarke-Ercolano photoevaporation + Sigma_p Birnstiel/upwind pebble drift + Kanagawa gaps).
@@ -13,6 +13,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod experiments;
+mod forward;
 
 use crate::diagnostics::Monitor;
 use crate::disk::{DiskBounds, DiskGrid, DiskPerturber, GRID_BINS};
@@ -943,7 +944,7 @@ pub struct SystemTelemetry {
 // age without speeding up the view or lengthening a gravitational step.
 const TORQUE_CUTOFF: f64 = 0.003;
 const POST_GAS_FACTOR: f64 = 4.;
-// Each nominal Verlet step can split into aligned powers of two. The frame
+// Each nominal gravity step can split into aligned powers of two. The frame
 // budget counts the individual steps, including those inside an encounter.
 const STEP_UNITS: usize = 4096;
 const TICK_SEC: f64 = 0.01;
@@ -960,6 +961,7 @@ pub(crate) struct OrbitGuide {
 
 /// Anchor the long gravity run to whole ticks. Accumulating millions of
 /// very short encounter steps otherwise shifts age-matched checkpoints.
+#[derive(Clone)]
 struct GasCutoff {
     age_myr: f64,
     orbital_years: f64,
@@ -968,6 +970,7 @@ struct GasCutoff {
     bodies: usize,
 }
 
+#[cfg_attr(not(target_arch = "wasm32"), derive(Clone))]
 pub struct Simulation {
     pub config: SimConfig,
     pub disk: DiskGrid,
@@ -1002,6 +1005,7 @@ pub struct Simulation {
     // Only native sensitivity experiments override the browser prescriptions.
     physical_contact: bool,
     reference_dynamics: bool,
+    verlet_control: bool,
     post_gas_factor: f64,
     step_limit2: f64,
     damping_scale: f64,
@@ -1023,6 +1027,7 @@ pub struct Simulation {
     phys_rad_scratch: Vec<f64>,
     stir_scratch: Vec<(usize, f64, f64, f64)>,
     grav_indices_scratch: Vec<usize>,
+    gradient: Vec<DVec3>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1345,6 +1350,7 @@ impl Simulation {
             orbit_rate: ORBIT_YR_PER_SEC,
             physical_contact: true,
             reference_dynamics: false,
+            verlet_control: false,
             post_gas_factor: POST_GAS_FACTOR,
             step_limit2: f64::INFINITY,
             damping_scale: 1.,
@@ -1364,6 +1370,7 @@ impl Simulation {
             phys_rad_scratch: Vec::with_capacity(MAX_GPU_BODIES),
             stir_scratch: Vec::with_capacity(64),
             grav_indices_scratch: Vec::with_capacity(64),
+            gradient: Vec::with_capacity(MAX_GPU_BODIES),
         };
         sim.seed_system();
         sim.sample_budget();
@@ -1376,7 +1383,7 @@ impl Simulation {
         Self::with_steps(config, level, level)
     }
 
-    /// Refine the disk or the target Verlet interval independently, while
+    /// Refine the disk or the target orbital interval independently, while
     /// keeping elapsed orbital time per unit formation time unchanged.
     pub fn with_steps(config: SimConfig, disk: u8, orbital: u8) -> Self {
         assert!(disk <= 2 && orbital <= 2);
@@ -1950,7 +1957,8 @@ impl Simulation {
         }
         let p_min_yr = (r_min_active.powi(3) / m_star.max(0.1)).sqrt();
         let mut max_safe_dt_yr = if late {
-            (p_min_yr / 64.).clamp(0.00006, 0.014)
+            let target = if self.forward_gravity() { 32. } else { 64. };
+            (p_min_yr / target).clamp(0.00006, 0.014)
         } else {
             (p_min_yr / 36.).clamp(0.00022, 0.014)
         };
@@ -2051,10 +2059,15 @@ impl Simulation {
         units
     }
 
-    /// Fractional Verlet drift for drawing and picking between physical updates.
+    /// Fractional motion for drawing and picking between physical updates.
     /// The interpolated positions never feed back into the dynamics.
     pub fn display_dt(&self) -> f64 {
         self.pending_sec * self.orbit_rate * CODE_TIME_PER_YEAR
+    }
+
+    /// The camera, picker, trails and GPU all use this same fractional orbit.
+    pub fn display_position(&self, b: &Body) -> DVec3 {
+        self.preview_motion(b, self.display_dt()).0
     }
 
     /// The host's reflex velocity can be a large fraction of an outer
@@ -2063,7 +2076,7 @@ impl Simulation {
     /// the contribution of neighbours so an orbit crossing cannot switch
     /// frames abruptly. The rendered planet itself stays in host coordinates.
     pub(crate) fn orbit_guide(&self, body: &Body, dt: f64) -> OrbitGuide {
-        let pos = body.display_position(dt);
+        let (pos, vel) = self.preview_motion(body, dt);
         let r = pos.length().max(1e-9);
         let mut mass = self.host_mass_solar();
         let mut focus = DVec3::ZERO;
@@ -2073,7 +2086,7 @@ impl Simulation {
             if !inner.alive || inner.id == body.id || inner.is_rogue || !inner.resolved_orbit {
                 continue;
             }
-            let p = inner.display_position(dt);
+            let (p, v) = self.preview_motion(inner, dt);
             // Full weight inside r/3, zero beyond 2r/3.
             if p.length_squared() >= (4. / 9.) * r * r {
                 continue;
@@ -2083,13 +2096,13 @@ impl Simulation {
             mass += weight;
             focus += p * weight;
             start_focus += inner.pos * weight;
-            velocity += (inner.vel + inner.acc * dt) * weight;
+            velocity += v * weight;
         }
         focus /= mass;
         let mu = mass + body.total_mass_solar();
         let relative_pos = pos - focus;
-        let mut relative_vel = body.vel + body.acc * dt - velocity / mass;
-        if dt > 0. {
+        let mut relative_vel = vel - velocity / mass;
+        if dt > 0. && !self.forward_gravity() {
             // The fractional drift uses start-of-step acceleration. A velocity
             // extrapolated with that same acceleration alone jumps at the next
             // Verlet kick. Approximate the change in the guide's central field
@@ -2140,6 +2153,16 @@ impl Simulation {
     /// End an age-matched experiment on the first physical substep at or
     /// beyond the reference age. Never shorten an integration step to fit.
     pub fn step_until(&mut self, real_dt_sec: f64, speed_mult: f64, stop_myr: f64) -> (f64, f64) {
+        self.step_with_budget(real_dt_sec, speed_mult, stop_myr, || false)
+    }
+
+    pub(crate) fn step_with_budget(
+        &mut self,
+        real_dt_sec: f64,
+        speed_mult: f64,
+        stop_myr: f64,
+        mut deadline_reached: impl FnMut() -> bool,
+    ) -> (f64, f64) {
         let dt_real = real_dt_sec.clamp(0.0, 0.05);
         if dt_real <= 0.0 || speed_mult <= 0.0 {
             return (0.0, 0.0);
@@ -2151,13 +2174,14 @@ impl Simulation {
         let start_fraction = self.pending_sec * self.age_rate();
         self.pending_sec += requested;
         let mut substeps = 0_usize;
+        let mut out_of_time = false;
         // Bound work on compact systems. Slow both clocks together under load.
         while self.pending_sec > 1e-12 && substeps < 240 && self.age_myr + 1e-10 < stop_myr {
             if self.parts_left == 0 {
                 if self.tick_parts == 0 {
                     self.prime_encounters();
                 }
-                // Avoid modulating the late Verlet step with orbital phase.
+                // Avoid modulating the late gravity step with orbital phase.
                 // Rebase on a change of membership. Close encounters and
                 // inward excursions still get immediate block refinement.
                 let rebase = match &mut self.cutoff {
@@ -2183,8 +2207,12 @@ impl Simulation {
             self.parts_left -= units;
             self.advance_orbit(h, m_star);
             substeps += 1;
+            if substeps.is_multiple_of(8) && deadline_reached() {
+                out_of_time = true;
+                break;
+            }
         }
-        let accepted = if substeps == 240 || self.age_myr + 1e-10 >= stop_myr {
+        let accepted = if out_of_time || substeps == 240 || self.age_myr + 1e-10 >= stop_myr {
             requested - std::mem::take(&mut self.pending_sec)
         } else {
             requested
@@ -2237,6 +2265,41 @@ impl Simulation {
         (dt_orb_frame, myr_total)
     }
 
+    fn evolve_disk(&mut self, m_star: f64, dt_disk: f64) -> bool {
+        self.sync_disk_perturbers();
+        let host_lum = self.host_effective_luminosity();
+        let before = self.disk.total_gas_mass_me + self.disk.total_pebble_mass_me;
+        self.disk.step_with_lum(
+            dt_disk,
+            m_star,
+            host_lum,
+            self.age_myr,
+            self.config.metallicity,
+            self.config.disk_lifetime_myr,
+            &self.perturber_scratch,
+        );
+        let after = self.disk.total_gas_mass_me + self.disk.total_pebble_mass_me;
+        self.monitor.transfers.disk_transport_me += before - after;
+        if self.flyby_star.active && self.gas_fraction > 0.004 {
+            self.disk.apply_flyby_tidal_truncation(
+                self.flyby_star.pos.length(),
+                self.flyby_star.mass_solar,
+                dt_disk,
+            );
+            self.monitor.transfers.tidal_me +=
+                after - (self.disk.total_gas_mass_me + self.disk.total_pebble_mass_me);
+        }
+        self.gas_fraction = self.disk.gas_fraction();
+        self.snow_line = self.disk.r_snow;
+
+        // Secular pebble/gas accretion, XUV photoevaporation, Hill moon pruning & thermal cooling
+        let mass_changed = self.apply_accretion_photoevap_thermal(dt_disk);
+        if self.reference_dynamics && self.gas_fraction < 0.12 {
+            self.apply_post_gas_secular_stirring(dt_disk);
+        }
+        mass_changed
+    }
+
     fn advance_orbit(&mut self, h: f64, m_star: f64) {
         let dt_orb_code = h * self.orbit_rate * CODE_TIME_PER_YEAR;
         let age_rate = self.age_rate();
@@ -2253,55 +2316,22 @@ impl Simulation {
             self.age_myr += dt_myr_sub;
             self.orbital_years += h * self.orbit_rate;
         }
-        let mut mass_changed = false;
-        if self.parts_left == 0 {
-            let dt_disk = self.tick_sec * age_rate;
-            self.sync_disk_perturbers();
-            let host_lum = self.host_effective_luminosity();
-            let before = self.disk.total_gas_mass_me + self.disk.total_pebble_mass_me;
-            self.disk.step_with_lum(
-                dt_disk,
-                m_star,
-                host_lum,
-                self.age_myr,
-                self.config.metallicity,
-                self.config.disk_lifetime_myr,
-                &self.perturber_scratch,
-            );
-            let after = self.disk.total_gas_mass_me + self.disk.total_pebble_mass_me;
-            self.monitor.transfers.disk_transport_me += before - after;
-            if self.flyby_star.active && self.gas_fraction > 0.004 {
-                self.disk.apply_flyby_tidal_truncation(
-                    self.flyby_star.pos.length(),
-                    self.flyby_star.mass_solar,
-                    dt_disk,
-                );
-                self.monitor.transfers.tidal_me +=
-                    after - (self.disk.total_gas_mass_me + self.disk.total_pebble_mass_me);
-            }
-            self.gas_fraction = self.disk.gas_fraction();
-            self.snow_line = self.disk.r_snow;
-
-            // Secular pebble/gas accretion, XUV photoevaporation, Hill moon pruning & thermal cooling
-            mass_changed = self.apply_accretion_photoevap_thermal(dt_disk);
-            if mass_changed {
-                self.refresh_collision_radii();
-            }
-
-            // Synthetic velocity rotations belong only to the reference experiment.
-            if self.reference_dynamics && self.gas_fraction < 0.12 {
-                self.apply_post_gas_secular_stirring(dt_disk);
-            }
+        // Use the same disk state throughout a tick. Sampling growth one
+        // substep before its boundary makes the sampling phase depend on h.
+        // Only published Verlet controls retain that ordering.
+        let control = self.verlet_control;
+        let mass_changed =
+            control && self.parts_left == 0 && self.evolve_disk(m_star, self.tick_sec * age_rate);
+        if mass_changed {
+            self.refresh_collision_radii();
         }
-
-        // 1. Velocity Verlet kick-drift-kick, then disk damping and migration.
-        self.verlet_substep(dt_orb_code, dt_myr_sub);
-
-        // 2. Physical-contact Leinhardt-Stewart collisions, hit-and-run stripping & escapes
+        if self.forward_gravity() {
+            self.forward_substep(dt_orb_code, dt_myr_sub);
+        } else {
+            self.verlet_substep(dt_orb_code, dt_myr_sub);
+        }
         let collided = self.resolve_collisions_and_escapes(dt_orb_code);
-
-        // Refresh gravitational accelerations immediately after any merger or significant mass change
-        if collided || mass_changed {
+        if control && (collided || mass_changed) {
             self.compute_accelerations();
         }
 
@@ -2316,6 +2346,15 @@ impl Simulation {
             }
         }
 
+        if !control {
+            if self.parts_left == 0 {
+                self.evolve_disk(m_star, self.tick_sec * age_rate);
+            }
+            // The next kick must see the new masses, even after small growth.
+            if collided || self.parts_left == 0 {
+                self.compute_accelerations();
+            }
+        }
         if self.parts_left != 0 {
             self.resonances
                 .advance(&self.bodies, m_star, h * self.orbit_rate);
@@ -2754,7 +2793,7 @@ impl Simulation {
         }
 
         if self.gas_fraction > TORQUE_CUTOFF {
-            self.apply_emergent_disk_torques(dt_orb, dt_myr);
+            self.apply_emergent_disk_torques(dt_orb, dt_myr, false);
         }
     }
 
@@ -2762,7 +2801,7 @@ impl Simulation {
     /// Kanagawa (2018) asymmetric gap-torque migration over the live `DiskGrid`!
     /// Zero scenario-specific `if`-statements: both Hot Jupiters and Grand Tack outward reversals
     /// emerge naturally from the live inner-vs-outer gap balance and universal magnetospheric cavity!
-    fn apply_emergent_disk_torques(&mut self, dt_orb: f64, dt_myr: f64) {
+    fn apply_emergent_disk_torques(&mut self, dt_orb: f64, dt_myr: f64, midpoint: bool) {
         let m_star = self.host_mass_solar();
         let mig_strength = self.config.migration_strength;
         let r_mag = self.disk.r_in;
@@ -2831,13 +2870,27 @@ impl Simulation {
                 * (0.32 + 0.25 * (m_me / 1.0).clamp(0.05, 10.0).powf(0.45))
                 * (0.35 + 0.65 * g_self)
                 / (h_r / 0.05);
-            let max_adiabatic_damp = 0.045 * omega_k * dt_orb;
-            let damp_frac =
-                (1.0 - (-(damp_rate_myr * dt_myr).min(max_adiabatic_damp)).exp()).clamp(0.0, 0.12);
+            let decay = (damp_rate_myr * dt_myr).min(0.045 * omega_k * dt_orb);
+            let damp_frac = (1.0 - (-decay).exp()).clamp(0.0, 0.12);
 
             let new_v_r = v_r * (1.0 - damp_frac);
-            let new_v_y = b.vel.y * (1.0 - damp_frac * 1.15);
-            let new_v_t = v_t + (v_k - v_t) * damp_frac * 0.55;
+            // At the midpoint solve the component damping at fixed position.
+            // Split tangential damping evenly around the migration impulse.
+            let (new_v_y, new_v_t, half_drag) = if midpoint {
+                let decay = decay.min(-0.88_f64.ln());
+                let half = (-0.275 * decay).exp();
+                (
+                    b.vel.y * (-1.15 * decay).exp(),
+                    v_t + (v_k - v_t) * (1. - half * half),
+                    half,
+                )
+            } else {
+                (
+                    b.vel.y * (1. - damp_frac * 1.15),
+                    v_t + (v_k - v_t) * damp_frac * 0.55,
+                    1.,
+                )
+            };
 
             b.vel.x = new_v_r * r_hat_x + new_v_t * t_hat_x;
             b.vel.z = new_v_r * r_hat_z + new_v_t * t_hat_z;
@@ -2955,7 +3008,7 @@ impl Simulation {
                 if m_me >= 30.0 {
                     b.migration.record(r_xz * da_over_a, self.gas_fraction);
                 }
-                let dv_t = -0.5 * v_k * da_over_a;
+                let dv_t = -0.5 * v_k * da_over_a * half_drag;
 
                 b.vel.x += dv_t * t_hat_x;
                 b.vel.z += dv_t * t_hat_z;
@@ -4785,7 +4838,7 @@ mod tests {
     }
 
     #[test]
-    fn fractional_trail_meets_the_next_verlet_velocity_on_a_tight_orbit() {
+    fn fractional_trail_meets_the_next_forward_step_on_a_tight_orbit() {
         let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::CompactSuperEarths));
         sim.bodies.truncate(1);
         sim.gas_fraction = 0.;
@@ -4797,7 +4850,7 @@ mod tests {
         sim.compute_accelerations();
         let h = (2. * PI / 36.) * r / speed;
         let guide = sim.orbit_guide(&sim.bodies[0], h);
-        sim.verlet_substep(h, 0.);
+        sim.forward_substep(h, 0.);
         let next = sim.orbit_guide(&sim.bodies[0], 0.);
         assert!(guide.relative_pos.distance(next.relative_pos) < 1e-12);
         assert!(guide.relative_vel.distance(next.relative_vel) < speed * 1e-8);
@@ -5308,7 +5361,7 @@ mod tests {
                     let dt = sim.tick_sec * sim.orbit_rate * CODE_TIME_PER_YEAR * units as f64
                         / sim.tick_parts as f64;
                     sim.parts_left -= units;
-                    sim.verlet_substep(dt, 0.);
+                    sim.forward_substep(dt, 0.);
                     if sim.resolve_collisions_and_escapes(dt) {
                         break;
                     }
@@ -5388,8 +5441,9 @@ mod tests {
         }
         assert_eq!(sim.total_impacts, 0);
         assert_eq!(sim.bodies.len(), 2);
+        eprintln!("compact pair worst {worst:e}");
         assert!(
-            worst < 1e-4,
+            worst < 1e-6,
             "maximum sampled relative energy error {worst}"
         );
         let elapsed = sim.post_gas_years().unwrap();
@@ -5657,6 +5711,41 @@ mod tests {
             }
         }
         assert!((changed.age_myr - original.age_myr).abs() <= TICK_SEC * MYR_PER_SEC / 3. + 1e-10);
+    }
+
+    #[test]
+    fn frame_deadlines_only_partition_the_integrated_trajectory() {
+        let cfg = SimConfig::for_scenario(ScenarioId::HotJupiter);
+        let mut whole = Simulation::new(cfg);
+        let mut sliced = whole.clone();
+        // Start with a partial display drift, then repeatedly run out of
+        // frame time in the middle of a disk update.
+        sliced.step(1e-5, 1.);
+        let end = 0.12;
+        while whole.age_myr + 1e-10 < end {
+            whole.step_until(0.05, 10., end);
+        }
+        let mut checks = 0_usize;
+        while sliced.age_myr + 1e-10 < end {
+            let age = sliced.age_myr;
+            sliced.step_with_budget(0.05, 10., end, || {
+                checks += 1;
+                !checks.is_multiple_of(3)
+            });
+            assert!(sliced.age_myr > age);
+        }
+        assert!(checks > 3);
+        assert_eq!(sliced.pending_sec, 0.);
+        assert_eq!(whole.age_myr, sliced.age_myr);
+        assert_eq!(whole.orbital_years, sliced.orbital_years);
+        assert_eq!(whole.disk.total_gas_mass_me, sliced.disk.total_gas_mass_me);
+        assert_eq!(whole.bodies.len(), sliced.bodies.len());
+        for (a, b) in whole.bodies.iter().zip(&sliced.bodies) {
+            assert_eq!(
+                (a.pos, a.vel, a.total_mass_me()),
+                (b.pos, b.vel, b.total_mass_me())
+            );
+        }
     }
 
     #[test]

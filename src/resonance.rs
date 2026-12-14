@@ -9,12 +9,13 @@ use std::{
     f64::consts::{PI, TAU},
 };
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Resonances {
     order: Vec<usize>,
     pairs: Vec<Pair>,
 }
 
+#[derive(Clone)]
 struct Pair {
     ids: [u32; 2],
     indices: [usize; 2],

@@ -31,7 +31,7 @@ pub struct Budget {
     pub angular_change: Option<f64>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Monitor {
     pub transfers: Transfers,
     pub latest: Budget,

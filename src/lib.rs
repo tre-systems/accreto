@@ -124,9 +124,19 @@ impl AccretoApp {
         }
         let dt = dt_sec.clamp(0.0, 0.05);
         let (dt_orb_code, dt_myr) = if !self.paused {
-            let result =
-                self.sim
-                    .step_until(dt, self.speed_mult, self.stop_age.unwrap_or(f64::INFINITY));
+            // Leave room for input, drawing and the browser compositor. The
+            // clock only limits work between complete gravitational steps.
+            let clock = web_sys::window().and_then(|window| window.performance());
+            let budget_ms = if analysis { 10. } else { 7. };
+            let deadline = clock
+                .as_ref()
+                .map_or(f64::INFINITY, |c| c.now() + budget_ms);
+            let result = self.sim.step_with_budget(
+                dt,
+                self.speed_mult,
+                self.stop_age.unwrap_or(f64::INFINITY),
+                || clock.as_ref().is_some_and(|c| c.now() >= deadline),
+            );
             if self
                 .stop_age
                 .is_some_and(|age| self.sim.age_myr + 1e-10 >= age)
@@ -164,7 +174,7 @@ impl AccretoApp {
             } else {
                 (disp_r * 3.8).clamp(0.028, 1.5)
             };
-            (Some(b.display_position(self.sim.display_dt())), min_d)
+            (Some(self.sim.display_position(b)), min_d)
         } else {
             let m_sqrt = (self.sim.host_mass_solar() as f32).sqrt();
             let cb_min = if self.sim.config.star_architecture.is_circumbinary() {
@@ -700,7 +710,7 @@ impl AccretoApp {
     pub fn select_body(&mut self, id: u32) {
         let same_body = self.sim.selected_body_id == Some(id);
         if let Some(b) = self.sim.body_by_id(id) {
-            let pos = b.display_position(self.sim.display_dt());
+            let pos = self.sim.display_position(b);
             let has_r = b.has_visible_rings(&self.sim);
             let is_bound = !b.is_rogue && b.eccentricity < 0.92;
             self.sim.selected_body_id = Some(id);

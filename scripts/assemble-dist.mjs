@@ -133,6 +133,7 @@ const required = [
   'data/giants.csv',
   'data/migration.csv',
   'data/post-migration.csv',
+  'data/giant-survival.csv',
   '404.html',
   'robots.txt',
   'sitemap.xml',

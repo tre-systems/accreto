@@ -55,6 +55,7 @@ pub struct DiskBounds {
     pub initial_host_lum_solar: f64,
 }
 
+#[derive(Clone)]
 pub struct DiskGrid {
     pub r_in: f64,
     pub r_out: f64,

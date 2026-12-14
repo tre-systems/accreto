@@ -78,7 +78,7 @@ const INFO = {
   'scenario-select':
     'Initial protoplanetary disk and host star parameters. Every scenario runs the exact same emergent physics — switching it reseeds the nebula.',
   'speed-slider':
-    'Logarithmic speed, 0.00001× to 10×. At the 0.30× default, one Earth orbit takes about 1.3 seconds. Slow below 0.18× or pause to see moons.',
+    'Target speed on a logarithmic scale, 0.00001× to 10×. Both clocks can slow during demanding encounters. Slow below 0.18× or pause to see moons.',
   'autopilot-toggle':
     'The camera circles at a steady angle while the simulation runs. Pause to hold the view, or drag, pinch or scroll to take control.',
   'view-select':

@@ -2,6 +2,34 @@
 use super::*;
 
 impl Simulation {
+    /// Finish the current disk tick and stop on the first tick without
+    /// gas torques. A clone at this boundary includes the complete history.
+    pub fn run_to_cutoff(&mut self) {
+        while self.cutoff.is_none() {
+            assert!(self.age_myr < 100.);
+            let end = self.age_myr + self.tick_sec * MYR_PER_SEC;
+            while self.age_myr < end - 1e-8 {
+                self.step_until(0.05, 1., end - 1e-8);
+            }
+            assert_eq!(self.parts_left, 0);
+        }
+    }
+
+    /// Refine only the continuation, with no change to disk cadence or age.
+    pub fn refined_continuation(&self) -> Self {
+        assert_eq!(self.post_gas_years(), Some(0.));
+        assert_eq!(self.parts_left, 0);
+        let mut fine = self.clone();
+        fine.orbital_factor *= 2.;
+        fine.step_limit2 *= 0.25;
+        fine
+    }
+
+    /// Physical-contact Verlet comparison, independent of the older migration controls.
+    pub fn use_verlet_control(&mut self) {
+        self.verlet_control = true;
+    }
+
     /// Isolate collision cross-sections without changing the integration scheme.
     pub fn use_enlarged_radii(&mut self) {
         self.physical_contact = false;
@@ -16,6 +44,7 @@ impl Simulation {
     /// Keep the published migration controls reproducible. These use the
     /// fixed clock ratio, softened pairs, synthetic stirring and enlarged radii.
     pub fn use_migration_reference(&mut self) {
+        self.use_verlet_control();
         self.reference_dynamics = true;
         self.physical_contact = false;
         self.post_gas_factor = 1.;
@@ -328,7 +357,7 @@ mod tests {
         b.eccentricity = 0.2;
         sim.damping_scale = 0.;
         let before = b.pos.cross(b.vel);
-        sim.apply_emergent_disk_torques(0.001, 0.0001);
+        sim.apply_emergent_disk_torques(0.001, 0.0001, true);
         let b = &sim.bodies[0];
         assert!(b.vel.x > 0. && b.vel.x < 0.1);
         assert_eq!(b.pos.cross(b.vel), before);

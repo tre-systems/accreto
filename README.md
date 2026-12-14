@@ -36,7 +36,8 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 
 ### How to read the model
 
-- **Orbits and growth use two clocks.** Each 0.026 years of orbital motion spans 1,850 years of system age until the gas supply falls to 0.3%. After that, it spans 462.5 years. The engine targets 36 velocity Verlet steps per innermost orbit during formation and 64 at the start of the late phase. The 240-step frame budget can slow both clocks. The model cannot establish long-term orbital stability.
+- **Orbits and growth use two clocks.** Each 0.026 years of orbital motion spans 1,850 years of system age until the gas supply falls to 0.3%. After that, it spans 462.5 years. The browser caps work at 240 steps per frame and checks elapsed time every eight steps. Both clocks slow together under load.
+- **Single-star gravity uses a fourth-order forward integrator.** Gas acts at the midpoint and growth updates at disk boundaries. Multiple stars and stellar flybys use velocity Verlet. The [accuracy tests](https://accreto.tre.systems/physics#s02) measure phase, precession, energy and angular momentum. A compressed history cannot establish long-term orbital stability.
 - **Contact uses estimated physical radii at every display scale.** The engine shortens steps near stars and approaching bodies and tests for contact along each drift. With more than 24 bodies, ordinary seeds below 0.012 Earth masses interact with larger bodies but skip mutual gravity and collisions with one another.
 - **Solids come from a 128-bin radial disk.** Up to 141 sub-lunar seeds draw mass from nearby bins. Pebble capture, gas accretion, gap formation, migration, impacts and atmospheric escape use simplified prescriptions. The tens of thousands of visible GPU dust tracers carry no additional mass.
 - **The green band is a main-sequence reference.** A young planet in this band can still be hot. The temperature estimate includes disk and growth heating. **Light & heat** lets you try a hypothetical surface with adjustable albedo and a single atmospheric layer. It omits weather, oceans and internal heat.
@@ -50,7 +51,7 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 
 | Layer | Technology | Responsibility |
 | --- | --- | --- |
-| Astrophysics & 1D Disk | Rust (`src/disk.rs`, `src/physics.rs`, `src/units.rs`) | `f64` N-body Verlet, 128-bin `DiskGrid`, accretion, migration, collisions, XUV |
+| Astrophysics & 1D Disk | Rust (`src/disk.rs`, `src/physics.rs`, `src/physics/forward.rs`, `src/units.rs`) | `f64` force-gradient and Verlet integration, 128-bin `DiskGrid`, accretion, migration, collisions, XUV |
 | Diagnostics | Rust (`src/history.rs`, `src/resonance.rs`, `src/diagnostics.rs`) | Sampled planet histories, resonant angles and mass accounting |
 | Experiments | Rust (`src/population.rs`, `src/environment.rs`, `src/satellites.rs`) | Discovery populations, radiative balance and model moons |
 | GPU Compute & HDR Render | `wgpu` 29 + WGSL (`src/renderer.rs`, `src/postprocess.rs`, `src/shaders/*.wgsl`) | 20k–100k (60k default) tracers, half-res volumetric disk, raycast worlds, Karis bloom, AgX Punchy |
@@ -105,7 +106,9 @@ The [independent sample](https://accreto.tre.systems/physics#audit) tests a fixe
 
 The [orbital analysis guide](https://accreto.tre.systems/physics#analysis) explains what the plots count. The native [Fogg–Nelson comparison](https://accreto.tre.systems/physics#fogg-nelson) prescribes one or two giant orbits through a synthetic disk drawn from [Scenario I](https://arxiv.org/pdf/0707.2674#page=5). It uses Accreto’s gravity, impacts and gas forces on the solids. The experiment compresses orbital time, holds the gas profile fixed apart from gaps and omits fresh accretion from the grid. It cannot reproduce the paper's orbital history.
 
-The [post-migration experiment](https://accreto.tre.systems/physics#post-migration) follows six Hot Jupiter seeds to 100 Myr of system age with the browser physics. Three controls vary one choice each through 40 Myr. They enlarge contact radii, keep the formation clock ratio or halve orbital steps. The CSV reports actual orbital years separately. The seed and trial identify the same system at successive ages.
+The [giant survival experiment](https://accreto.tre.systems/physics#post-migration) compares six Hot Jupiter seeds to 40 Myr with the browser physics. It halves the orbital step either from seeding or from an identical copy of the state at gas cutoff. It also checks quarter steps at 10 Myr. The `--early` run halves just the disk interval for the original six and tests orbital refinement on twelve additional disks. The CSV lists giant IDs, semi-major axes and eccentricities in the same order, separated by vertical bars. IDs follow surviving bodies through mergers.
+
+The contact experiment uses physical-contact velocity Verlet through 100 Myr of system age. Three controls enlarge contact radii, keep the formation clock ratio or halve orbital steps through 40 Myr. The CSV reports integrated orbital years separately.
 
 The [paired audit](https://accreto.tre.systems/physics#migration-audit), migration trials and prescribed sweeps use reference dynamics with a fixed clock ratio, softened gravity, synthetic stirring and enlarged contact radii unless specified. The audit varies migration across 1,002 disks for 3,000 disk ticks (5.55 Myr). The migration trials follow six Hot Jupiter seeds per condition to 40 Myr. The optional `--control` flag adds tangential relaxation to the extra damping inside the cavity. To reproduce the survey and convergence tables, append `--control` to those examples’ arguments to select this reference model. The browser uses radial damping for that extra term.
 
@@ -115,6 +118,12 @@ Run from the repository root. The full sweep is compute intensive. For a quick c
 cargo build --release --examples
 out=$(mktemp -d)
 bin=target/release/examples
+"$bin/giant_survival" > "$out/survival.csv"
+"$bin/giant_survival" --early > "$out/early.csv"
+{
+  head -n 1 "$out/survival.csv"
+  awk 'FNR > 1' "$out/survival.csv" "$out/early.csv" | LC_ALL=C sort -t, -k1,1n -k2,2 -k4,4n
+} > static/data/giant-survival.csv
 "$bin/post_migration" > "$out/post-migration.csv"
 { head -n 1 "$out/post-migration.csv"; tail -n +2 "$out/post-migration.csv" | LC_ALL=C sort -t, -k2,2n -k3,3 -k4,4n; } > static/data/post-migration.csv
 "$bin/migration_audit" > "$out/updated.csv"

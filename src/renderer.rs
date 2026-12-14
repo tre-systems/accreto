@@ -1093,7 +1093,7 @@ impl Renderer {
             if b.is_rogue || b.eccentricity >= 1.0 {
                 continue;
             }
-            let pos = b.display_position(sim.display_dt());
+            let pos = sim.display_position(b);
             let radius = pos.xz().length().max(0.1);
             let rp = radius as f32;
             let pang = pos.z.atan2(pos.x) as f32;
@@ -1204,7 +1204,7 @@ impl Renderer {
                 if b.total_mass_me() < 0.05 && !b.is_rogue {
                     continue;
                 }
-                let pos = b.display_position(sim.display_dt());
+                let pos = sim.display_position(b);
                 let r = pos.length().max(0.05);
                 let rh = hill_radius_au(r, b.total_mass_me(), host_mass) as f32;
                 let ref_r = b.visual_radius() as f32;
@@ -1513,7 +1513,7 @@ impl Renderer {
         let mut tail_slots_used = 0usize;
         for &idx in self.by_mass_scratch.iter().take(MAX_GPU_BODIES) {
             let b = &sim.bodies[idx];
-            let pos = b.display_position(sim.display_dt()).as_vec3();
+            let pos = sim.display_position(b).as_vec3();
             let total = b.total_mass_me().max(1e-9);
             let kind = b.classify();
             let rings = b.rings(sim.gas_fraction, sim.age_myr, host_mass);
@@ -1977,7 +1977,7 @@ impl Renderer {
                 }
 
                 // The cached elements only change on disk ticks. Evaluate the
-                // trail at the same fractional Verlet drift as the planet.
+                // trail at the same fractional step as the planet.
                 let dt = sim.display_dt();
                 let Some(orbit) = OrbitArc::new(sim.orbit_guide(b, dt)) else {
                     continue;
@@ -1985,7 +1985,7 @@ impl Renderer {
 
                 // Fine angular spacing keeps zoomed-in arcs round as their heads advance.
                 let segs = if is_sel { 384 } else { 192 };
-                let mut prev = b.display_position(dt).as_vec3();
+                let mut prev = sim.display_position(b).as_vec3();
                 for i in 1..=segs {
                     let frac = i as f32 / segs as f32;
                     let pt = orbit.trailing_point(frac * arc_span);
@@ -2002,7 +2002,7 @@ impl Renderer {
             && let Some(b) = sim.body_by_id(sel_id)
         {
             let (right, up, _) = camera.basis_vectors();
-            let center = b.display_position(sim.display_dt()).as_vec3();
+            let center = sim.display_position(b).as_vec3();
             let eye_dist = camera.eye_position().length() as f64;
             let free_zoom_scale = adaptive_zoom_scale(eye_dist);
             let star_vis_rad_f64 = sim.star_visual_radius_for_mode(eye_dist, visual.scale_mode);
