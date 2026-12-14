@@ -5037,6 +5037,8 @@ async function boot() {
     const stageOrbits = document.getElementById('stage-orbits');
     const stageGas = document.getElementById('stage-gas');
     const stageSnow = document.getElementById('stage-snow');
+    const stageLate = document.getElementById('stage-late');
+    const stageImpacts = document.getElementById('stage-impacts');
     const expandInspector = document.getElementById('insp-expand');
     const setInspectorExpanded = (expanded) => {
       expandInspector.setAttribute('aria-expanded', String(expanded));
@@ -5073,7 +5075,8 @@ async function boot() {
       document.getElementById('hz-mature').textContent = hzRange(tel.hz_inner_au, tel.hz_outer_au);
       document.getElementById('hz-current').textContent = hzRange(...tel.current_flux_au);
       const dotColor = EPOCH_COLORS[tel.epoch] || '#ffc97a';
-      const gasPct = `${Math.round(tel.gas_fraction * 100)}%`;
+      const gas = tel.gas_fraction * 100;
+      const gasPct = gas > 0 && gas < 0.1 ? '<0.1%' : `${gas.toFixed(gas > 0 && gas < 1 ? 1 : 0)}%`;
 
       if (panelCtrl.isOpen()) {
         pulseDot.style.background = dotColor;
@@ -5097,6 +5100,12 @@ async function boot() {
         }
         stageAge.textContent = formatAge(tel.age_myr);
         stageOrbits.textContent = `${tel.orbital_years.toFixed(1)} yr`;
+        const late = tel.post_gas_years != null;
+        stageLate.parentElement.hidden = stageImpacts.parentElement.hidden = !late;
+        if (late) {
+          stageLate.textContent = `${tel.post_gas_years.toFixed(1)} yr`;
+          stageImpacts.textContent = String(tel.post_gas_impacts);
+        }
         stageGas.textContent = gasPct;
         stageSnow.textContent = formatAuLabel(tel.snow_line_au);
       }

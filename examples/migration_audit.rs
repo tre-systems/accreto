@@ -10,6 +10,7 @@ fn measure(i: usize, age: f64, control: bool) {
     let mut cfg = discovery_system(seed, DISCOVERY_SCALE);
     cfg.migration_strength = [0.5, 1., 2.][i % 3];
     let mut sim = Simulation::new(cfg.clone());
+    sim.use_migration_reference();
     if control {
         sim.enable_tangential_control();
     }

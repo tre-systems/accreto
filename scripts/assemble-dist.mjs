@@ -132,6 +132,7 @@ const required = [
   'data/fogg-nelson.csv',
   'data/giants.csv',
   'data/migration.csv',
+  'data/post-migration.csv',
   '404.html',
   'robots.txt',
   'sitemap.xml',

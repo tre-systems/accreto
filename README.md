@@ -27,7 +27,7 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 - Press **D** or open **Discover** in the controls. Follow the largest planet, the one with the largest orbital shift or the highest volatile fraction. **Draw a new disk** starts a single-star system from the [Discovery population](https://accreto.tre.systems/physics#calibration). **Share Seed** preserves the draw.
 - In **Compare**, pin the current system. Choose a metallicity and select **Run to age** to compare two systems at the pinned age within one orbital step. **Repeat original** checks reproducibility. The pin lives in this tab until you clear it or reload. Manual encounters are excluded from replays.
 - Press **X** or select **Analysis** on the mass plot or in the controls. Compare planetary mass, eccentricity and remaining small solids on a shared distance scale. Select a point for its orbital range, or enable **All orbital ranges**. **Follow** opens the selected body in the orrery. **Esc** returns without changing the selection.
-- Select the epoch clock for the current stage, remaining gas, snow line and elapsed orbital time.
+- Select the epoch clock for the current stage, remaining gas, snow line and elapsed orbital time. Once gas torques end, it also shows orbital time and impacts since the cutoff.
 - The logarithmic speed slider runs from 0.00001× to 10×. In follow mode its upper limit adapts to the selected orbit to keep short periods readable. Releasing the planet restores the system speed.
 - Select a planet in the bottom lineup, scene or mass plot to follow it. The lineup smooths each semi-major axis and eases crowded planets apart. The inspector gives the current orbital elements, composition, growth history and display scale. Press Esc to release it.
 - Open **Nebula & Star** to edit initial conditions. **Apply (Same Seed)** rebuilds the system. **Cancel** discards pending changes. Shared links describe the applied starting conditions. They omit later flybys and other interventions.
@@ -36,7 +36,8 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 
 ### How to read the model
 
-- **Orbits and growth use two clocks.** Each 1,850-year disk update corresponds to 0.026 years of orbital motion. The engine aims for 36 velocity Verlet steps per innermost orbit and checks for encounters along each drift, independent of display refresh. At high speeds the 240-step frame budget can slow both clocks. The model cannot establish long-term orbital stability.
+- **Orbits and growth use two clocks.** Each 0.026 years of orbital motion spans 1,850 years of system age until the gas supply falls to 0.3%. After that, it spans 462.5 years. The engine targets 36 velocity Verlet steps per innermost orbit during formation and 64 at the start of the late phase. The 240-step frame budget can slow both clocks. The model cannot establish long-term orbital stability.
+- **Contact uses estimated physical radii at every display scale.** The engine shortens steps near stars and approaching bodies and tests for contact along each drift. With more than 24 bodies, ordinary seeds below 0.012 Earth masses interact with larger bodies but skip mutual gravity and collisions with one another.
 - **Solids come from a 128-bin radial disk.** Up to 141 sub-lunar seeds draw mass from nearby bins. Pebble capture, gas accretion, gap formation, migration, impacts and atmospheric escape use simplified prescriptions. The tens of thousands of visible GPU dust tracers carry no additional mass.
 - **The green band is a main-sequence reference.** A young planet in this band can still be hot. The temperature estimate includes disk and growth heating. **Light & heat** lets you try a hypothetical surface with adjustable albedo and a single atmospheric layer. It omits weather, oceans and internal heat.
 - **The pictures use illustrative scales.** Adaptive mode enlarges planets. True Scale uses physical radii in the system view. Close-ups can magnify bodies. Moons follow circular Kepler periods and simplified tidal drift between Roche and Hill boundaries. In 3D, moon distances are compressed and phase advances at 1/1,000 of the orbital clock rate.
@@ -104,7 +105,9 @@ The [independent sample](https://accreto.tre.systems/physics#audit) tests a fixe
 
 The [orbital analysis guide](https://accreto.tre.systems/physics#analysis) explains what the plots count. The native [Fogg–Nelson comparison](https://accreto.tre.systems/physics#fogg-nelson) prescribes one or two giant orbits through a synthetic disk drawn from [Scenario I](https://arxiv.org/pdf/0707.2674#page=5). It uses Accreto’s gravity, impacts and gas forces on the solids. The experiment compresses orbital time, holds the gas profile fixed apart from gaps and omits fresh accretion from the grid. It cannot reproduce the paper's orbital history.
 
-The [paired audit](https://accreto.tre.systems/physics#migration-audit) varies migration across 1,002 disks. Each run ends at 3,000 disk ticks (5.55 Myr). The six Hot Jupiter trials per condition run to 40 Myr. The optional `--control` flag adds tangential relaxation to the extra damping inside the cavity. The survey calibration and convergence tables in the article use this control. The browser only uses radial damping for that extra term.
+The [post-migration experiment](https://accreto.tre.systems/physics#post-migration) follows six Hot Jupiter seeds to 100 Myr of system age with the browser physics. Three controls vary one choice each through 40 Myr. They enlarge contact radii, keep the formation clock ratio or halve orbital steps. The CSV reports actual orbital years separately. The seed and trial identify the same system at successive ages.
+
+The [paired audit](https://accreto.tre.systems/physics#migration-audit), migration trials and prescribed sweeps use reference dynamics with a fixed clock ratio, softened gravity, synthetic stirring and enlarged contact radii unless specified. The audit varies migration across 1,002 disks for 3,000 disk ticks (5.55 Myr). The migration trials follow six Hot Jupiter seeds per condition to 40 Myr. The optional `--control` flag adds tangential relaxation to the extra damping inside the cavity. To reproduce the survey and convergence tables, append `--control` to those examples’ arguments to select this reference model. The browser uses radial damping for that extra term.
 
 Run from the repository root. The full sweep is compute intensive. For a quick check use `cargo run --release --example migration_audit -- 3 3000` or `cargo run --release --example fogg_nelson -- 114 64 48 1`.
 
@@ -112,6 +115,8 @@ Run from the repository root. The full sweep is compute intensive. For a quick c
 cargo build --release --examples
 out=$(mktemp -d)
 bin=target/release/examples
+"$bin/post_migration" > "$out/post-migration.csv"
+{ head -n 1 "$out/post-migration.csv"; tail -n +2 "$out/post-migration.csv" | LC_ALL=C sort -t, -k2,2n -k3,3 -k4,4n; } > static/data/post-migration.csv
 "$bin/migration_audit" > "$out/updated.csv"
 "$bin/migration_audit" --control > "$out/screen.csv"
 "$bin/migration_trials" > "$out/radial.csv"

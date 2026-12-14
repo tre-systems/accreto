@@ -164,36 +164,34 @@ fn check_state(sim: &Simulation) {
     }
 }
 
-fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
-    let wall_t0 = Instant::now();
-    let mut sim = Simulation::new(cfg.clone());
+fn benchmark_system(cfg: SimConfig) -> Simulation {
+    let mut sim = Simulation::new(cfg);
     if std::env::args().any(|a| a == "--control") {
+        sim.use_migration_reference();
         sim.enable_tangential_control();
     }
-    let mut post_gas_start_impacts: Option<u32> = None;
+    sim
+}
 
+fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
+    let wall_t0 = Instant::now();
+    let mut sim = benchmark_system(cfg.clone());
     let mut max_outward_tack = 0.0_f64;
     let mut min_giant_a_au = f64::INFINITY;
     let mut age_at_min_giant_a_myr = 0.0;
 
     check_state(&sim);
     let mut next_check = 1.;
-    let max_iters = 250_000_usize;
+    // A compact system can use the whole frame budget on a fraction of
+    // one late disk tick. Stop by age, independent of the number of frames.
     let mut steps_called = 0usize;
-    for _ in 0..max_iters {
-        if sim.age_myr + 1e-10 >= target_myr {
-            break;
-        }
+    while sim.age_myr + 1e-10 < target_myr {
         // Stop at the same physical substep for every playback speed.
         sim.step_until(0.05, speed_mult, target_myr);
         steps_called += 1;
         if sim.age_myr >= next_check {
             check_state(&sim);
             next_check += 1.;
-        }
-
-        if post_gas_start_impacts.is_none() && sim.gas_fraction < 0.05 {
-            post_gas_start_impacts = Some(sim.total_impacts);
         }
 
         for b in &sim.bodies {
@@ -269,9 +267,7 @@ fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
         .iter()
         .filter(|b| b.alive && b.total_mass_me() < 0.12)
         .count();
-    let post_gas_impacts = post_gas_start_impacts
-        .map(|s| sim.total_impacts.saturating_sub(s))
-        .unwrap_or(0);
+    let post_gas_impacts = sim.post_gas_impacts();
 
     RunSummary {
         scenario: cfg.scenario,
@@ -1125,10 +1121,7 @@ fn main() {
     println!("================================================================================");
     println!("EXPERIMENT 0: FORMATION-ONSET CHRONOLOGY (Zero pre-formed planets at t=0.00 Myr)");
     for &sc in scenarios {
-        let mut sim = Simulation::new(SimConfig::for_scenario(sc));
-        if std::env::args().any(|a| a == "--control") {
-            sim.enable_tangential_control();
-        }
+        let mut sim = benchmark_system(SimConfig::for_scenario(sc));
         let snap0 = sim.snapshot();
         let mut t_first_planet: Option<f64> = None;
         let mut t_first_inner_rocky: Option<f64> = None;
@@ -1513,7 +1506,7 @@ fn main() {
     println!("\n================================================================================");
     println!("EXPERIMENT 3: LATE EVOLUTION (2 -> 100 Myr) & SPEED INVARIANCE");
     {
-        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        let mut sim = benchmark_system(SimConfig::for_scenario(ScenarioId::SolarAnalog));
         let checkpoints = [2.0, 5.0, 10.0, 25.0, 50.0, 100.0];
         let mut next_cp = 0usize;
         let mut reference_energy = None;

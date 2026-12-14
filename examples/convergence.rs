@@ -8,6 +8,7 @@ fn measure(preset: ScenarioId, i: u64, disk: u8, orbit: u8) -> ([f64; 3], String
     let seed = cfg.seed;
     let mut sim = Simulation::with_steps(cfg, disk, orbit);
     if std::env::args().any(|a| a == "--control") {
+        sim.use_migration_reference();
         sim.enable_tangential_control();
     }
     // 9.25 Myr is exactly 5,000 default disk ticks. Compare integrated
@@ -28,7 +29,7 @@ fn measure(preset: ScenarioId, i: u64, disk: u8, orbit: u8) -> ([f64; 3], String
         snap.total_impacts as f64,
     ];
     let line = format!(
-        "{preset:?} seed={} orbit=2^-{orbit} disk={:.1} yr | bodies={:.2} Me | gas={:.3}% | planets={} giants={} impacts={} | ΔE/|E0|={:+.4e} |ΔL|/|L0|={:.4e} | max mass residual={:.3e} Me",
+        "{preset:?} seed={} orbit=2^-{orbit} initial disk step={:.1} yr | bodies={:.2} Me | gas={:.3}% | planets={} giants={} impacts={} | ΔE/|E0|={:+.4e} |ΔL|/|L0|={:.4e} | max mass residual={:.3e} Me",
         seed,
         1850. / (1 << disk) as f64,
         budget.bodies_me,

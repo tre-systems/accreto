@@ -2,6 +2,29 @@
 use super::*;
 
 impl Simulation {
+    /// Isolate collision cross-sections without changing the integration scheme.
+    pub fn use_enlarged_radii(&mut self) {
+        self.physical_contact = false;
+        self.refresh_collision_radii();
+    }
+
+    /// Continue at the formation clock ratio after disk torques switch off.
+    pub fn use_short_clock(&mut self) {
+        self.post_gas_factor = 1.;
+    }
+
+    /// Keep the published migration controls reproducible. These use the
+    /// fixed clock ratio, softened pairs, synthetic stirring and enlarged radii.
+    pub fn use_migration_reference(&mut self) {
+        self.reference_dynamics = true;
+        self.physical_contact = false;
+        self.post_gas_factor = 1.;
+        self.refresh_collision_radii();
+        self.compute_accelerations();
+        self.monitor = Monitor::default();
+        self.sample_budget();
+    }
+
     /// Native comparison only. Also relax the azimuthal speed towards a test
     /// particle's circular speed in the cavity, introducing an additional torque.
     pub fn enable_tangential_control(&mut self) {
@@ -26,6 +49,7 @@ impl Trial {
             cfg.migration_strength *= 0.25;
         }
         let mut sim = Simulation::with_refinement(cfg, u8::from(matches!(self, Self::HalfStep)));
+        sim.use_migration_reference();
         match self {
             Self::PhysicalContact => {
                 sim.physical_contact = true;
@@ -115,6 +139,7 @@ impl Sweep {
             migration_strength: 1.,
             ..SimConfig::default()
         });
+        sim.use_migration_reference();
         sim.disk.prepare_sweep();
         sim.physical_contact = self.physical_contact;
         let mut rng = StdRng::seed_from_u64(self.seed);

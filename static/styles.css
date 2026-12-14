@@ -2096,6 +2096,12 @@ kbd {
 .analysis-hz { padding-bottom: max(18px, env(safe-area-inset-bottom)); }
 #analysis-band { color: var(--emerald); }
 #analysis-stock { margin-left: auto; }
+@media (min-width: 960px) and (max-height: 655px) {
+  .analysis-page { padding-block: 10px; gap: 7px; }
+  .analysis-plot { flex-basis: 290px; }
+  .analysis-selection, .analysis-hz { padding-top: 7px; }
+  .analysis-hz { padding-bottom: 0; }
+}
 @media (max-width: 740px) {
   .analysis-page { gap: 10px; padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right)); }
   #analysis header, .analysis-legend, .analysis-hz, #analysis-elements { gap: 6px 12px; }

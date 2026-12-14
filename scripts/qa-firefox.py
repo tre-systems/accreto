@@ -250,10 +250,31 @@ def check(browser, base):
     assert not element("analysis").is_displayed()
     print("Analysis, linked selection, keyboard, speed restoration and layouts passed")
 
+    # A short disk lifetime exercises the transition in an ordinary browser run.
+    browser.get(base + "?scenario=solar-analog&seed=20260101&lt=1.5&view=analysis")
+    wait.until(lambda _: element("analysis").is_displayed())
+    assert "since gas cutoff" not in element("analysis-time").text
+    element("analysis-speed").send_keys(Keys.END)
+    wait.until(lambda _: "since gas cutoff" in element("analysis-time").text)
+    click("analysis-play")
+    viewport(320, 640)
+    assert js("return arguments[0].scrollWidth <= innerWidth", element("analysis"))
+    viewport(1200, 800)
+    late = element("analysis-time").text
+    click("analysis-back")
+    browser.find_element(By.CSS_SELECTOR, '[popovertarget="epoch-guide"]').click()
+    wait.until(lambda _: element("stage-late").is_displayed())
+    assert element("stage-late").text + " since gas cutoff" in late
+    assert int(element("stage-impacts").text) >= 0
+    assert element("stage-orbits").text.removesuffix(" yr") + " orbital yr" in late
+    assert not element("error-banner").is_displayed()
+    print("Post-gas clocks, collision count and mobile layout passed", late)
+
 
 if __name__ == "__main__":
     options = webdriver.FirefoxOptions()
     options.enable_bidi = True
+    options.set_preference("privacy.donottrackheader.enabled", True)
     with webdriver.Firefox(options=options) as driver:
         check(
             driver,

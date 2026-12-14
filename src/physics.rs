@@ -1,14 +1,14 @@
 //! Core f64 astrophysics engine for real-time solar system formation.
 //!
 //! Combines:
-//! 1. Right-handed (+Y prograde) symplectic Velocity Verlet N-body integration with stellar indirect
+//! 1. Right-handed (+Y prograde) Velocity Verlet N-body integration with stellar indirect
 //!    acceleration (-sum G m_j r_j / r_j^3), reduced mass (M_star + m_i), and adaptive inner-orbit substeps.
 //! 2. Coupled 128-bin conservative 1D Eulerian `DiskGrid` (Sigma_g Thomas viscous diffusion +
 //!    Owen-Clarke-Ercolano photoevaporation + Sigma_p Birnstiel/upwind pebble drift + Kanagawa gaps).
 //! 3. Conservative Ormel-Liu / Lambrechts-Johansen pebble accretion + hydrostatic envelopes ->
 //!    cooling-limited envelope contraction -> Tanigawa-Tanaka gap-limited runaway gas capture.
 //! 4. Parameterized asymmetric disk torques, cavity trapping and a compact-orbit spacing brake.
-//! 5. Hill-bounded Leinhardt & Stewart (2012) giant impacts (mergers + hit-and-run mantle stripping)
+//! 5. Physical-contact Leinhardt & Stewart (2012) giant impacts (mergers + hit-and-run mantle stripping)
 //!    and an approximate XUV envelope-loss model.
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -273,6 +273,16 @@ impl Body {
 
     pub fn total_mass_me(&self) -> f64 {
         self.solid_mass_me() + self.gas_me
+    }
+
+    // Minor bodies still interact with the stars and all larger bodies.
+    fn is_minor(&self) -> bool {
+        !self.is_rogue && self.total_mass_me() < 0.012
+    }
+
+    /// A bound semi-major axis is available at the last disk tick.
+    pub fn has_resolved_orbit(&self) -> bool {
+        self.resolved_orbit
     }
 
     /// Native planets in the orbit charts and population diagnostics.
@@ -883,6 +893,8 @@ pub struct SystemTelemetry {
     pub epoch_summary: &'static str,
     pub age_myr: f64,
     pub orbital_years: f64,
+    /// Orbital time integrated since the gas torque cutoff.
+    pub post_gas_years: Option<f64>,
     pub gas_fraction: f64,
     pub gas_mass_me: f64,
     pub pebble_mass_me: f64,
@@ -905,6 +917,7 @@ pub struct SystemTelemetry {
     pub sub_neptune_count: usize,
     pub rocky_planet_count: usize,
     pub total_impacts: u32,
+    pub post_gas_impacts: u32,
     pub giant_mergers: u32,
     pub hit_and_run_count: u32,
     pub ejected_count: u32,
@@ -925,8 +938,14 @@ pub struct SystemTelemetry {
     pub impacts: Vec<ImpactSnapshot>,
 }
 
-// A disk tick is 1,850 years of growth and 0.026 years of orbital motion.
-// Subdivide it according to the orbits at its start, never the display frame rate.
+// A tick always covers 0.026 years of motion at the default resolution.
+// After disk torques switch off, integrate more orbits per unit formation
+// age without speeding up the view or lengthening a gravitational step.
+const TORQUE_CUTOFF: f64 = 0.003;
+const POST_GAS_FACTOR: f64 = 4.;
+// Each nominal Verlet step can split into aligned powers of two. The frame
+// budget counts the individual steps, including those inside an encounter.
+const STEP_UNITS: usize = 4096;
 const TICK_SEC: f64 = 0.01;
 pub(crate) const ORBIT_YR_PER_SEC: f64 = 2.6;
 pub const MYR_PER_SEC: f64 = 0.185;
@@ -937,6 +956,16 @@ pub(crate) struct OrbitGuide {
     pub relative_pos: DVec3,
     pub relative_vel: DVec3,
     pub mu: f64,
+}
+
+/// Anchor the long gravity run to whole ticks. Accumulating millions of
+/// very short encounter steps otherwise shifts age-matched checkpoints.
+struct GasCutoff {
+    age_myr: f64,
+    orbital_years: f64,
+    impacts: u32,
+    ticks: u64,
+    bodies: usize,
 }
 
 pub struct Simulation {
@@ -951,6 +980,7 @@ pub struct Simulation {
     pub flyby_star: FlybyStar,
     pub age_myr: f64,
     pub orbital_years: f64,
+    cutoff: Option<GasCutoff>,
     pub gas_fraction: f64,
     pub snow_line: f64,
     pub hz_inner: f64,
@@ -969,7 +999,11 @@ pub struct Simulation {
     tick_sec: f64,
     orbital_factor: f64,
     orbit_rate: f64,
+    // Only native sensitivity experiments override the browser prescriptions.
     physical_contact: bool,
+    reference_dynamics: bool,
+    post_gas_factor: f64,
+    step_limit2: f64,
     damping_scale: f64,
     trap_scale: f64,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1290,6 +1324,7 @@ impl Simulation {
             flyby_star: FlybyStar::default(),
             age_myr: 0.0,
             orbital_years: 0.0,
+            cutoff: None,
             gas_fraction: 1.0,
             snow_line: r_snow,
             hz_inner: hz_in,
@@ -1308,7 +1343,10 @@ impl Simulation {
             tick_sec: TICK_SEC,
             orbital_factor: 1.,
             orbit_rate: ORBIT_YR_PER_SEC,
-            physical_contact: false,
+            physical_contact: true,
+            reference_dynamics: false,
+            post_gas_factor: POST_GAS_FACTOR,
+            step_limit2: f64::INFINITY,
             damping_scale: 1.,
             trap_scale: 1.,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1370,6 +1408,8 @@ impl Simulation {
         self.flyby_star = FlybyStar::default();
         self.age_myr = 0.0;
         self.orbital_years = 0.0;
+        self.cutoff = None;
+        self.step_limit2 = f64::INFINITY;
         self.gas_fraction = 1.0;
         self.total_impacts = 0;
         self.giant_mergers = 0;
@@ -1832,6 +1872,10 @@ impl Simulation {
 
         self.resonances.refresh(&self.bodies, m_star);
         self.compute_accelerations();
+        let before = self.step_limit2;
+        self.refresh_collision_radii();
+        self.prime_encounters();
+        self.step_limit2 = self.step_limit2.min(before);
         id
     }
 
@@ -1896,20 +1940,32 @@ impl Simulation {
     fn orbital_subdivisions(&self, m_star: f64) -> usize {
         // Even a low-mass seed can cross a planet's orbit. Resolve its motion
         // before it grows across the mutual-gravity mass threshold.
+        let late = self.cutoff.is_some() && !self.reference_dynamics;
         let mut r_min_active = 0.6_f64;
         for b in &self.bodies {
             if b.alive {
-                r_min_active = r_min_active.min(b.pos.length().max(self.disk.r_in));
+                let r = b.pos.length();
+                r_min_active = r_min_active.min(if late { r } else { r.max(self.disk.r_in) });
             }
         }
         let p_min_yr = (r_min_active.powi(3) / m_star.max(0.1)).sqrt();
-        let mut max_safe_dt_yr = (p_min_yr / 36.0).clamp(0.00022, 0.014);
-        // Target 40 steps per inner stellar orbit, subject to the timestep floor.
+        let mut max_safe_dt_yr = if late {
+            (p_min_yr / 64.).clamp(0.00006, 0.014)
+        } else {
+            (p_min_yr / 36.).clamp(0.00022, 0.014)
+        };
+        // Include the binary period, using the pericentre scale for the late run.
         if self.config.star_architecture.is_circumbinary() && self.stars.len() >= 2 {
             let d_bin = (self.stars[1].pos - self.stars[0].pos).length().max(0.04);
             let m_bin = (self.stars[0].mass_solar + self.stars[1].mass_solar).max(0.1);
             let p_bin_yr = (d_bin.powi(3) / m_bin).sqrt();
-            max_safe_dt_yr = max_safe_dt_yr.min((p_bin_yr / 40.0).clamp(0.00018, 0.010));
+            let dt_binary = if late {
+                let pericentre = self.config.binary_sep_au * (1. - self.config.binary_ecc);
+                ((pericentre.powi(3) / m_bin).sqrt() / 64.).clamp(0.00006, 0.010)
+            } else {
+                (p_bin_yr / 40.0).clamp(0.00018, 0.010)
+            };
+            max_safe_dt_yr = max_safe_dt_yr.min(dt_binary);
         }
 
         let base = (TICK_SEC * ORBIT_YR_PER_SEC / max_safe_dt_yr)
@@ -1917,6 +1973,82 @@ impl Simulation {
             .max(3.);
         let encounter = if self.close_pair { 2. } else { 1. };
         (base * self.orbital_factor * encounter).ceil() as usize
+    }
+
+    pub fn post_gas_impacts(&self) -> u32 {
+        self.cutoff
+            .as_ref()
+            .map_or(0, |start| self.total_impacts - start.impacts)
+    }
+
+    pub fn post_gas_years(&self) -> Option<f64> {
+        self.cutoff
+            .as_ref()
+            .map(|start| self.orbital_years - start.orbital_years)
+    }
+
+    fn age_rate(&self) -> f64 {
+        if self.cutoff.is_some() {
+            MYR_PER_SEC / self.post_gas_factor
+        } else {
+            MYR_PER_SEC
+        }
+    }
+
+    // The shorter of the crossing and gravitational timescales limits the
+    // drift. Work in squared code units and reuse the collision pair scan.
+    fn pair_step_limit2(&self, i: usize, j: usize, dist2: f64, contact: f64) -> f64 {
+        let dv = self.bodies[j].vel - self.bodies[i].vel;
+        let mu = self.bodies[i].total_mass_solar() + self.bodies[j].total_mass_solar();
+        let d2 = dist2.max(contact * contact);
+        (0.12 * 0.12) * d2 / dv.length_squared().max(mu / d2.sqrt())
+    }
+
+    fn set_step_limit(&mut self, limit2: f64) {
+        let resolution = self.orbital_factor * (TICK_SEC / self.tick_sec);
+        self.step_limit2 = limit2 / (resolution * resolution);
+    }
+
+    // Seeding and rogue injection have no previous drift for the new pairs.
+    fn prime_encounters(&mut self) {
+        if self.reference_dynamics {
+            return;
+        }
+        let mut limit2 = f64::INFINITY;
+        let n = self.bodies.len();
+        for (i, a) in self.bodies.iter().enumerate() {
+            for (j, b) in self.bodies.iter().enumerate().skip(i + 1) {
+                if n > 24 && a.is_minor() && b.is_minor() {
+                    continue;
+                }
+                let d2 = a.pos.distance_squared(b.pos);
+                if d2 < 0.25 {
+                    let contact = self.coll_rad_scratch[i] + self.coll_rad_scratch[j];
+                    limit2 = limit2.min(self.pair_step_limit2(i, j, d2, contact));
+                }
+            }
+        }
+        self.set_step_limit(limit2);
+    }
+
+    // Pick a block step from the actual state at the previous drift endpoint.
+    // Coarsen only on an aligned boundary, so repeated halving always lands
+    // exactly on the next disk tick, including after a pause or a slow frame.
+    fn step_units(&self) -> usize {
+        if self.step_limit2.is_infinite() && self.parts_left.is_multiple_of(STEP_UNITS) {
+            return STEP_UNITS;
+        }
+        let base = self.tick_sec
+            * self.orbit_rate
+            * CODE_TIME_PER_YEAR
+            * (STEP_UNITS as f64 / self.tick_parts as f64);
+        let mut dt2 = base * base;
+        let mut units = STEP_UNITS;
+        while units > 1 && (dt2 > self.step_limit2 || !self.parts_left.is_multiple_of(units)) {
+            units /= 2;
+            dt2 *= 0.25;
+        }
+        units
     }
 
     /// Fractional Verlet drift for drawing and picking between physical updates.
@@ -2015,21 +2147,40 @@ impl Simulation {
 
         let m_star = self.host_mass_solar();
         let requested = dt_real * speed_mult;
+        let start_age = self.age_myr;
+        let start_fraction = self.pending_sec * self.age_rate();
         self.pending_sec += requested;
         let mut substeps = 0_usize;
         // Bound work on compact systems. Slow both clocks together under load.
         while self.pending_sec > 1e-12 && substeps < 240 && self.age_myr + 1e-10 < stop_myr {
             if self.parts_left == 0 {
-                self.tick_parts = self.orbital_subdivisions(m_star);
+                if self.tick_parts == 0 {
+                    self.prime_encounters();
+                }
+                // Avoid modulating the late Verlet step with orbital phase.
+                // Rebase on a change of membership. Close encounters and
+                // inward excursions still get immediate block refinement.
+                let rebase = match &mut self.cutoff {
+                    Some(start) if !self.reference_dynamics => {
+                        let changed = start.ticks == 0 || start.bodies != self.bodies.len();
+                        start.bodies = self.bodies.len();
+                        changed
+                    }
+                    _ => true,
+                };
+                if rebase {
+                    self.tick_parts = self.orbital_subdivisions(m_star) * STEP_UNITS;
+                }
                 self.close_pair = false;
                 self.parts_left = self.tick_parts;
             }
-            let h = self.tick_sec / self.tick_parts as f64;
+            let units = self.step_units();
+            let h = self.tick_sec * units as f64 / self.tick_parts as f64;
             if self.pending_sec + 1e-12 < h {
                 break;
             }
             self.pending_sec -= h;
-            self.parts_left -= 1;
+            self.parts_left -= units;
             self.advance_orbit(h, m_star);
             substeps += 1;
         }
@@ -2039,7 +2190,10 @@ impl Simulation {
             requested
         };
         let orb_years_total = accepted * self.orbit_rate;
-        let myr_total = accepted * MYR_PER_SEC;
+        // A frame can straddle dispersal. Include fractional motion once on
+        // each side of the transition, at the rate that actually applied.
+        let myr_total =
+            self.age_myr - start_age + self.pending_sec * self.age_rate() - start_fraction;
 
         // Hybrid perceptual-dynamical FX aging & Keplerian co-orbiting advection of impact plumes!
         // At 0.30x slow-motion, impacts unfold gracefully over ~5.5-7s and stay locked to their orbit!
@@ -2085,12 +2239,23 @@ impl Simulation {
 
     fn advance_orbit(&mut self, h: f64, m_star: f64) {
         let dt_orb_code = h * self.orbit_rate * CODE_TIME_PER_YEAR;
-        let dt_myr_sub = h * MYR_PER_SEC;
-        self.age_myr += dt_myr_sub;
-        self.orbital_years += h * self.orbit_rate;
+        let age_rate = self.age_rate();
+        let dt_myr_sub = h * age_rate;
+        if let Some(start) = &mut self.cutoff
+            && !self.reference_dynamics
+        {
+            let fraction = 1. - self.parts_left as f64 / self.tick_parts as f64;
+            let elapsed = (start.ticks as f64 + fraction) * self.tick_sec;
+            self.age_myr = start.age_myr + elapsed * age_rate;
+            self.orbital_years = start.orbital_years + elapsed * self.orbit_rate;
+            start.ticks += u64::from(self.parts_left == 0);
+        } else {
+            self.age_myr += dt_myr_sub;
+            self.orbital_years += h * self.orbit_rate;
+        }
         let mut mass_changed = false;
         if self.parts_left == 0 {
-            let dt_disk = self.tick_sec * MYR_PER_SEC;
+            let dt_disk = self.tick_sec * age_rate;
             self.sync_disk_perturbers();
             let host_lum = self.host_effective_luminosity();
             let before = self.disk.total_gas_mass_me + self.disk.total_pebble_mass_me;
@@ -2123,16 +2288,16 @@ impl Simulation {
                 self.refresh_collision_radii();
             }
 
-            // Post-gas Chambers-Wetherill / Gladman secular Hill-instability stirring
-            if self.gas_fraction < 0.12 {
+            // Synthetic velocity rotations belong only to the reference experiment.
+            if self.reference_dynamics && self.gas_fraction < 0.12 {
                 self.apply_post_gas_secular_stirring(dt_disk);
             }
         }
 
-        // 1. Exact Symplectic Velocity Verlet kick-drift-kick + emergent disk damping & migration
+        // 1. Velocity Verlet kick-drift-kick, then disk damping and migration.
         self.verlet_substep(dt_orb_code, dt_myr_sub);
 
-        // 2. Hill-bounded Leinhardt-Stewart collisions, hit-and-run stripping & escapes
+        // 2. Physical-contact Leinhardt-Stewart collisions, hit-and-run stripping & escapes
         let collided = self.resolve_collisions_and_escapes(dt_orb_code);
 
         // Refresh gravitational accelerations immediately after any merger or significant mass change
@@ -2156,6 +2321,17 @@ impl Simulation {
                 .advance(&self.bodies, m_star, h * self.orbit_rate);
             return;
         }
+        // Count from the completed cutoff tick. A collision on that tick
+        // belongs to the formation interval that just ended.
+        if self.gas_fraction <= TORQUE_CUTOFF && self.cutoff.is_none() {
+            self.cutoff = Some(GasCutoff {
+                age_myr: self.age_myr,
+                orbital_years: self.orbital_years,
+                impacts: self.total_impacts,
+                ticks: 0,
+                bodies: 0,
+            });
+        }
         // Update cached orbital elements, provenance bounds
         for b in &mut self.bodies {
             let el = compute_orbital_elements(b.pos, b.vel, m_star, b.total_mass_solar());
@@ -2169,7 +2345,7 @@ impl Simulation {
             b.evolve_moons(
                 m_star,
                 self.gas_fraction,
-                self.tick_sec * MYR_PER_SEC,
+                self.tick_sec * age_rate,
                 self.tick_sec * self.orbit_rate,
             );
             b.sample_history(self.age_myr, self.snow_line);
@@ -2348,6 +2524,9 @@ impl Simulation {
             }
         }
 
+        // Planetary surfaces can be smaller than the stellar softening
+        // length. Preserve mutual focusing down to contact.
+        let eps2 = self.pair_softening2();
         // 5. Pairwise mutual planetary gravity:
         // For N <= 24 (conservation tests / mature systems): exact all-pairs.
         // For N > 24 (139-body early disk): partition gravitating embryos/planets (>= 0.012 M_earth or rogue)
@@ -2374,7 +2553,7 @@ impl Simulation {
         } else {
             self.grav_indices_scratch.clear();
             for (idx, b) in self.bodies.iter().enumerate() {
-                if b.alive && (b.is_rogue || b.total_mass_me() >= 0.012) {
+                if b.alive && !b.is_minor() {
                     self.grav_indices_scratch.push(idx);
                 }
             }
@@ -2396,10 +2575,7 @@ impl Simulation {
             }
             // 5b. Exact planetary sculpting pull onto every minor belt planetesimal
             for j in 0..n {
-                if !self.bodies[j].alive
-                    || self.bodies[j].is_rogue
-                    || self.bodies[j].total_mass_me() >= 0.012
-                {
+                if !self.bodies[j].alive || !self.bodies[j].is_minor() {
                     continue;
                 }
                 let pj = self.bodies[j].pos;
@@ -2416,6 +2592,10 @@ impl Simulation {
                 self.bodies[j].acc += acc_j;
             }
         }
+    }
+
+    fn pair_softening2(&self) -> f64 {
+        if self.reference_dynamics { 1e-8 } else { 1e-16 }
     }
 
     /// Compute total system mechanical energy and angular momentum vector (in solar/AU/code units)
@@ -2482,8 +2662,14 @@ impl Simulation {
                 if !self.bodies[j].alive {
                     continue;
                 }
+                // Omit the same minor pairs as the force calculation.
+                if n > 24 && self.bodies[i].is_minor() && self.bodies[j].is_minor() {
+                    continue;
+                }
                 let mj = self.bodies[j].total_mass_solar();
-                let d = ((self.bodies[j].pos - self.bodies[i].pos).length_squared() + eps2).sqrt();
+                let d = ((self.bodies[j].pos - self.bodies[i].pos).length_squared()
+                    + self.pair_softening2())
+                .sqrt();
                 pe -= mi * mj / d;
             }
         }
@@ -2567,7 +2753,7 @@ impl Simulation {
             }
         }
 
-        if self.gas_fraction > 0.003 {
+        if self.gas_fraction > TORQUE_CUTOFF {
             self.apply_emergent_disk_torques(dt_orb, dt_myr);
         }
     }
@@ -2777,8 +2963,7 @@ impl Simulation {
         }
     }
 
-    /// Energy-neutral, angular-momentum-conserving post-gas secular Hill-instability stirring
-    /// (Chambers et al. 1996 / Gladman 1993). Excludes compact inner chains.
+    /// Reference stirring preserves individual speeds, but changes angular momentum.
     fn apply_post_gas_secular_stirring(&mut self, dt_myr: f64) {
         if dt_myr <= 0.0 {
             return;
@@ -3203,7 +3388,7 @@ impl Simulation {
         }
     }
 
-    /// Precompute Hill-bounded physical & collision radii ONCE per frame (updated in-place on merger!).
+    /// Refresh the contact surfaces after growth, at tick boundaries and on merger.
     fn refresh_collision_radii(&mut self) {
         let m_star = self.host_mass_solar();
         let (expansion, hill_cap) = self.contact_limits();
@@ -3252,7 +3437,7 @@ impl Simulation {
         (t <= 1.).then(|| start + t * drift)
     }
 
-    /// Starfall/escape cleanup + Hill-bounded Leinhardt & Stewart (2012) collisions
+    /// Starfall/escape cleanup + physical-contact Leinhardt & Stewart (2012) collisions
     /// (momentum-conserving mergers + hit-and-run grazing mantle stripping).
     fn resolve_collisions_and_escapes(&mut self, dt_orb: f64) -> bool {
         let m_tot_stars = self.total_bound_star_mass();
@@ -3264,6 +3449,8 @@ impl Simulation {
         let r_escape = (self.disk.r_out * 2.1).max(max_star_r * 2.5).max(75.0);
         let n = self.bodies.len();
         let mut any_changed = false;
+        let mut limit2 = f64::INFINITY;
+        let refine = !self.reference_dynamics;
 
         // 1. Starfall onto ANY bound star & hyperbolic ejections (exiting rogues leave cleanly!)
         for b in &mut self.bodies {
@@ -3274,7 +3461,13 @@ impl Simulation {
             for s in &self.stars {
                 // Physical ~3 R_star Roche tidal disruption radius (preserves close-in Hot Jupiters & TRAPPIST-1b!)
                 let r_eat = (0.014 * s.mass_solar.powf(0.45)).clamp(0.008, 0.022);
-                if (b.pos - s.pos).length_squared() < r_eat * r_eat {
+                let d2 = (b.pos - s.pos).length_squared();
+                // A scattered body can plunge far inside the disk edge within
+                // one tick. Resolve motion about the actual star even there.
+                if refine && d2 < 0.25 {
+                    limit2 = limit2.min(0.04 * d2 * d2.sqrt() / s.mass_solar);
+                }
+                if d2 < r_eat * r_eat {
                     hit_star = true;
                     break;
                 }
@@ -3315,9 +3508,7 @@ impl Simulation {
             if !self.bodies[i].alive {
                 continue;
             }
-            let i_minor = skip_minor_pairs
-                && !self.bodies[i].is_rogue
-                && self.bodies[i].total_mass_me() < 0.012;
+            let i_minor = skip_minor_pairs && self.bodies[i].is_minor();
             let ri_coll = self.coll_rad_scratch[i];
             let Some(di) = self.drift_scratch[i] else {
                 continue;
@@ -3337,9 +3528,11 @@ impl Simulation {
                 let diff = self.bodies[j].pos - self.bodies[i].pos;
                 let dist2 = diff.length_squared();
                 let sum_r = ri_coll + self.coll_rad_scratch[j];
-                // Reuse the pair scan to refine the next disk interval near
-                // an approaching encounter. Never stretch either clock.
-                if dist2 < 16. * sum_r * sum_r
+                if refine {
+                    if dist2 < 0.25 {
+                        limit2 = limit2.min(self.pair_step_limit2(i, j, dist2, sum_r));
+                    }
+                } else if dist2 < 16. * sum_r * sum_r
                     && diff.dot(self.bodies[j].vel - self.bodies[i].vel) < 0.
                 {
                     self.close_pair = true;
@@ -3366,6 +3559,7 @@ impl Simulation {
             }
         }
 
+        self.set_step_limit(limit2);
         any_changed
     }
 
@@ -3380,7 +3574,7 @@ impl Simulation {
         let speed = (v * v + escape * escape * (1. - radius / r)).sqrt();
         let h = rel_pos.cross(rel_vel).length();
         let b = h / (radius * speed).max(1e-30);
-        let sampled = b > 1.;
+        let sampled = b > 1. + 1e-12;
         Contact {
             v_imp: speed,
             v_esc: escape,
@@ -3388,7 +3582,7 @@ impl Simulation {
             b_param: if sampled {
                 (h / (r * v).max(1e-30)).min(1.)
             } else {
-                b
+                b.min(1.)
             },
         }
     }
@@ -4419,6 +4613,7 @@ impl Simulation {
             epoch_summary: epoch.summary(),
             age_myr: self.age_myr,
             orbital_years: self.orbital_years,
+            post_gas_years: self.post_gas_years(),
             gas_fraction: self.gas_fraction,
             gas_mass_me: self.disk.total_gas_mass_me,
             pebble_mass_me: self.disk.total_pebble_mass_me,
@@ -4446,6 +4641,7 @@ impl Simulation {
             sub_neptune_count,
             rocky_planet_count,
             total_impacts: self.total_impacts,
+            post_gas_impacts: self.post_gas_impacts(),
             giant_mergers: self.giant_mergers,
             hit_and_run_count: self.hit_and_run_count,
             ejected_count: self.ejected_count,
@@ -5038,6 +5234,206 @@ mod tests {
         assert!(entry(-end, drift, 1.).is_none());
         assert!(entry(DVec3::X * 0.9, DVec3::X * 0.2, 1.).is_none());
         assert!(entry(DVec3::ZERO, DVec3::ZERO, 1.).is_none());
+    }
+
+    #[test]
+    fn post_migration_controls_isolate_contact_size_and_clock_rate() {
+        for k in 0..6 {
+            let mut config = SimConfig::for_scenario(ScenarioId::HotJupiter);
+            config.seed += k * 7919;
+            let mut sim = Simulation::new(config);
+            sim.prime_encounters();
+            // Initially all seeds belong to the minor population.
+            assert!(sim.step_limit2.is_infinite());
+            assert_eq!(sim.coll_rad_scratch, sim.phys_rad_scratch);
+            let softening = sim.pair_softening2();
+            sim.use_enlarged_radii();
+            assert!(
+                sim.coll_rad_scratch
+                    .iter()
+                    .zip(&sim.phys_rad_scratch)
+                    .any(|(a, b)| a > b)
+            );
+            assert_eq!(sim.pair_softening2(), softening);
+            assert_eq!(sim.post_gas_factor, POST_GAS_FACTOR);
+            assert!(!sim.reference_dynamics);
+
+            let mut short = Simulation::new(sim.config.clone());
+            short.use_short_clock();
+            assert_eq!(short.post_gas_factor, 1.);
+            assert_eq!(short.pair_softening2(), softening);
+            assert_eq!(short.coll_rad_scratch, sim.phys_rad_scratch);
+            assert!(!short.reference_dynamics);
+        }
+    }
+
+    #[test]
+    fn physical_contacts_resolve_focusing_and_grazing_misses() {
+        // Hyperbolic relative orbit with a known pericentre q. Far from
+        // the host, the stellar tide is negligible on this short passage.
+        for level in [0, 1] {
+            for q_over_r in [0.95, 1.05] {
+                let mut sim = Simulation::with_steps(SimConfig::default(), 0, level);
+                sim.bodies.truncate(2);
+                sim.gas_fraction = 0.;
+                for body in &mut sim.bodies {
+                    body.iron_me = 0.3;
+                    body.silicate_me = 0.7;
+                    body.water_me = 0.;
+                    body.gas_me = 0.;
+                }
+                sim.refresh_collision_radii();
+                assert_eq!(sim.coll_rad_scratch, sim.phys_rad_scratch);
+                let radius = sim.phys_rad_scratch.iter().sum::<f64>();
+                let mu = 2. * EARTH_MASS_IN_SOLAR;
+                let q = radius * q_over_r;
+                let start = 50. * radius;
+                let infinity2 = mu / radius;
+                let h = q * (infinity2 + 2. * mu / q).sqrt();
+                let vt = h / start;
+                let vr = (infinity2 + 2. * mu / start - vt * vt).sqrt();
+                // A straight line from the starting point misses in BOTH cases.
+                assert!(h / (infinity2 + 2. * mu / start).sqrt() > radius);
+                for (body, sign) in sim.bodies.iter_mut().zip([-0.5, 0.5]) {
+                    body.pos = DVec3::X * (30. + sign * start);
+                    body.vel = DVec3::new(-vr * sign, 0., vt * sign - (1_f64 / 30.).sqrt());
+                }
+                sim.compute_accelerations();
+                sim.tick_parts = sim.orbital_subdivisions(1.) * STEP_UNITS;
+                sim.parts_left = sim.tick_parts;
+                sim.prime_encounters();
+                let mut closest = start;
+                for _ in 0..2000 {
+                    let units = sim.step_units();
+                    let dt = sim.tick_sec * sim.orbit_rate * CODE_TIME_PER_YEAR * units as f64
+                        / sim.tick_parts as f64;
+                    sim.parts_left -= units;
+                    sim.verlet_substep(dt, 0.);
+                    if sim.resolve_collisions_and_escapes(dt) {
+                        break;
+                    }
+                    let dist = sim.bodies[0].pos.distance(sim.bodies[1].pos);
+                    closest = closest.min(dist);
+                    if dist >= start {
+                        break;
+                    }
+                    assert_ne!(sim.parts_left, 0);
+                }
+                if q_over_r < 1. {
+                    assert_eq!(sim.total_impacts, 1);
+                    let track = sim.formation_track(sim.bodies[0].id).unwrap();
+                    let hit = track
+                        .points
+                        .iter()
+                        .find_map(|p| p.encounter.as_ref())
+                        .unwrap();
+                    assert!(!hit.sampled);
+                    let expected = (1. + infinity2 * radius / (2. * mu)).sqrt();
+                    assert!((hit.speed_ratio / expected - 1.).abs() < 0.025, "{hit:?}");
+                } else {
+                    assert_eq!(sim.total_impacts, 0);
+                    assert!((closest / q - 1.).abs() < 0.01);
+                    let dv = sim.bodies[1].vel - sim.bodies[0].vel;
+                    let sep = sim.bodies[1].pos - sim.bodies[0].pos;
+                    assert!(sep.dot(dv) > 0.);
+                    assert!(
+                        ((dv.length_squared() - 2. * mu / sep.length()) / infinity2 - 1.).abs()
+                            < 0.005
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_steps_rejoin_the_tick_when_the_last_pair_disappears() {
+        let mut sim = Simulation::new(Default::default());
+        sim.tick_parts = 3 * STEP_UNITS;
+        sim.parts_left = STEP_UNITS - 1;
+        sim.step_limit2 = f64::INFINITY;
+        while sim.parts_left > 0 {
+            let units = sim.step_units();
+            assert!(units <= sim.parts_left && sim.parts_left.is_multiple_of(units));
+            sim.parts_left -= units;
+        }
+    }
+
+    #[test]
+    fn gas_free_compact_pair_conserves_angular_momentum_across_ten_thousand_orbits() {
+        let mut sim = Simulation::new(SimConfig::default());
+        sim.bodies.truncate(2);
+        sim.disk.total_gas_mass_me = 0.;
+        sim.disk.sigma_g.fill(0.);
+        sim.disk.sigma_g_eff.fill(0.);
+        sim.gas_fraction = 0.;
+        let star = sim.host_mass_solar();
+        for (body, r) in sim.bodies.iter_mut().zip([0.08_f64, 0.0876]) {
+            body.iron_me = 0.3;
+            body.silicate_me = 0.7;
+            body.water_me = 0.;
+            body.gas_me = 0.;
+            body.pos = DVec3::X * r;
+            body.vel = -DVec3::Z * ((star + body.total_mass_solar()) / r).sqrt();
+        }
+        sim.compute_accelerations();
+        sim.refresh_collision_radii();
+        let (e0, l0) = sim.total_energy_and_ang_mom();
+        let duration = 10_000. * (0.08_f64.powi(3) / star).sqrt();
+        let mut worst = 0_f64;
+        while sim.orbital_years < duration {
+            sim.step(0.05, 2.);
+            let (energy, angular) = sim.total_energy_and_ang_mom();
+            worst = worst.max((energy / e0 - 1.).abs());
+            assert!((angular - l0).length() / l0.length() < 1e-10);
+        }
+        assert_eq!(sim.total_impacts, 0);
+        assert_eq!(sim.bodies.len(), 2);
+        assert!(
+            worst < 1e-4,
+            "maximum sampled relative energy error {worst}"
+        );
+        let elapsed = sim.post_gas_years().unwrap();
+        let expected =
+            TICK_SEC * MYR_PER_SEC + elapsed / ORBIT_YR_PER_SEC * MYR_PER_SEC / POST_GAS_FACTOR;
+        assert!((sim.age_myr - expected).abs() < 1e-12);
+    }
+
+    #[test]
+    fn dispersal_keeps_orbit_speed_and_matches_age_across_frame_splits() {
+        let cleared = || {
+            let mut sim = Simulation::new(Default::default());
+            sim.bodies.truncate(1);
+            sim.bodies[0].pos = DVec3::X;
+            sim.bodies[0].vel = -DVec3::Z;
+            sim.total_impacts = 4;
+            sim.disk.total_gas_mass_me = 0.;
+            sim.disk.sigma_g.fill(0.);
+            sim.disk.sigma_g_eff.fill(0.);
+            sim.compute_accelerations();
+            sim
+        };
+        let mut whole = cleared();
+        let mut split = cleared();
+        let (motion, age) = whole.step(0.05, 1.);
+        let mut total = 0.;
+        for _ in 0..50 {
+            total += split.step(0.001, 1.).1;
+        }
+        let expected = (0.01 + 0.04 / POST_GAS_FACTOR) * MYR_PER_SEC;
+        assert!((age - expected).abs() < 1e-12 && (total - expected).abs() < 1e-12);
+        assert!((motion / CODE_TIME_PER_YEAR - 0.05 * ORBIT_YR_PER_SEC).abs() < 1e-12);
+        assert!((whole.post_gas_years().unwrap() - 0.04 * ORBIT_YR_PER_SEC).abs() < 1e-12);
+        assert_eq!(whole.age_myr, split.age_myr);
+        assert_eq!(whole.bodies[0].pos, split.bodies[0].pos);
+        assert_eq!(whole.bodies[0].vel, split.bodies[0].vel);
+        assert_eq!(whole.post_gas_years(), split.post_gas_years());
+        assert_eq!(split.post_gas_impacts(), 0);
+        split.total_impacts += 1;
+        assert_eq!(split.snapshot().post_gas_impacts, 1);
+        split.reset(Default::default());
+        assert_eq!(split.post_gas_years(), None);
+        assert_eq!(split.post_gas_impacts(), 0);
+        assert_eq!(split.age_rate(), MYR_PER_SEC);
     }
 
     #[test]

@@ -45,3 +45,56 @@ test('published counts match the same 1,002 disks at each torque setting', () =>
     assert.ok(article.includes('<tr><td>' + rate + '×</td><td>' + counts.join('</td><td>') + '</td></tr>'));
   }
 });
+
+test('post-migration totals and integrated times match the six paired systems', () => {
+  const [header, ...lines] = readFileSync('static/data/post-migration.csv', 'utf8').trim().split('\n');
+  const keys = header.split(',');
+  const article = readFileSync('static/physics.html', 'utf8');
+  const rows = lines.map(line => {
+    const values = line.split(',');
+    assert.equal(values.length, keys.length);
+    const row = Object.fromEntries(keys.map((key, i) => [key,
+      key === 'trial' || key === 'scenario' ? values[i] : Number(values[i])]));
+    assert.equal(row.scenario, 'hot-jupiter');
+    assert.ok(Math.abs(row.age_myr - row.target_myr) < .001);
+    assert.ok(row.max_residual_me < 1e-6);
+    assert.ok(row.post_gas_impacts <= row.impacts && row.giant_mergers <= row.impacts);
+    assert.ok(row.post_gas_yr >= 0 && row.post_gas_yr <= row.orbital_yr);
+    return row;
+  });
+  assert.equal(rows.length, 54);
+  const systems = (trial, age) => {
+    const group = rows.filter(r => r.trial === trial && r.target_myr === age).sort((a, b) => a.seed - b.seed);
+    assert.equal(group.length, 6);
+    group.forEach((r, i) => assert.equal(r.seed, 20260303 + 7919 * i));
+    return group;
+  };
+  const labels = { physical: 'Physical radii', expanded: 'Enlarged radii', short: 'Shorter clock', 'half-step': 'Half orbital step' };
+  for (const [trial, label] of Object.entries(labels)) {
+    const early = systems(trial, 10);
+    const group = systems(trial, 40);
+    group.forEach((r, i) => {
+      assert.ok(r.post_gas_yr > 0 && r.gas_fraction <= .003);
+      assert.ok(r.impacts >= early[i].impacts);
+    });
+    const counts = ['impacts', 'post_gas_impacts', 'giant_mergers'].map(k => group.reduce((n, r) => n + r[k], 0));
+    counts.push(group.filter(r => r.giants >= 2).length + '/6');
+    assert.ok(article.includes('<tr><td>' + label + '</td><td>' + counts.join('</td><td>') + '</td></tr>'));
+  }
+  const before = systems('short', 10);
+  const short = systems('short', 40);
+  const expanded = systems('expanded', 40);
+  const full = systems('physical', 100);
+  systems('physical', 10).forEach((r, i) => {
+    assert.equal(r.post_gas_yr, 0);
+    assert.deepEqual({ ...r, trial: 'short' }, before[i]);
+  });
+  systems('physical', 40).forEach((r, i) => {
+    assert.ok(Math.abs(r.post_gas_yr - 4 * short[i].post_gas_yr) < .0001);
+    assert.ok(r.impacts < expanded[i].impacts);
+    assert.equal(Math.round(full[i].post_gas_yr - r.post_gas_yr), 3373);
+    for (const key of ['impacts', 'post_gas_impacts', 'starfalls', 'ejections', 'giants']) {
+      assert.equal(full[i][key], r[key]);
+    }
+  });
+});
