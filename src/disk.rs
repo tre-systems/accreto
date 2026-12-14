@@ -290,6 +290,35 @@ impl DiskGrid {
         grid
     }
 
+    /// Static gas background for the native Scenario I migration experiment.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn prepare_sweep(&mut self) {
+        use crate::units::EARTH_MASSES_PER_JUPITER;
+        self.ice.fill(0.);
+        self.vapor.fill(0.);
+        self.sigma_p.fill(0.);
+        self.total_pebble_mass_me = 0.;
+        self.initial_pebble_mass_me = 0.;
+        let mut total = 0.;
+        for i in 0..GRID_BINS {
+            self.sigma_g[i] = if self.r[i] <= 33. {
+                self.r[i].powf(-1.5)
+            } else {
+                0.
+            };
+            total += self.area[i] * self.sigma_g[i];
+        }
+        self.total_gas_mass_me = 30. * EARTH_MASSES_PER_JUPITER;
+        for s in &mut self.sigma_g {
+            *s *= self.total_gas_mass_me / total;
+        }
+        self.sigma_g_eff = self.sigma_g;
+        let removed = self.withdraw_gas(5., 2., 0.4 * EARTH_MASSES_PER_JUPITER);
+        assert!((removed / EARTH_MASSES_PER_JUPITER - 0.4).abs() < 1e-10);
+        self.initial_gas_mass_me = self.total_gas_mass_me;
+        self.update_thermodynamics_with_lum(1., effective_luminosity(1., 0.1, 1.), 1.);
+    }
+
     pub fn gas_fraction(&self) -> f64 {
         if self.initial_gas_mass_me <= 1e-9 {
             return 0.0;

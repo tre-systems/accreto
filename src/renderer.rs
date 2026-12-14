@@ -1028,7 +1028,7 @@ impl Renderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        swapchain_view: &wgpu::TextureView,
+        swapchain_view: Option<&wgpu::TextureView>,
         sim: &mut Simulation,
         camera: &Camera,
         visual: &VisualSettings,
@@ -1317,6 +1317,32 @@ impl Renderer {
             queue.write_buffer(&self.compute_uniform_buf, 0, bytemuck::bytes_of(&compute_u));
             self.compute_dirty = false;
         }
+
+        // Keep dust motion in sync even while Analysis covers the scene.
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Accreto Frame Encoder"),
+        });
+
+        // (1) Single fused-substep Compute Pass (2D workgroup dispatch per WebGPU limits)
+        if !paused || burst_count != 0 {
+            let max_wg_x = device.limits().max_compute_workgroups_per_dimension;
+            let total_groups = self.particle_count.div_ceil(WORKGROUP_SIZE);
+            let groups_x = total_groups.min(max_wg_x);
+            let groups_y = total_groups.div_ceil(groups_x);
+
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("Disk Particle Fused Compute Pass"),
+                timestamp_writes: None,
+            });
+            cpass.set_pipeline(&self.compute_pipeline);
+            cpass.set_bind_group(0, &self.compute_bg, &[]);
+            cpass.dispatch_workgroups(groups_x, groups_y, 1);
+        }
+
+        let Some(swapchain_view) = swapchain_view else {
+            queue.submit(Some(encoder.finish()));
+            return;
+        };
 
         // 2. Scene uniforms (including up to 3 light-casting stars for true multi-star planet & ring shading!)
         let (right, up, forward) = camera.basis_vectors();
@@ -1698,27 +1724,6 @@ impl Renderer {
                 0,
                 bytemuck::cast_slice(&self.overlay_segments[..overlay_count]),
             );
-        }
-
-        // 5. Encode GPU commands
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Accreto Frame Encoder"),
-        });
-
-        // (1) Single fused-substep Compute Pass (2D workgroup dispatch per WebGPU limits)
-        if !paused || burst_count != 0 {
-            let max_wg_x = device.limits().max_compute_workgroups_per_dimension;
-            let total_groups = self.particle_count.div_ceil(WORKGROUP_SIZE);
-            let groups_x = total_groups.min(max_wg_x);
-            let groups_y = total_groups.div_ceil(groups_x);
-
-            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("Disk Particle Fused Compute Pass"),
-                timestamp_writes: None,
-            });
-            cpass.set_pipeline(&self.compute_pipeline);
-            cpass.set_bind_group(0, &self.compute_bg, &[]);
-            cpass.dispatch_workgroups(groups_x, groups_y, 1);
         }
 
         // (2) Half-Res Volumetric Nebula Pass (~4x fewer raymarched pixels!)

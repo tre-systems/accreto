@@ -55,10 +55,15 @@ const glueHash = hashFile(glueRawPath);
 const glueName = `accreto.${glueHash}.js`;
 renameSync(glueRawPath, join(distPkg, glueName));
 
+const analysisPath = join(outDir, 'analysis.js');
+const analysisName = `analysis.${hashFile(analysisPath)}.js`;
+renameSync(analysisPath, join(outDir, analysisName));
+
 const appRawPath = join(outDir, 'app.js');
 let appJs = readFileSync(appRawPath, 'utf8');
 appJs = replaceChecked(appJs, './pkg/accreto.js', `./pkg/${glueName}`, 'dist/app.js');
 appJs = replaceChecked(appJs, './pkg/accreto_bg.wasm', `./pkg/${wasmName}`, 'dist/app.js');
+appJs = replaceChecked(appJs, './analysis.js', `./${analysisName}`, 'dist/app.js');
 writeFileSync(appRawPath, appJs, 'utf8');
 const appHash = hashFile(appRawPath);
 const appName = `app.${appHash}.js`;
@@ -112,7 +117,7 @@ if (existsSync(articleCssRawPath)) {
 // Prevents an older Worker deployment from stamping `immutable` onto a transient 404 during rollout.
 const headersPath = join(outDir, '_headers');
 if (existsSync(headersPath)) {
-  const immutableRules = [appName, cssName, articleCssName, `pkg/${glueName}`, `pkg/${wasmName}`]
+  const immutableRules = [appName, analysisName, cssName, articleCssName, `pkg/${glueName}`, `pkg/${wasmName}`]
     .map((rel) => `/${rel}\n  Cache-Control: public, max-age=31536000, immutable`)
     .join('\n\n');
   const existingHeaders = readFileSync(headersPath, 'utf8').trimEnd();
@@ -124,12 +129,16 @@ const required = [
   '_headers',
   'index.html',
   'physics.html',
+  'data/fogg-nelson.csv',
+  'data/giants.csv',
+  'data/migration.csv',
   '404.html',
   'robots.txt',
   'sitemap.xml',
   cssName,
   articleCssName,
   appName,
+  analysisName,
   'favicon.svg',
   'manifest.json',
   'og-card.png',

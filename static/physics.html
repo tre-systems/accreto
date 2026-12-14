@@ -61,6 +61,9 @@
         <a href="#s04">04 Pebble Drift &amp; Traps</a>
         <a href="#s05">05 Gas Accretion</a>
         <a href="#s06">06 Migration</a>
+        <a href="#analysis">Analysis</a>
+        <a href="#fogg-nelson">Fogg–Nelson</a>
+        <a href="#migration-audit">Migration audit</a>
         <a href="#s07">07 Disk Dispersal</a>
         <a href="#s08">08 Impacts &amp; XUV</a>
         <a href="#s09">09 Multi-Star Systems</a>
@@ -815,10 +818,9 @@
           Near the inner edge of the disk, a magnetospheric cavity trap after Masset et al. (2006)
           <a href="#r28">[28]</a> quadratically tapers inward torque to zero between
           1.95&nbsp;<var>r</var><sub>mag</sub> and 1.25&nbsp;<var>r</var><sub>mag</sub> and damps
-          eccentricity inside 1.25&nbsp;<var>r</var><sub>mag</sub> (applying a gentle outward
-          restoring torque only when <var>e</var>&nbsp;&lt;&nbsp;0.12 so eccentric planets are not
-          slingshotted onto unbound orbits at periapsis). Depending on disk parameters, this same
-          torque balance can produce different outcomes.
+          radial motion inside the taper. The model applies a gentle outward restoring
+          torque only when <var>e</var>&nbsp;&lt;&nbsp;0.12. Inside 0.8&nbsp;<var>r</var><sub>mag</sub>
+          these disk forces switch off. The taper and stopping point are model choices.
         </p>
         <ul>
           <li>
@@ -826,8 +828,8 @@
             <em>Hot Jupiter</em> disk (<var>M</var><sub>★</sub>&nbsp;=&nbsp;1.10&nbsp;<var>M</var><sub>☉</sub>,
             <var>α</var><sub>visc</sub>&nbsp;=&nbsp;1.25×10<sup>−3</sup>,
             <code>migration_strength</code>&nbsp;=&nbsp;2.20), an early giant migrates rapidly inward
-            until the cavity taper near <var>r</var><sub>mag</sub>&nbsp;≈&nbsp;0.058&nbsp;AU halts
-            and circularizes its orbit.
+            and often settles near the inner taper. The cavity scale
+            <var>r</var><sub>mag</sub> is about 0.058&nbsp;AU.
           </li>
           <li>
             <strong>Grand Tack experiment.</strong> A deep gap outside a giant can weaken
@@ -838,6 +840,156 @@
             proposed history of Jupiter and Saturn.
           </li>
         </ul>
+        <h3 id="analysis">Reading the orbital plots</h3>
+        <p>
+          Open <a href="/?scenario=hot-jupiter&amp;seed=20260303&amp;view=analysis">Hot Jupiter in Analysis</a>
+          or press <kbd>X</kbd> in the simulator. Pause when a giant reaches the green band.
+          Pick a point on either plot, then enable <strong>All orbital ranges</strong>.
+          Which of its neighbours can reach the same distances?
+        </p>
+        <ul>
+          <li><strong>Mass and eccentricity.</strong> Each point represents the same body
+            in both plots. Position along the horizontal axis gives its semi-major axis
+            <var>a</var>. The range extends from <var>a</var>(1 − <var>e</var>) to
+            <var>a</var>(1 + <var>e</var>). It shows the nearest and farthest distances
+            on the current Kepler ellipse. Overlap alone cannot establish a collision,
+            a resonance or long-term stability.</li>
+          <li><strong>Reference frame.</strong> The plots and inspector use the same
+            host-centred elements, sampled each disk tick. Circumbinary orbits use
+            the combined central mass. The orrery uses a moving focus and the lineup
+            smooths its positions. The label can change as planets pass one another.
+            The number after # identifies the body throughout its lifetime.</li>
+          <li><strong>Remaining solids.</strong> Each bar spans 0.1 dex, a factor of
+            about 1.26 in distance. Gold shows grid pebbles by disk radius, divided
+            by annulus overlap. Blue adds non-envelope material in smaller native
+            bodies by semi-major axis. The cutoff is 0.12&nbsp;M⊕. Embryos from
+            0.015&nbsp;M⊕ also appear as points above. Adding the point masses to
+            the bars would double count them. Toggle <strong>Pebbles</strong> or
+            <strong>Small bodies</strong> to isolate the other component and
+            measure its mass in the HZ. The simulated dust visible in 3D
+            contributes no mass.</li>
+          <li><strong>Habitable zone (HZ).</strong> The first count includes terrestrial,
+            super-Earth and volatile-rich planets whose semi-major axes lie in the
+            main-sequence band. The second counts the subset whose entire current
+            orbital ranges fit. The stock of small solids in the band measures material
+            that could contribute to growth. No fixed mass guarantees a planet,
+            surface water or life.</li>
+        </ul>
+        <p>
+          The two clocks matter here. By 40&nbsp;Myr of formation the default model
+          integrates about 562 years of orbital motion. An apparently enduring pair
+          may have completed very few orbits. The merger counter includes only
+          impacts in which both parents already meet the gas giant definition.
+        </p>
+
+        <h3 id="migration-trials">Why do giants collect near 0.07 AU?</h3>
+        <p>
+          In the Hot Jupiter preset, a 1.10&nbsp;M☉ star puts the prescribed zero of
+          the inward torque at 1.25 × 0.055 × √1.10 ≈ 0.0721&nbsp;AU.
+          This sets a preferred distance. Gravitational encounters and damping can
+          carry a planet across it. Moving the torque taper 25% farther out moves
+          the median innermost giant to 0.090&nbsp;AU.
+        </p>
+        <p>
+          The extra damping inside the taper acts radially in the disk plane.
+          It removes radial kinetic energy while conserving angular momentum about
+          the disk normal. This is separate from ordinary gas drag and the model’s
+          explicit migration torque. A control also relaxes the tangential speed
+          towards the circular speed of a massless particle. That speed differs
+          from a massive planet’s circular speed and from the speed that maintains
+          a circular orbit at a finite integration step.
+        </p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Hot Jupiter at 40 Myr</th><th>Median inner giant (AU)</th><th>Multiple gas giants</th><th>Giant mergers</th></tr></thead>
+            <tbody>
+              <tr><td>Default</td><td>0.0680</td><td>1/6</td><td>14</td></tr>
+              <tr><td>Quarter migration strength</td><td>0.0720</td><td>4/6</td><td>10</td></tr>
+              <tr><td>Physical contact radii</td><td>0.0720</td><td>0/6</td><td>14</td></tr>
+              <tr><td>Half ordinary gas damping rate</td><td>0.0718</td><td>2/6</td><td>12</td></tr>
+              <tr><td>Wider torque taper</td><td>0.0900</td><td>0/6</td><td>14</td></tr>
+              <tr><td>Twice the orbital time</td><td>0.0719</td><td>0/6</td><td>17</td></tr>
+              <tr><td>Half disk and orbital steps</td><td>0.0723</td><td>0/6</td><td>14</td></tr>
+              <tr><td>Tangential control</td><td>0.0718</td><td>0/6</td><td>15</td></tr>
+              <tr><td>Control with half steps</td><td>0.0463</td><td>0/6</td><td>13</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Each row uses the same six seeds. The last column sums events across them.
+          The radial prescription reduces the change in median distance under
+          refinement. Individual outcomes remain sensitive to the timestep.
+          These six deliberately giant-rich systems cannot measure a population rate.
+          <a href="/data/giants.csv" download>Download the paired trials (CSV)</a>.
+        </p>
+
+        <h3 id="fogg-nelson">What survives a giant’s passage?</h3>
+        <p>
+          <a href="https://arxiv.org/abs/0707.2674">Fogg &amp; Nelson (2007)</a>
+          ask how much planet-forming material remains after a giant migrates
+          through the inner disk. In <a href="https://arxiv.org/pdf/0707.2674#page=8">Table 3, Scenario I with Type I migration</a>,
+          15.27 of 24.81&nbsp;M⊕ survive exterior to the giant, 3.44&nbsp;M⊕ survive
+          inside and 6.01&nbsp;M⊕ join the giant. Their evolving gas disk brings the
+          giant from 5 to 0.1&nbsp;AU in about 114,000 years.
+        </p>
+        <p>
+          Accreto’s native benchmark isolates the passage itself. It prescribes a
+          linear sweep of a half-Jupiter-mass planet around a solar-mass star.
+          A second experiment adds a companion of equal starting mass from 8 to
+          0.16&nbsp;AU. Both use 0.1&nbsp;AU as the dividing line, so material between
+          the two giants counts as exterior. A surviving exterior orbit need never
+          have scattered. Its presence alone cannot demonstrate renewed planet formation.
+        </p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Exterior solids (M⊕)</th><th>One giant</th><th>Two giants</th></tr></thead>
+            <tbody>
+              <tr><td>114 orbital years · enlarged radii</td><td>22.33</td><td>21.16</td></tr>
+              <tr><td>114 orbital years · physical radii</td><td>24.29</td><td>24.01</td></tr>
+              <tr><td>1,140 orbital years · enlarged radii</td><td>13.06</td><td>12.67</td></tr>
+              <tr><td>1,140 orbital years · physical radii</td><td>22.72</td><td>22.92</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Entries are means for seeds 7007–7012. In the longer one-giant runs,
+          the giant takes up 11.66&nbsp;M⊕ with enlarged encounter radii and
+          2.09&nbsp;M⊕ with physical contact. This sensitivity exceeds the mean
+          difference from adding a companion. Even the longer run compresses
+          orbital time by a factor of 100. These experiments test the model’s
+          assumptions and do not reproduce the published dynamics.
+        </p>
+        <details>
+          <summary>Initial conditions, resolution and mass accounting</summary>
+          <p>
+            The synthetic disk uses the 0.1&nbsp;Myr inventory from
+            <a href="https://arxiv.org/pdf/0707.2674#page=5">Table 2</a>.
+            Fifty-one protoplanets hold 20% of the solids, the largest at
+            0.55&nbsp;M⊕. The remaining mass is shared among 64 gravitating bodies.
+            We sample circular, slightly inclined orbits in the original rocky
+            and icy zones from 0.4 to 4&nbsp;AU with surface density proportional
+            to radius to the power −1.5 within each zone. The benchmark treats
+            the solids as rock and does not reconstruct the authors’ aged orbits.
+          </p>
+          <p>
+            A static 30&nbsp;M♃ gas profile extends from the model’s inner rim
+            to 33&nbsp;AU with α = 0.002. We subtract 0.4&nbsp;M♃ near 3–7&nbsp;AU
+            once in both cases. Gaps, Accreto’s disk forces, mutual gravity and
+            collisions remain active. No fresh solids or gas are accreted from
+            the grid. The orbital sweep spans 0.114&nbsp;Myr on the gas-force clock.
+            The default step targets at least 48 steps per innermost orbit with
+            refinement near a giant. At 96 steps the short one-giant run with
+            enlarged radii averages 22.33&nbsp;M⊕ exterior. One additional control
+            seed uses 4,087 planetesimals and the tangential prescription.
+          </p>
+          <p>
+            At the endpoint we partition the original solids among interior
+            and exterior survivors, giant capture, starfall, ejection, unresolved
+            orbits and debris returned to the grid. A separate check requires
+            the total to close within 10<sup>−8</sup>&nbsp;M⊕.
+          </p>
+        </details>
+        <p><a href="/data/fogg-nelson.csv" download>Download the full mass partitions (CSV)</a>.</p>
       </section>
 
       <!-- 07 -->
@@ -1661,7 +1813,91 @@
           </table>
         </div>
 
+        <h3 id="migration-audit">Does stronger migration change the population?</h3>
+        <p>
+          The audit draws 1,002 single-star disks with the
+          <a href="#calibration">Discovery priors</a> (seeds 150000000–150001001).
+          Each disk runs at three migration strengths with both radial and control
+          cavity damping. That gives 6,012 runs but only 1,002 distinct starting
+          systems. All measurements are at 5.55&nbsp;Myr, while some disks still
+          contain gas. This is an early comparison, not a census of mature systems.
+        </p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Migration</th><th>Gas giant</th><th>Giant &lt;0.1 AU</th><th>HZ by axis</th><th>Full orbit in HZ</th></tr></thead>
+            <tbody>
+              <tr><td>0.5×</td><td>354</td><td>32</td><td>488</td><td>468</td></tr>
+              <tr><td>1×</td><td>330</td><td>178</td><td>422</td><td>381</td></tr>
+              <tr><td>2×</td><td>309</td><td>230</td><td>372</td><td>336</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Each entry counts systems with at least one qualifying planet out of
+          1,002, using the radial prescription. Each system counts once per column,
+          even if it hosts several giants. The HZ columns use solid worlds only.
+          They ignore climate, and planet classifications can change during growth.
+        </p>
+        <p>
+          Going from 0.5× to 2× raises the fraction with a close giant by
+          19.8 ± 1.2 percentage points and lowers the fraction with a full HZ orbit
+          by 13.2 ± 1.4 points. These paired changes do not establish that a giant
+          removed a terrestrial planet. Migration affects smaller bodies too.
+          The ± values are one standard error from within-disk differences,
+          computed separately for the 668 FGK-like and 334 M-dwarf hosts and
+          combined with their fixed weights. They describe sampling variability
+          under these assumptions. They exclude uncertainty in formation physics,
+          the chosen starting distributions and observational selection.
+        </p>
+        <p>
+          The median HZ stock in pebbles and small bodies is 0.178, 0.259
+          and 0.271&nbsp;M⊕ at 0.5×, 1× and 2× respectively. The stronger
+          migration runs have fewer systems with a qualifying planet, yet
+          their median stock is higher. A snapshot cannot tell us how much
+          of that material will assemble into planets.
+        </p>
+        <p>
+          At 1×, 178 systems have a close giant with radial cavity damping
+          and 179 with the tangential control. Three systems gain this outcome
+          and four lose it. Similar totals can conceal changes in individual disks.
+        </p>
+        <details>
+          <summary>Host, metallicity and disk mass at 1× migration</summary>
+          <div class="table-wrap">
+            <table class="audit-table">
+              <thead><tr><th>Group</th><th>Disks</th><th>Gas giant</th><th>Giant &lt;0.1 AU</th><th>HZ by axis</th><th>Full orbit in HZ</th></tr></thead>
+              <tbody>
+                <tr><td>FGK-like</td><td>668</td><td>301</td><td>163</td><td>217</td><td>193</td></tr>
+                <tr><td>M dwarfs</td><td>334</td><td>29</td><td>15</td><td>205</td><td>188</td></tr>
+                <tr><td>Below solar metallicity</td><td>520</td><td>91</td><td>63</td><td>274</td><td>252</td></tr>
+                <tr><td>Solar metallicity or above</td><td>482</td><td>239</td><td>115</td><td>148</td><td>129</td></tr>
+                <tr><td>Disk multiplier &lt;1</td><td>610</td><td>100</td><td>44</td><td>300</td><td>273</td></tr>
+                <tr><td>Disk multiplier ≥1</td><td>392</td><td>230</td><td>134</td><td>122</td><td>108</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            Each pair of rows splits the same 1,002 systems by one input. Group
+            differences also reflect the other disk properties in each draw.
+            The disk mass multiplier scales the model’s stellar-mass-dependent
+            starting disk. Hosts with no qualifying planets stay in the denominators.
+          </p>
+        </details>
+        <p>
+          <a href="/data/migration.csv" download>Download the population data (CSV)</a>.
+          Each row gives the seed, inputs, planet counts, HZ stock in Earth masses
+          and maximum sampled mass residual. Columns beginning with <code>control_</code>
+          give the matched tangential-control counts.
+          <a href="https://github.com/tre-systems/accreto#reproducing-the-migration-experiments">Reproduce the experiments</a>.
+        </p>
         <h3 id="benchmark">What the benchmark measures</h3>
+        <p>
+          The survey calibration, occurrence and timestep tables below use the
+          <a href="#migration-trials">tangential control</a> for the inner cavity.
+          Add <code>--control</code> after the argument separator to reproduce them.
+          The <a href="#migration-audit">paired migration audit</a> tests the
+          simulator’s radial prescription on the same disks as its control.
+        </p>
         <p>
           <code>cargo run --release --example population_benchmark</code> runs six seeds for
           each of seven single-star presets to 40&nbsp;Myr. A separate sample of 40 FGK-like stars
@@ -1796,7 +2032,7 @@
           predict how often a real star hosts a giant.
         </p>
         <p>
-          Run <code>cargo run --release --example population_benchmark -- --audit</code>
+          Run <code>cargo run --release --example population_benchmark -- --audit --control</code>
           to check this sample and three seeds for each of the ten presets. Add
           <code>--per-star</code> for a CSV of individual Discovery results. Presets stay
           outside the population statistics. The checks sample the disk, orbits, body
@@ -1808,7 +2044,7 @@
         </p>
         <h3 id="convergence">What changes with smaller timesteps?</h3>
         <p>
-          Try <code>cargo run --release --example convergence -- --compact</code>.
+          Try <code>cargo run --release --example convergence -- --compact --control</code>.
           This test follows 24 compact systems to 9.25&nbsp;Myr and repeats each seed
           with both the disk and orbital steps reduced to a quarter. Short orbits make
           these systems a demanding test of encounter timing.

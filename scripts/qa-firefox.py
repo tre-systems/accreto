@@ -74,6 +74,39 @@ def check(browser, base):
     assert check_speed() == 10
     wait.until(lambda _: float(element("stamp-age").text.split()[0]) >= 1.0)
     click("clock-play-btn")
+    click("chart-analysis")
+    wait.until(lambda _: "orbital yr" in element("analysis-time").text)
+    assert "20260708" in element("analysis-system").text
+    assert element("analysis-play").get_attribute("aria-label") == "Resume simulation"
+    assert element("analysis-rate").text == "10×"
+    plot = element("analysis-canvas")
+    assert js(
+        """
+        const c = arguments[0];
+        return c.width >= c.clientWidth && c.height >= c.clientHeight &&
+          c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(v => v > 100);
+    """,
+        plot,
+    )
+    first = element("analysis-time").text
+    for width, height in [(320, 568), (390, 844), (844, 390), (1200, 810)]:
+        viewport(width, height)
+        assert js("return arguments[0].scrollWidth <= innerWidth", element("analysis"))
+        assert "NaN" not in element("analysis").text
+    click("analysis-ranges")
+    assert element("analysis-ranges").is_selected()
+    click("analysis-pebbles")
+    assert "small bodies in HZ" in element("analysis-stock").text
+    click("analysis-small")
+    assert "pebbles in HZ" in element("analysis-stock").text
+    click("analysis-small")
+    assert "small solids in HZ" in element("analysis-stock").text
+    element("analysis-speed").send_keys(Keys.HOME)
+    assert element("analysis-rate").text == "0.00001×"
+    assert first == element("analysis-time").text
+    element("analysis-speed").send_keys(Keys.END)
+    key(Keys.ESCAPE)
+    wait.until(lambda _: not element("analysis").is_displayed())
     click("controls-toggle")
     click("open-compare")
     assert browser.switch_to.active_element.id == element("lab-compare").id
@@ -135,7 +168,9 @@ def check(browser, base):
     key(Keys.ESCAPE)
     wait.until(lambda _: not element("inspector-card").is_displayed())
     assert check_speed() == 10
-    print("Speed controls, follow and release, layout, history and thermal balance passed")
+    print(
+        "Speed controls, follow and release, layout, history and thermal balance passed"
+    )
 
     viewport(1200, 810)
     element("clock-speed-slider").send_keys(Keys.HOME)
@@ -174,7 +209,9 @@ def check(browser, base):
     wait.until(lambda _: float(element("stamp-age").text.split()[0]) >= 6.0)
     click("clock-play-btn")
     ActionChains(browser).send_keys("d").perform()
-    wait.until(expected.element_to_be_clickable((By.CSS_SELECTOR, "#discovery-targets button"))).click()
+    wait.until(
+        expected.element_to_be_clickable((By.CSS_SELECTOR, "#discovery-targets button"))
+    ).click()
     wait.until(lambda _: element("inspector-card").is_displayed())
     if not element("formation-history").is_displayed():
         click("insp-expand")
@@ -186,10 +223,32 @@ def check(browser, base):
         ("Gas giant threshold", "30%"),
     ]:
         matches = [option for option in events.options if milestone in option.text]
-        assert len(matches) == 1, (milestone, [option.text for option in events.options])
+        assert len(matches) == 1, (
+            milestone,
+            [option.text for option in events.options],
+        )
         events.select_by_value(matches[0].get_attribute("value"))
-        wait.until(lambda _: detail in element("history-note").text)
+        wait.until(lambda _, detail=detail: detail in element("history-note").text)
     print("Solar analog envelope crossover and giant classification passed")
+    browser.get(base + "?scenario=solar-analog&seed=20260101&view=analysis")
+    wait.until(lambda _: element("analysis").is_displayed())
+    element("analysis-speed").send_keys(Keys.END)
+    wait.until(lambda _: len(Select(element("analysis-body")).options) >= 3)
+    click("analysis-play")
+    selector = Select(element("analysis-body"))
+    selector.select_by_index(2)
+    selected = selector.first_selected_option.text.split(" · ")[0]
+    assert "Range " in element("analysis-elements").text
+    click("analysis-follow")
+    wait.until(lambda _: element("insp-name").text == selected)
+    assert check_speed() < 10
+    key(Keys.ESCAPE)
+    wait.until(lambda _: check_speed() == 10)
+    ActionChains(browser).send_keys("x").perform()
+    wait.until(lambda _: element("analysis").is_displayed())
+    click("analysis-back")
+    assert not element("analysis").is_displayed()
+    print("Analysis, linked selection, keyboard, speed restoration and layouts passed")
 
 
 if __name__ == "__main__":

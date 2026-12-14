@@ -21,7 +21,7 @@
     "test": "cargo test --release && cargo test --release --examples",
     "check": "cargo check --target wasm32-unknown-unknown",
     "lint": "cargo clippy --all-targets -- -D warnings",
-    "lint:js": "node scripts/lint-js.mjs",
+    "lint:js": "node scripts/lint-js.mjs && node --test scripts/*.test.mjs",
     "format": "cargo fmt",
     "clean": "cargo clean && rm -rf pkg dist",
     "deploy:dry-run": "npm run build && wrangler deploy --dry-run",

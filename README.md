@@ -26,6 +26,7 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 
 - Press **D** or open **Discover** in the controls. Follow the largest planet, the one with the largest orbital shift or the highest volatile fraction. **Draw a new disk** starts a single-star system from the [Discovery population](https://accreto.tre.systems/physics#calibration). **Share Seed** preserves the draw.
 - In **Compare**, pin the current system. Choose a metallicity and select **Run to age** to compare two systems at the pinned age within one orbital step. **Repeat original** checks reproducibility. The pin lives in this tab until you clear it or reload. Manual encounters are excluded from replays.
+- Press **X** or select **Analysis** on the mass plot or in the controls. Compare planetary mass, eccentricity and remaining small solids on a shared distance scale. Select a point for its orbital range, or enable **All orbital ranges**. **Follow** opens the selected body in the orrery. **Esc** returns without changing the selection.
 - Select the epoch clock for the current stage, remaining gas, snow line and elapsed orbital time.
 - The logarithmic speed slider runs from 0.00001× to 10×. In follow mode its upper limit adapts to the selected orbit to keep short periods readable. Releasing the planet restores the system speed.
 - Select a planet in the bottom lineup, scene or mass plot to follow it. The lineup smooths each semi-major axis and eases crowded planets apart. The inspector gives the current orbital elements, composition, growth history and display scale. Press Esc to release it.
@@ -98,6 +99,33 @@ uv run scripts/qa-firefox.py
 ```
 
 The [independent sample](https://accreto.tre.systems/physics#audit) tests a fixed disk prior. Projected counts include stars without giants. The sample has more giants at 2–8 AU and fewer at 8–32 AU than the California Legacy Survey. The [timestep checks](https://accreto.tre.systems/physics#convergence) report both signed and absolute differences between matching seeds. The browser check exercises a same-seed replay, narrow and landscape layouts, keyboard navigation, composition history, thermal balance, a rogue encounter, recovery from simulated device loss and article links. It accepts a site URL as its optional argument.
+
+### Reproducing the migration experiments
+
+The [orbital analysis guide](https://accreto.tre.systems/physics#analysis) explains what the plots count. The native [Fogg–Nelson comparison](https://accreto.tre.systems/physics#fogg-nelson) prescribes one or two giant orbits through a synthetic disk drawn from [Scenario I](https://arxiv.org/pdf/0707.2674#page=5). It uses Accreto’s gravity, impacts and gas forces on the solids. The experiment compresses orbital time, holds the gas profile fixed apart from gaps and omits fresh accretion from the grid. It cannot reproduce the paper's orbital history.
+
+The [paired audit](https://accreto.tre.systems/physics#migration-audit) varies migration across 1,002 disks. Each run ends at 3,000 disk ticks (5.55 Myr). The six Hot Jupiter trials per condition run to 40 Myr. The optional `--control` flag adds tangential relaxation to the extra damping inside the cavity. The survey calibration and convergence tables in the article use this control. The browser only uses radial damping for that extra term.
+
+Run from the repository root. The full sweep is compute intensive. For a quick check use `cargo run --release --example migration_audit -- 3 3000` or `cargo run --release --example fogg_nelson -- 114 64 48 1`.
+
+```bash
+cargo build --release --examples
+out=$(mktemp -d)
+bin=target/release/examples
+"$bin/migration_audit" > "$out/updated.csv"
+"$bin/migration_audit" --control > "$out/screen.csv"
+"$bin/migration_trials" > "$out/radial.csv"
+"$bin/migration_trials" --control > "$out/trials.csv"
+# Orbital years, number of planetesimals, steps per orbit, paired seeds
+"$bin/fogg_nelson" 114 64 48 6 > "$out/run.csv"
+"$bin/fogg_nelson" 114 64 96 6 > "$out/refined.csv"
+"$bin/fogg_nelson" 1140 64 48 6 > "$out/extended.csv"
+"$bin/fogg_nelson" 114 4087 48 1 --control > "$out/resolved.csv"
+uv run scripts/migration-report.py "$out"
+```
+
+The report checks the matched inputs and mass partitions, prints the group statistics and writes sorted CSVs to `static/data/`. Each population row pairs a seed and torque multiplier with its control. Outcomes count planets. The article counts systems with at least one qualifying planet. Floating point differences between platforms can change individual encounter histories.
+
 
 ## Deploying
 

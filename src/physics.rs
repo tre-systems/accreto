@@ -11,6 +11,9 @@
 //! 5. Hill-bounded Leinhardt & Stewart (2012) giant impacts (mergers + hit-and-run mantle stripping)
 //!    and an approximate XUV envelope-loss model.
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod experiments;
+
 use crate::diagnostics::Monitor;
 use crate::disk::{DiskBounds, DiskGrid, DiskPerturber, GRID_BINS};
 use crate::history::{Encounter, History};
@@ -275,6 +278,19 @@ impl Body {
     /// Native planets in the orbit charts and population diagnostics.
     pub fn is_counted_planet(&self) -> bool {
         self.alive && !self.is_rogue && self.resolved_orbit && self.total_mass_me() >= 0.12
+    }
+
+    /// Geometric tests against the main-sequence reference band, not climate tests.
+    pub fn hz_membership(&self, inner: f64, outer: f64) -> (bool, bool) {
+        let a = self.semi_major_axis_au;
+        let e = self.eccentricity;
+        let axis = self.is_counted_planet()
+            && (inner..=outer).contains(&a)
+            && matches!(
+                self.classify(),
+                BodyKind::Terrestrial | BodyKind::OceanWorld | BodyKind::SuperEarth
+            );
+        (axis, axis && a * (1. - e) >= inner && a * (1. + e) <= outer)
     }
 
     pub fn total_mass_solar(&self) -> f64 {
@@ -778,6 +794,7 @@ pub struct PlanetSnapshot {
     pub seed: f32,
     pub impact_count: u32,
     pub in_habitable_zone: bool,
+    pub orbit_within_hz: bool,
     pub resolved_orbit: bool,
     pub is_rogue: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -888,6 +905,7 @@ pub struct SystemTelemetry {
     pub sub_neptune_count: usize,
     pub rocky_planet_count: usize,
     pub total_impacts: u32,
+    pub giant_mergers: u32,
     pub hit_and_run_count: u32,
     pub ejected_count: u32,
     pub accreted_by_star_count: u32,
@@ -950,6 +968,14 @@ pub struct Simulation {
     pub(crate) resonances: Resonances,
     tick_sec: f64,
     orbital_factor: f64,
+    orbit_rate: f64,
+    physical_contact: bool,
+    damping_scale: f64,
+    trap_scale: f64,
+    #[cfg(not(target_arch = "wasm32"))]
+    tangential_control: bool,
+    /// Both parents satisfied the gas giant criterion immediately before contact.
+    pub giant_mergers: u32,
     close_pair: bool,
     pending_sec: f64,
     tick_parts: usize,
@@ -1281,6 +1307,13 @@ impl Simulation {
             resonances: Resonances::default(),
             tick_sec: TICK_SEC,
             orbital_factor: 1.,
+            orbit_rate: ORBIT_YR_PER_SEC,
+            physical_contact: false,
+            damping_scale: 1.,
+            trap_scale: 1.,
+            #[cfg(not(target_arch = "wasm32"))]
+            tangential_control: false,
+            giant_mergers: 0,
             close_pair: false,
             pending_sec: 0.0,
             tick_parts: 0,
@@ -1339,6 +1372,7 @@ impl Simulation {
         self.orbital_years = 0.0;
         self.gas_fraction = 1.0;
         self.total_impacts = 0;
+        self.giant_mergers = 0;
         self.hit_and_run_count = 0;
         self.ejected_count = 0;
         self.accreted_by_star_count = 0;
@@ -1888,7 +1922,7 @@ impl Simulation {
     /// Fractional Verlet drift for drawing and picking between physical updates.
     /// The interpolated positions never feed back into the dynamics.
     pub fn display_dt(&self) -> f64 {
-        self.pending_sec * ORBIT_YR_PER_SEC * CODE_TIME_PER_YEAR
+        self.pending_sec * self.orbit_rate * CODE_TIME_PER_YEAR
     }
 
     /// The host's reflex velocity can be a large fraction of an outer
@@ -1963,7 +1997,7 @@ impl Simulation {
         } else {
             self.tick_sec * (1. - self.parts_left as f64 / self.tick_parts as f64)
         };
-        (partial + self.pending_sec) * ORBIT_YR_PER_SEC
+        (partial + self.pending_sec) * self.orbit_rate
     }
 
     /// Returns the time accepted by both clocks, including fractional display motion.
@@ -2004,7 +2038,7 @@ impl Simulation {
         } else {
             requested
         };
-        let orb_years_total = accepted * ORBIT_YR_PER_SEC;
+        let orb_years_total = accepted * self.orbit_rate;
         let myr_total = accepted * MYR_PER_SEC;
 
         // Hybrid perceptual-dynamical FX aging & Keplerian co-orbiting advection of impact plumes!
@@ -2050,10 +2084,10 @@ impl Simulation {
     }
 
     fn advance_orbit(&mut self, h: f64, m_star: f64) {
-        let dt_orb_code = h * ORBIT_YR_PER_SEC * CODE_TIME_PER_YEAR;
+        let dt_orb_code = h * self.orbit_rate * CODE_TIME_PER_YEAR;
         let dt_myr_sub = h * MYR_PER_SEC;
         self.age_myr += dt_myr_sub;
-        self.orbital_years += h * ORBIT_YR_PER_SEC;
+        self.orbital_years += h * self.orbit_rate;
         let mut mass_changed = false;
         if self.parts_left == 0 {
             let dt_disk = self.tick_sec * MYR_PER_SEC;
@@ -2119,7 +2153,7 @@ impl Simulation {
 
         if self.parts_left != 0 {
             self.resonances
-                .advance(&self.bodies, m_star, h * ORBIT_YR_PER_SEC);
+                .advance(&self.bodies, m_star, h * self.orbit_rate);
             return;
         }
         // Update cached orbital elements, provenance bounds
@@ -2136,7 +2170,7 @@ impl Simulation {
                 m_star,
                 self.gas_fraction,
                 self.tick_sec * MYR_PER_SEC,
-                self.tick_sec * ORBIT_YR_PER_SEC,
+                self.tick_sec * self.orbit_rate,
             );
             b.sample_history(self.age_myr, self.snow_line);
             if el.bound {
@@ -2147,7 +2181,7 @@ impl Simulation {
         self.refresh_collision_radii();
         self.resonances.refresh(&self.bodies, m_star);
         self.resonances
-            .advance(&self.bodies, m_star, h * ORBIT_YR_PER_SEC);
+            .advance(&self.bodies, m_star, h * self.orbit_rate);
         if self.age_myr - self.monitor.latest.age_myr >= 0.1 {
             self.sample_budget();
         }
@@ -2606,7 +2640,8 @@ impl Simulation {
             let v_r = b.vel.x * r_hat_x + b.vel.z * r_hat_z;
             let v_t = b.vel.x * t_hat_x + b.vel.z * t_hat_z;
 
-            let damp_rate_myr = sigma_rel
+            let damp_rate_myr = self.damping_scale
+                * sigma_rel
                 * (0.32 + 0.25 * (m_me / 1.0).clamp(0.05, 10.0).powf(0.45))
                 * (0.35 + 0.65 * g_self)
                 / (h_r / 0.05);
@@ -2646,14 +2681,14 @@ impl Simulation {
                 // Smoothly zeroes inward migration approaching the inner cavity rim WITHOUT firing a hyperbolic
                 // Oberth rocket at periapsis (which previously slung eccentric planets to e > 1!).
                 let trap_stop = if is_cb {
-                    (self.disk.inner_cavity_au * 1.12).max(r_mag * 1.25)
+                    (self.disk.inner_cavity_au * 1.12).max(r_mag * 1.25 * self.trap_scale)
                 } else {
-                    r_mag * 1.25
+                    r_mag * 1.25 * self.trap_scale
                 };
                 let trap_outer = if is_cb {
                     trap_stop * 1.42
                 } else {
-                    r_mag * 1.95
+                    r_mag * 1.95 * self.trap_scale
                 };
                 let mut dir_factor = (-lindblad_asym / 1.3).clamp(-1.45, 1.85);
                 if r_xz < trap_outer && dir_factor > 0.0 {
@@ -2669,15 +2704,24 @@ impl Simulation {
                     } else {
                         dir_factor = 0.0;
                     }
-                    // Extra tidal/magnetic circularization inside the cavity edge prevents starfall
-                    // Scale the damping with orbital time, not the number of substeps.
+                    // Damp radial motion only. Pulling the tangential velocity
+                    // towards sqrt(M_star/r) adds a spurious torque which depends
+                    // on planet mass and on the finite-step Verlet circular speed.
                     let circ = -(-0.30 * push_t * omega_k * dt_orb).exp_m1();
-                    let vr_cur = b.vel.x * r_hat_x + b.vel.z * r_hat_z;
-                    let vt_cur = b.vel.x * t_hat_x + b.vel.z * t_hat_z;
-                    let vr_d = vr_cur * (1.0 - circ);
-                    let vt_d = vt_cur + (v_k - vt_cur) * circ;
-                    b.vel.x = vr_d * r_hat_x + vt_d * t_hat_x;
-                    b.vel.z = vr_d * r_hat_z + vt_d * t_hat_z;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let control = self.tangential_control;
+                    #[cfg(target_arch = "wasm32")]
+                    let control = false;
+                    if control {
+                        let vr = (b.vel.x * r_hat_x + b.vel.z * r_hat_z) * (1.0 - circ);
+                        let vt = b.vel.x * t_hat_x + b.vel.z * t_hat_z;
+                        let vt = vt + (v_k - vt) * circ;
+                        b.vel.x = vr * r_hat_x + vt * t_hat_x;
+                        b.vel.z = vr * r_hat_z + vt * t_hat_z;
+                    } else {
+                        b.vel.x -= new_v_r * circ * r_hat_x;
+                        b.vel.z -= new_v_r * circ * r_hat_z;
+                    }
                 }
 
                 // Exact single-power 1/M_star Paardekooper Type I scaling (no double-counted 1/M_star^2!)
@@ -3149,11 +3193,20 @@ impl Simulation {
         significant_mass_change
     }
 
+    fn contact_limits(&self) -> (f64, f64) {
+        if self.physical_contact {
+            (1., 0.)
+        } else if self.gas_fraction > 0.08 {
+            (14., 0.25)
+        } else {
+            (34., 0.34)
+        }
+    }
+
     /// Precompute Hill-bounded physical & collision radii ONCE per frame (updated in-place on merger!).
     fn refresh_collision_radii(&mut self) {
         let m_star = self.host_mass_solar();
-        let expansion = if self.gas_fraction > 0.08 { 14.0 } else { 34.0 };
-        let hill_cap = if self.gas_fraction > 0.08 { 0.25 } else { 0.34 };
+        let (expansion, hill_cap) = self.contact_limits();
         self.phys_rad_scratch.clear();
         self.coll_rad_scratch.clear();
         for b in &self.bodies {
@@ -3168,8 +3221,7 @@ impl Simulation {
     #[inline]
     fn refresh_single_collision_radius(&mut self, idx: usize) {
         let m_star = self.host_mass_solar();
-        let expansion = if self.gas_fraction > 0.08 { 14.0 } else { 34.0 };
-        let hill_cap = if self.gas_fraction > 0.08 { 0.25 } else { 0.34 };
+        let (expansion, hill_cap) = self.contact_limits();
         let b = &self.bodies[idx];
         let r_phys = b.physical_radius_earth() * EARTH_RADIUS_IN_AU;
         let r_hill = hill_radius_au(b.pos.length().max(0.015), b.total_mass_me(), m_star);
@@ -3550,6 +3602,11 @@ impl Simulation {
             b_param,
             sampled,
         } = contact;
+        if self.bodies[small].classify() == BodyKind::GasGiant
+            && self.bodies[big].classify() == BodyKind::GasGiant
+        {
+            self.giant_mergers += 1;
+        }
         let b_pos = self.bodies[big].pos;
         let b_vel = self.bodies[big].vel;
         let s_pos = self.bodies[small].pos;
@@ -4238,13 +4295,7 @@ impl Simulation {
                     }
                 };
                 // Reference band for solid worlds, independent of their current model temperature.
-                let in_hz = b.is_counted_planet()
-                    && b.semi_major_axis_au >= self.hz_inner
-                    && b.semi_major_axis_au <= self.hz_outer
-                    && matches!(
-                        kind,
-                        BodyKind::Terrestrial | BodyKind::OceanWorld | BodyKind::SuperEarth
-                    );
+                let (in_hz, orbit_within_hz) = b.hz_membership(self.hz_inner, self.hz_outer);
                 let rings = b.rings(self.gas_fraction, self.age_myr, m_host);
                 PlanetSnapshot {
                     id: b.id,
@@ -4279,6 +4330,7 @@ impl Simulation {
                     seed: b.seed,
                     impact_count: b.impact_count,
                     in_habitable_zone: in_hz,
+                    orbit_within_hz,
                     resolved_orbit: b.resolved_orbit,
                     is_rogue: b.is_rogue,
                     origin_summary: if include_origin {
@@ -4394,6 +4446,7 @@ impl Simulation {
             sub_neptune_count,
             rocky_planet_count,
             total_impacts: self.total_impacts,
+            giant_mergers: self.giant_mergers,
             hit_and_run_count: self.hit_and_run_count,
             ejected_count: self.ejected_count,
             accreted_by_star_count: self.accreted_by_star_count,

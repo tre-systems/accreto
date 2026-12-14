@@ -7,6 +7,9 @@ fn measure(preset: ScenarioId, i: u64, disk: u8, orbit: u8) -> ([f64; 3], String
     cfg.seed += i * 7919;
     let seed = cfg.seed;
     let mut sim = Simulation::with_steps(cfg, disk, orbit);
+    if std::env::args().any(|a| a == "--control") {
+        sim.enable_tangential_control();
+    }
     // 9.25 Myr is exactly 5,000 default disk ticks. Compare integrated
     // states, excluding fractional time reserved for display interpolation.
     while sim.age_myr < 9.25 - 1e-8 {

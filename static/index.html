@@ -180,6 +180,7 @@
         <div class="lab-launch">
           <button id="open-discover" type="button" aria-haspopup="dialog">Discover <span>↗</span></button>
           <button id="open-compare" type="button" aria-haspopup="dialog">Compare <span>↗</span></button>
+          <button id="open-analysis" type="button" aria-haspopup="dialog" title="Orbital analysis (X)">Analysis <span>↗</span></button>
         </div>
 
         <!-- Playback + Speed -->
@@ -569,8 +570,9 @@
       hidden
     >
       <div class="card-head">
-        <span class="chart-title">Mass vs. orbit · log scale</span>
+        <span class="chart-title">Mass vs. orbit</span>
         <span id="chart-age" class="chart-age tabular">0.0 Myr</span>
+        <button id="chart-analysis" type="button" aria-haspopup="dialog" title="Orbital analysis (X)">Analysis ↗</button>
         <button
           id="chart-close"
           type="button"
@@ -594,6 +596,50 @@
       </div>
     </aside>
 
+    <dialog id="analysis" aria-labelledby="analysis-title">
+      <div class="analysis-page">
+        <header>
+          <button type="button" id="analysis-back" title="Return to the orrery (Esc)">‹ Orrery</button>
+          <h1 id="analysis-title">Orbital analysis</h1>
+          <div class="analysis-playback">
+            <button type="button" id="analysis-play" autofocus aria-label="Pause simulation">⏸</button>
+            <input type="range" id="analysis-speed" min="0" max="100" step="0.5" aria-label="Simulation speed" />
+            <span class="tabular" id="analysis-rate"></span>
+          </div>
+        </header>
+        <div class="analysis-meta tabular">
+          <span id="analysis-system"></span>
+          <span id="analysis-time"></span>
+        </div>
+        <div class="analysis-plot">
+          <canvas id="analysis-canvas" role="img" aria-label="Mass, eccentricity and remaining solids on a common logarithmic distance axis. Choose a body below for its orbital range."></canvas>
+        </div>
+        <div class="analysis-legend">
+          <label><input type="checkbox" id="analysis-ranges" /> All orbital ranges</label>
+          <span><i class="dot dot-hz"></i> Main-sequence HZ</span>
+          <span><i class="dot dot-snow"></i> Water snow line</span>
+          <div class="analysis-layers" role="group" aria-label="Remaining solids">
+            <button id="analysis-pebbles" type="button" aria-pressed="true"><i class="dot dot-gas"></i>Pebbles</button>
+            <button id="analysis-small" type="button" aria-pressed="true"><i class="dot dot-sub"></i>Small bodies</button>
+          </div>
+          <a href="/physics#analysis" target="_blank" rel="noopener">Reading the plots ↗</a>
+        </div>
+        <div class="analysis-selection">
+          <div class="control">
+            <select id="analysis-body" aria-label="Selected body"></select>
+            <button id="analysis-follow" type="button" title="Follow in the orrery">Follow ↗</button>
+          </div>
+          <div id="analysis-elements" class="tabular"></div>
+        </div>
+        <div class="analysis-hz tabular">
+          <span id="analysis-band"></span>
+          <span id="analysis-members"></span>
+          <span id="analysis-stock"></span>
+        </div>
+        <span id="analysis-live" class="visually-hidden" aria-live="polite"></span>
+      </div>
+    </dialog>
+
     <aside id="epoch-guide" class="glass-popover science-note" popover aria-labelledby="stage-title">
       <h2 id="stage-title" class="card-title">Formation stage</h2>
       <p id="stage-summary"></p>
@@ -616,7 +662,7 @@
     </aside>
     <aside id="hz-guide" class="glass-popover science-note" popover aria-labelledby="hz-title">
       <h2 id="hz-title" class="card-title">Main-sequence habitable zone</h2>
-      <p>The green band shows where an Earth-like planet could receive suitable light for liquid water once its host stars mature. The HZ badge uses the orbit’s semi-major axis.</p>
+      <p>The green band shows where an Earth-like planet could receive suitable light for liquid water once its host stars mature. “Axis in HZ” uses the semi-major axis. “Full orbit in HZ” also requires the nearest and farthest orbital distances to fall inside the band.</p>
       <dl class="stage-readings tabular">
         <div><dt>Mature reference</dt><dd id="hz-mature"></dd></div>
         <div><dt>At current luminosity</dt><dd id="hz-current"></dd></div>
@@ -694,6 +740,7 @@
         <div><dt><kbd>C</kbd> / <kbd>,</kbd></dt><dd>Toggle controls</dd></div>
         <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Camera viewpoints</dd></div>
         <div><dt><kbd>D</kbd></dt><dd>Discover &amp; compare</dd></div>
+        <div><dt><kbd>X</kbd></dt><dd>Orbital analysis</dd></div>
         <div><dt><kbd>A</kbd></dt><dd>Toggle Autopilot</dd></div>
         <div><dt><kbd>B</kbd></dt><dd>Disk light / 1.3 mm dust</dd></div>
         <div><dt><kbd>O</kbd> / <kbd>S</kbd> / <kbd>H</kbd> / <kbd>G</kbd></dt><dd>Orbits / Snow / HZ / Gas</dd></div>

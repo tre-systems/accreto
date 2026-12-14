@@ -1,6 +1,8 @@
 //! Accreto — Real-time 3D Solar System Formation Simulator in Rust, WebAssembly, and WebGPU.
 
 #[forbid(unsafe_code)]
+pub mod analysis;
+#[forbid(unsafe_code)]
 pub mod camera;
 #[forbid(unsafe_code)]
 pub mod diagnostics;
@@ -116,7 +118,7 @@ impl AccretoApp {
     }
 
     /// Step astrophysics & render one HDR WebGPU frame.
-    pub fn frame(&mut self, dt_sec: f64) {
+    pub fn frame(&mut self, dt_sec: f64, analysis: bool) {
         if self.graphics.is_device_lost() {
             return;
         }
@@ -186,46 +188,56 @@ impl AccretoApp {
         self.camera.update(dt as f32, followed_pos, self.paused);
 
         let mut needs_reconfigure = false;
-        let output = match self.graphics.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => {
-                self.surface_err_streak = 0;
-                frame
-            }
-            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                self.surface_err_streak = 0;
-                needs_reconfigure = true;
-                frame
-            }
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface_err_streak = self.surface_err_streak.saturating_add(1);
-                if self.surface_err_streak <= 6 {
-                    self.graphics.reconfigure();
-                } else {
-                    console_log!(
-                        "Accreto: persistent swapchain loss ({} frames)",
-                        self.surface_err_streak
-                    );
+        let output = if analysis {
+            None
+        } else {
+            Some(match self.graphics.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(frame) => {
+                    self.surface_err_streak = 0;
+                    frame
                 }
-                return;
-            }
-            wgpu::CurrentSurfaceTexture::Validation => {
-                self.surface_err_streak = self.surface_err_streak.saturating_add(1);
-                if self.surface_err_streak == 1 {
-                    console_log!("Accreto: WebGPU surface validation error while acquiring frame");
+                wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                    self.surface_err_streak = 0;
+                    needs_reconfigure = true;
+                    frame
                 }
-                return;
-            }
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return,
+                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                    self.surface_err_streak = self.surface_err_streak.saturating_add(1);
+                    if self.surface_err_streak <= 6 {
+                        self.graphics.reconfigure();
+                    } else {
+                        console_log!(
+                            "Accreto: persistent swapchain loss ({} frames)",
+                            self.surface_err_streak
+                        );
+                    }
+                    return;
+                }
+                wgpu::CurrentSurfaceTexture::Validation => {
+                    self.surface_err_streak = self.surface_err_streak.saturating_add(1);
+                    if self.surface_err_streak == 1 {
+                        console_log!(
+                            "Accreto: WebGPU surface validation error while acquiring frame"
+                        );
+                    }
+                    return;
+                }
+                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                    return;
+                }
+            })
         };
 
-        let view = output
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view = output.as_ref().map(|frame| {
+            frame
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        });
 
         self.renderer.render(
             &self.graphics.device,
             &self.graphics.queue,
-            &view,
+            view.as_ref(),
             &mut self.sim,
             &self.camera,
             &self.visual,
@@ -236,10 +248,17 @@ impl AccretoApp {
             self.paused,
         );
 
-        output.present();
+        if let Some(frame) = output {
+            frame.present();
+        }
         if needs_reconfigure {
             self.graphics.reconfigure();
         }
+    }
+
+    /// Only transfer the radial grid while the linked analysis plots are open.
+    pub fn solids_json(&self) -> String {
+        serde_json::to_string(&self.sim.solids()).expect("serializable disk inventory")
     }
 
     /// Return a JSON snapshot of current epoch, stellar parameters, counts, selected body, and Mass-Distance chart data.

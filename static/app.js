@@ -1,4 +1,5 @@
 // Accreto — Browser bootstrap, pointer-reveal minimalist HUD, and WebGPU/WASM wiring.
+import { bodyColor, createAnalysis } from './analysis.js';
 import init, { AccretoApp } from './pkg/accreto.js';
 
 // Only an opt-out preference persists; no identifiers or simulation values.
@@ -3588,23 +3589,6 @@ function createMassChart(canvasEl, onPickBodyId) {
   const ctx = canvasEl.getContext('2d');
   let plottedPoints = [];
 
-  const colorForKind = (kind) => {
-    switch (kind) {
-      case 'gas-giant':
-        return '#f5d28e';
-      case 'ice-giant':
-        return '#5c9eff';
-      case 'sub-neptune':
-        return '#67d6ff';
-      case 'ocean-world':
-        return '#4fd1c5';
-      case 'magma-world':
-        return '#ff8a5b';
-      default:
-        return '#e8a468';
-    }
-  };
-
   const draw = (tel) => {
     if (!ctx || !tel) return;
     const rect = canvasEl.getBoundingClientRect();
@@ -3707,7 +3691,7 @@ function createMassChart(canvasEl, onPickBodyId) {
 
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fillStyle = colorForKind(b.kind);
+      ctx.fillStyle = bodyColor(b.kind);
       ctx.globalAlpha = b.mass_me >= 0.08 ? 0.94 : 0.48;
       ctx.fill();
       ctx.globalAlpha = 1;
@@ -4007,6 +3991,21 @@ async function boot() {
       markTelemetryDirty();
     };
 
+    const analysis = createAnalysis({
+      app, markDirty: markTelemetryDirty, signal,
+      follow: id => {
+        if (panelCtrl.isOpen()) panelCtrl.collapse();
+        focusBodyById(id);
+        canvas.focus({ preventScroll: true });
+      },
+    });
+    const analysisPlay = document.getElementById('analysis-play');
+    const analysisSpeed = document.getElementById('analysis-speed');
+    const analysisRate = document.getElementById('analysis-rate');
+    for (const id of ['open-analysis', 'chart-analysis']) {
+      document.getElementById(id).addEventListener('click', analysis.open, { signal });
+    }
+
     const chart = createMassChart(document.getElementById('mass-chart'), focusBodyById);
     const lineup = createSystemLineup(
       document.getElementById('lineup-canvas'),
@@ -4108,6 +4107,8 @@ async function boot() {
       playPauseBtn.textContent = icon;
       playPauseBtn.setAttribute('aria-pressed', String(paused));
       playPauseBtn.setAttribute('aria-label', label);
+      analysisPlay.textContent = icon;
+      analysisPlay.setAttribute('aria-label', label);
       if (clockPlayBtn) {
         clockPlayBtn.textContent = icon;
         clockPlayBtn.setAttribute('aria-pressed', String(paused));
@@ -4223,6 +4224,8 @@ async function boot() {
       app.set_speed(spd);
       const raw = String(speedToSlider(spd, limit));
       const formatted = formatSpeed(spd);
+      analysisSpeed.value = raw;
+      setSliderText(analysisSpeed, analysisRate, formatted);
       speedSlider.value = raw;
       setSliderText(speedSlider, speedReadout, formatted);
       if (clockSpeedSlider) {
@@ -4329,6 +4332,7 @@ async function boot() {
     };
     playPauseBtn.addEventListener('click', togglePlayback);
     clockPlayBtn?.addEventListener('click', togglePlayback);
+    analysisPlay.addEventListener('click', togglePlayback, { signal });
 
     const onSpeedInput = (sourceSlider) => {
       const spd = sliderToSpeed(sourceSlider.value, follow?.limit);
@@ -4341,6 +4345,7 @@ async function boot() {
       setSpeedUi(spd);
     };
     speedSlider.addEventListener('input', () => onSpeedInput(speedSlider));
+    analysisSpeed.addEventListener('input', () => onSpeedInput(analysisSpeed), { signal });
     clockSpeedSlider?.addEventListener('input', () => onSpeedInput(clockSpeedSlider));
 
     inspMoons3dBtn?.addEventListener('click', () => {
@@ -4848,6 +4853,14 @@ async function boot() {
         const tag = activeEl?.tagName;
         const isTextControl = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
 
+        if (analysis.active) {
+          if (!e.repeat && e.key.toLowerCase() === 'x' && tag !== 'SELECT') analysis.close();
+          if (e.code === 'Space' && !isTextControl && tag !== 'A' && tag !== 'BUTTON') {
+            e.preventDefault();
+            if (!e.repeat) togglePlayback();
+          }
+          return;
+        }
         if (document.querySelector('.science-note:popover-open')) return;
         if (e.key === 'Escape') {
           if (infoCtrl.isOpen()) {
@@ -4930,7 +4943,8 @@ async function boot() {
         if (key === 'c' || e.key === ',') {
           e.preventDefault();
           panelCtrl.toggleFromKeyboard();
-        } else if (key === 'd') lab.open();
+        } else if (key === 'x') analysis.open();
+        else if (key === 'd') lab.open();
         else if (key === '1') applyViewPreset('oblique');
         else if (key === '2') applyViewPreset('top');
         else if (key === '3') applyViewPreset('inner');
@@ -5052,6 +5066,7 @@ async function boot() {
 
     const updateTelemetryUi = () => {
       const tel = JSON.parse(app.telemetry_json());
+      if (analysis.active) analysis.update(tel);
       updateBudget();
       lab.update(tel);
       updateBalance(tel.selected_body);
@@ -5086,12 +5101,12 @@ async function boot() {
         stageSnow.textContent = formatAuLabel(tel.snow_line_au);
       }
 
-      if (!chartCard.hidden) {
+      if (!analysis.active && !chartCard.hidden) {
         chartAge.textContent = formatAge(tel.age_myr);
         chart.draw(tel);
       }
 
-      if (systemLineup && !systemLineup.hidden) {
+      if (!analysis.active && systemLineup && !systemLineup.hidden) {
         lineup.draw(tel);
       }
       hasActiveImpacts = Boolean(tel.impacts && tel.impacts.length > 0);
@@ -5131,7 +5146,7 @@ async function boot() {
       const sel = tel.selected_body;
       const point = updateHistory(tel);
       if (sel) {
-        if (window.innerWidth <= 640 && !chartCard.hidden) {
+        if (!analysis.active && window.innerWidth <= 640 && !chartCard.hidden) {
           setChartVisible(false);
         }
         // Subtle continuity feedback if the followed world merged or took a live impact
@@ -5154,6 +5169,7 @@ async function boot() {
           ? `${sel.kind_label} · ${formatMass(sel.mass_me, sel.mass_mj)}${orbit ? ' · ' + formatAuLabel(orbit) : ''}`
           : sel.kind_label;
         inspHzBadge.hidden = !sel.in_habitable_zone;
+        inspHzBadge.textContent = sel.orbit_within_hz ? 'Full orbit in HZ ⓘ' : 'Axis in HZ ⓘ';
         if (inspScaleBadge) {
           const mult = tel.selected_visual_scale;
           if (Number.isFinite(mult) && mult > 0) {
@@ -5179,7 +5195,7 @@ async function boot() {
           }
         }
         inspOrbit.textContent = orbit ? `${orbit.toFixed(orbit < 0.1 ? 3 : 2)} AU` : '—';
-        inspEcc.textContent = `${sel.eccentricity.toFixed(2)} / ${sel.inclination_deg.toFixed(1)}°`;
+        inspEcc.textContent = `${sel.eccentricity.toFixed(3)} / ${sel.inclination_deg.toFixed(1)}°`;
         inspMass.textContent = formatMass(sel.mass_me, sel.mass_mj);
         inspRadius.textContent = `${sel.radius_re.toFixed(2)} R⊕`;
         if (inspDensity) inspDensity.textContent = `${(sel.density_g_cm3 || 0).toFixed(2)} g/cm³`;
@@ -5304,7 +5320,7 @@ async function boot() {
           );
           return;
         }
-        app.frame(dtSec);
+        app.frame(dtSec, analysis.active);
         if (firstFrame) countLaunch();
         lab.afterFrame();
       } catch (err) {
@@ -5320,6 +5336,7 @@ async function boot() {
       // Calm rolling-EMA dynamic resolution governor (keeps tablets & older GPUs near 60 FPS without thrashing)
       if (
         firstFrameDone &&
+        !analysis.active &&
         !app.is_paused() &&
         !document.hidden &&
         pointers.size === 0 &&
@@ -5357,6 +5374,7 @@ async function boot() {
 
       if (!firstFrameDone) {
         firstFrameDone = true;
+        if (new URLSearchParams(location.search).get('view') === 'analysis') analysis.open();
         if (loading) {
           loading.classList.add('fade-out');
           setTimeout(() => {
@@ -5366,6 +5384,7 @@ async function boot() {
       }
 
       const anyHudVisible =
+        analysis.active ||
         lab.isOpen() ||
         panelCtrl.isOpen() ||
         !chartCard.hidden ||
@@ -5373,7 +5392,7 @@ async function boot() {
         !epochStamp.hidden ||
         hasActiveEncounter ||
         (systemLineup && !systemLineup.hidden);
-      const pollMs = hasActiveImpacts ? (compactGpu ? 66 : 33) : (compactGpu ? 200 : 150);
+      const pollMs = analysis.active ? 66 : hasActiveImpacts ? (compactGpu ? 66 : 33) : (compactGpu ? 200 : 150);
       if (telemetryDirty || (anyHudVisible && !app.is_paused() && now - lastTelPoll >= pollMs)) {
         telemetryDirty = false;
         lastTelPoll = now;
@@ -5382,7 +5401,7 @@ async function boot() {
         } catch (err) {
           console.warn('Telemetry update error:', err);
         }
-      } else if (systemLineup && !systemLineup.hidden) {
+      } else if (!analysis.active && systemLineup && !systemLineup.hidden) {
         lineup.advance();
       }
 

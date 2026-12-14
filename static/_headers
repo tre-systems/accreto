@@ -20,6 +20,9 @@
 /physics.html
   Cache-Control: no-cache
 
+/data/*
+  Cache-Control: no-cache
+
 /favicon.svg
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 

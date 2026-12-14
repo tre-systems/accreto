@@ -66,12 +66,7 @@ struct RunSummary {
 fn body_to_record(b: &Body, hz_in: f64, hz_out: f64) -> BodyRecord {
     let m = b.total_mass_me().max(1e-9);
     let kind = b.classify();
-    let in_hz = b.semi_major_axis_au >= hz_in
-        && b.semi_major_axis_au <= hz_out
-        && matches!(
-            kind,
-            BodyKind::Terrestrial | BodyKind::OceanWorld | BodyKind::SuperEarth
-        );
+    let (in_hz, _) = b.hz_membership(hz_in, hz_out);
     BodyRecord {
         kind,
         mass_me: m,
@@ -172,6 +167,9 @@ fn check_state(sim: &Simulation) {
 fn run_single(cfg: SimConfig, target_myr: f64, speed_mult: f64) -> RunSummary {
     let wall_t0 = Instant::now();
     let mut sim = Simulation::new(cfg.clone());
+    if std::env::args().any(|a| a == "--control") {
+        sim.enable_tangential_control();
+    }
     let mut post_gas_start_impacts: Option<u32> = None;
 
     let mut max_outward_tack = 0.0_f64;
@@ -1128,6 +1126,9 @@ fn main() {
     println!("EXPERIMENT 0: FORMATION-ONSET CHRONOLOGY (Zero pre-formed planets at t=0.00 Myr)");
     for &sc in scenarios {
         let mut sim = Simulation::new(SimConfig::for_scenario(sc));
+        if std::env::args().any(|a| a == "--control") {
+            sim.enable_tangential_control();
+        }
         let snap0 = sim.snapshot();
         let mut t_first_planet: Option<f64> = None;
         let mut t_first_inner_rocky: Option<f64> = None;
