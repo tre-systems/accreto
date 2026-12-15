@@ -5,7 +5,7 @@
 // - Disjoint 64-thread-aligned multi-impact ejecta ring buffer (up to 4 simultaneous bursts, zero warp divergence!)
 // - Regime-specific 3D giant-impact ejecta velocity fields (Accretion sheet, ObliqueGiant/Synestia
 //   Moon-forming spiral ribbon, HitAndRun collimated tidal bridge, ErosiveShatter debris cloud)
-//   falling directly into frame-0 Keplerian shear!
+//   with Keplerian shear after injection.
 // - Symplectic drag-before-kick integration with f32 low-speed Taylor guard (0.05x-10x rock-solid)
 // - Radial + vertical Ornstein-Uhlenbeck turbulent diffusion (eliminates artificial hula-hoop wires!)
 // - Smooth snow-line composition blend & Gaussian eccentric post-gas Asteroid / Kuiper belts
@@ -122,8 +122,7 @@ fn main(
 
     var p = particles[idx];
 
-    // 1. Disjoint workgroup-aligned multi-impact anisotropic ejecta injection (NO early return:
-    // newly spawned ejecta falls straight into Keplerian shear on frame 0!)
+    // 1. Disjoint workgroup-aligned multi-impact anisotropic ejecta injection.
     for (var b_idx = 0u; b_idx < burst_count; b_idx = b_idx + 1u) {
         let burst = sim.bursts[b_idx];
         let s_start = burst.slice_regime.x;
@@ -231,7 +230,10 @@ fn main(
             p.vel_size = vec4<f32>(burst.vel_speed.xyz + dir * (v_ej * spd_mult), p_size);
             // comp in [2.0, 3.0]: 2.0 = rocky silicate magma, 3.0 = icy outer-disk steam/ice vapor!
             p.props = vec4<f32>(2.0 + clamp(ice_frac, 0.0, 1.0), 0.06 + 0.08 * h4, 1.45 + 0.45 * h1, h1);
-            break;
+            // The burst origin already includes this frame's orbital motion.
+            // Advancing it again displaces the sparks by a frame at high speed.
+            particles[idx] = p;
+            return;
         }
     }
 

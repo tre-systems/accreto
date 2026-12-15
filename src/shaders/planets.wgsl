@@ -975,28 +975,84 @@ fn shade(in: VsOut) -> vec4<f32> {
         let peak = clamp(body.medium.w / 7500.0, 0.0, 1.0);
         var accum = vec3<f32>(0.0);
         var transmittance = 1.0;
-        let flash_t = pow(max(1.0 - age_t / 0.14, 0.0), 2.8);
-        if (flash_t > 0.002) {
-            let sx = dot(p_closest, scene.camera_right.xyz) / max(rad, 1e-5);
-            let sy = dot(p_closest, scene.camera_up.xyz) / max(rad, 1e-5);
-            let f_ang = atan2(sy, sx);
-            let shock_rays = 0.72 + 0.28 * sin(f_ang * 7.0 + seed_p * 19.0) * cos(f_ang * 11.0 - seed_p * 13.0);
-            let core_pin = exp(-r_norm * r_norm * 54.0);
-            let shock_halo = exp(-r_norm * r_norm * 16.0) * shock_rays;
-            let core_col = impact_blackbody(peak);
-            let rim_col = impact_blackbody(peak * 0.65);
-            let flash_rgb = core_col * core_pin * 1.15 + rim_col * shock_halo * 0.55;
-            accum += flash_rgb * flash_t * intensity;
+        // Intersect the enlarged survivor before integrating the plume.
+        // Distances along the ray are relative to closest approach to the
+        // contact point. A hit-and-run has no attached surface.
+        let host_radius = body.rings.w;
+        let along = dot(body.rings.xyz, rd);
+        let off_axis = length(p_closest + body.rings.xyz - along * rd);
+        let near_side = -along - sqrt(max(host_radius * host_radius - off_axis * off_axis, 0.0));
+        let pixel = max(1e-7, 2.0 * scene.viewport.w * t_closest / scene.viewport.y);
+        let covers = (1.0 - smoothstep(host_radius - pixel, host_radius + pixel, off_axis))
+            * smoothstep(0.0, 1.5 * pixel, host_radius);
+        let exposed = mix(1.0, smoothstep(-0.26 * rad, 0.02 * rad, near_side), covers);
+
+        // Contact light. A compact saturated core gives way to the colour
+        // of the hot material. Only the optical glint is camera-aligned.
+        let q_sky = p_closest / max(rad, 1e-6);
+        let pixel_r = pixel / max(rad, 1e-6);
+        let flash_t = exp(-age_t * 14.0) * (1.0 - smoothstep(0.12, 0.38, age_t));
+        let hot_col = impact_blackbody(peak);
+        let power = sqrt(intensity);
+        if (flash_t > 0.001) {
+            let sx = dot(q_sky, scene.camera_right.xyz);
+            let sy = dot(q_sky, scene.camera_up.xyz);
+            let d2 = r_norm * r_norm;
+            let core = exp(-d2 * 16.0);
+            let halo = exp(-d2 * 2.45);
+            let width = max(0.043, pixel_r * 0.72);
+            let glint = (exp(-abs(sy) / width - abs(sx) * 1.85)
+                + 0.6 * exp(-abs(sx) / width - abs(sy) * 2.55)) * (0.043 / width);
+            accum += hot_col * power * exposed * flash_t * (9.0 * core + 1.35 * halo + 1.9 * glint);
         }
 
-        // 2. 12-step 3D volumetric raymarch through expanding anisotropic vapor & dust envelope
-        let expansion = select(select(2.25, 2.65, regime > 2.5), 1.35, regime < 0.5);
-        let r_env = rad * (0.75 + expansion * pow(age_t, 0.56));
+        // A thin, tilted sheet of incandescent ejecta. Project a finite
+        // thickness so the rim stays smooth even when viewed edge-on.
+        let expansion = select(select(2.25, 2.65, regime > 2.5), 1.65, regime < 0.5);
+        let spread = pow(age_t, 0.56);
+        let r_env = rad * (0.75 + expansion * spread);
+        let shell_t = smoothstep(0.0, 0.065, age_t) * (1.0 - smoothstep(0.10, 0.64, age_t));
+        if (shell_t > 0.0 && r_norm < 3.55) {
+            let mu = dot(rd, w_n);
+            let tilt = dot(q_sky, w_n);
+            let flatten = select(0.22, 0.54, regime > 2.5);
+            let inv = 1.0 / (mu * mu + flatten);
+            let projected = q_sky - rd * (tilt * mu * inv);
+            let theta = atan2(dot(projected, v_sh), dot(projected, u_ax) + 1e-6);
+            let phase = theta + seed_p * 6.28318 + 0.34 * spread;
+            let shear = sin(phase * 3.0) * 0.075 + sin(phase * 7.0 + seed_p) * 0.042;
+            let reach = (0.19 + (0.85 + expansion) * spread) * (1.0 + shear);
+            let offset = sqrt(dot(q_sky, q_sky) + tilt * tilt * inv) - reach;
+            let width = 0.07 + 0.14 * age_t;
+            let blur = sqrt(width * width + pixel_r * pixel_r);
+            let rim = exp(-offset * offset / (blur * blur)) * width / blur;
+            let strands = 0.5 + 0.5 * sin(phase * 9.0 + 1.8 * sin(phase * 4.0));
+            let lobes = 0.5 + 0.5 * cos(2.0 * theta + b_param);
+            let extent_px = reach / pixel_r;
+            let ridges = mix(0.5, strands, smoothstep(2.0, 8.0, extent_px));
+            let breakup = (0.08 + lobes * lobes) * (0.18 + ridges * ridges);
+            let sheet_z = -tilt * mu * inv * rad;
+            let visible = mix(1.0, smoothstep(-pixel - 0.1 * rad, pixel + 0.1 * rad, near_side - sheet_z), covers);
+            // Uneven fans of bright splinters, fixed to the impact plane.
+            // Integer angular harmonics meet across the atan2 seam.
+            let curl = theta + seed_p * 6.28318 + 0.14 * offset * (0.35 + b_param);
+            let fork = sin(5.0 * curl + seed_p * 7.0);
+            let branch = sin(3.0 * curl - seed_p * 4.0);
+            let thread = sin(19.0 * curl + 1.85 * fork + 1.1 * branch);
+            let tip = offset - (0.14 + 0.135 * branch);
+            let spray = smoothstep(0.78, 1.0, thread) * smoothstep(7.0, 21.0, extent_px)
+                * exp(-tip * tip * (27.0 - 13.0 * branch))
+                * (0.06 + 0.94 * ridges * ridges) * (0.55 + 0.45 * fork);
+            accum += hot_col * power * shell_t * visible
+                * (breakup * (1.45 * rim + 0.18 * exp(-offset * offset * 9.0)) + 1.65 * spray);
+        }
+
+        // The vapor cools and leaves a slower cloud of illuminated dust.
         let disc_env = r_env * r_env - dot(p_closest, p_closest);
         if (disc_env > 0.0) {
             let s_disc = sqrt(disc_env);
-            let t0 = max(-b - s_disc, 0.02);
-            let t1 = -b + s_disc;
+            let t0 = max(-b - s_disc, 1e-5);
+            let t1 = -b + min(s_disc, mix(s_disc, near_side, covers));
             if (t1 > t0) {
                 let steps = 12;
                 let dt_s = (t1 - t0) / f32(steps);
@@ -1013,7 +1069,7 @@ fn shade(in: VsOut) -> vec4<f32> {
                 }
                 let star_phase = scatter / max(flux, 1e-8);
                 let seed_vec = vec3<f32>(seed_p * 11.7, seed_p * 17.3, seed_p * 23.9);
-                let fade_env = smoothstep(0.0, 0.06, age_t) * pow(1.0 - age_t, 1.35) * intensity;
+                let fade_env = smoothstep(0.0, 0.045, age_t) * pow(1.0 - age_t, 1.20) * power;
 
                 for (var s_i = 0; s_i < steps; s_i = s_i + 1) {
                     let t_cur = t0 + (f32(s_i) + 0.5) * dt_s;
@@ -1075,7 +1131,7 @@ fn shade(in: VsOut) -> vec4<f32> {
                     let emit_col = impact_blackbody(peak * local_t) * smoothstep(0.06, 0.23, peak * local_t);
                     let dust_phase = smoothstep(0.24, 0.68, age_t);
                     let dust_col = mix(vec3<f32>(0.44, 0.26, 0.16), vec3<f32>(0.42, 0.56, 0.72), ice_f) * star_phase;
-                    let step_rad = emit_col * (1.0 - dust_phase * 0.86) + dust_col * dust_phase * 0.55;
+                    let step_rad = emit_col * (2.35 - dust_phase * 2.15) + dust_col * dust_phase * 0.82;
 
                     let ds = dt_s / max(r_env, 1e-4);
                     let sigma_abs = dens * dust_phase * 0.55;

@@ -89,8 +89,8 @@ fn vs_main(
     let focus = clamp(scene.camera_pos.w, 0.0, 1.0);
     // Keep a few large fragments visible without letting an entire
     // workgroup of overlapping luminous streaks wash out the inner disk.
-    let fragment = smoothstep(0.72, 1.0, p.props.w);
-    let spark_limit = mix(0.0031 + 0.0021 * fragment, 0.0030, focus);
+    let fragment = smoothstep(0.82, 1.0, fract(19.73 * p.props.w));
+    let spark_limit = mix(0.0031 + 0.0048 * fragment, 0.0030, focus);
     let world_size = p.vel_size.w * mix(mix(0.44, 0.54, gas), 1.38, hot);
     let min_world = clip_center.w * mix(0.0017, 0.0020, hot);
     // Crisp sub-pixel pinpoint cosmic grains & asteroid belts (tighter in cleared systems!)
@@ -104,7 +104,7 @@ fn vs_main(
     var basis_u = scene.camera_up.xyz;
     var sx = 1.0;
     var sy = 1.0;
-    if (is_ejecta && heat > 0.42) {
+    if (is_ejecta && heat > 0.15) {
         let vel = p.vel_size.xyz;
         let vx = dot(vel, scene.camera_right.xyz);
         let vy = dot(vel, scene.camera_up.xyz);
@@ -113,8 +113,8 @@ fn vs_main(
             let dir2 = vec2<f32>(vx, vy) / vlen;
             basis_r = scene.camera_right.xyz * dir2.x + scene.camera_up.xyz * dir2.y;
             basis_u = -scene.camera_right.xyz * dir2.y + scene.camera_up.xyz * dir2.x;
-            sx = 1.0 + 0.86 * smoothstep(0.42, 1.75, heat) * smoothstep(0.04, 0.38, vlen);
-            sy = 1.0 - 0.18 * smoothstep(0.42, 0.75, heat);
+            sx = 1.0 + (0.65 + fragment) * smoothstep(0.15, 0.99, heat) * smoothstep(0.04, 0.38, vlen);
+            sy = 1.0 - 0.22 * smoothstep(0.15, 0.75, heat);
             size = min(size, clip_center.w * (1.28 * spark_limit) / sx);
         }
     }
@@ -134,7 +134,7 @@ fn vs_main(
         let ice_f = clamp(comp - 2.0, 0.0, 1.0);
         let t_bb = clamp(heat * 0.5, 0.0, 1.0);
         let dust = mix(rock_col, ice_col, ice_f) * 0.58;
-        col = mix(dust, impact_blackbody(t_bb), smoothstep(0.08, 0.21, t_bb));
+        col = mix(dust, impact_blackbody(t_bb), smoothstep(0.04, 0.16, t_bb));
     } else {
         let c_t = clamp(comp, 0.0, 1.0);
         let base_c = select(
@@ -167,7 +167,7 @@ fn vs_main(
     // Reduce crowding around the tracked planet. Leave fresh ejecta visible.
     let visible_dust = mix(1.0, 0.34, focus) * select(1.0, 0.16, scene.flags.x > 1.5);
     let density_balance = mix(0.28, 0.17, gas) * visible_dust;
-    let ejecta_gain = mix(0.092, 0.24, fragment) * mix(0.72, 1.0, smoothstep(0.2, 1.4, heat));
+    let ejecta_gain = mix(0.12, 0.64, fragment) * mix(0.68, 1.0, smoothstep(0.12, 0.52, heat));
     let intensity = bright * illum * fwd_glint * area_comp * lane_atten * near_lens_fade * sub_fade * mix(density_balance, ejecta_gain, hot);
 
     var out: VsOut;

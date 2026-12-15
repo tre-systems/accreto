@@ -3,7 +3,7 @@
 //! Pipeline order per frame:
 //! 1. Compute pass (`disk_compute.wgsl`): fused inner substeps (2..16) advancing 16k-131k particles
 //!    under central star + top-32 planet gravity, live DiskGrid eta(r) drag & vertical turbulence,
-//!    and reliable giant-impact ejecta injection (substep 0, zero write_buffer overwrite race!).
+//!    and injecting impact particles at the current frame's position.
 //! 2. Half-Res Volumetric Nebula Pass (`nebula_disk.wgsl`): 28–40 step Beer-Lambert flared disk with
 //!    Henyey-Greenstein forward scattering, edge-on dark dust lane, ALMA dark gaps, & HH jets.
 //! 3. Full-Res HDR Scene Pass:
@@ -18,7 +18,8 @@
 use crate::camera::Camera;
 use crate::disk::GRID_BINS;
 use crate::physics::{
-    BodyKind, MAX_GPU_BODIES, Moon, MoonComposition, OrbitGuide, Simulation, StarRole,
+    Body, BodyKind, ImpactEvent, ImpactRegime, MAX_GPU_BODIES, Moon, MoonComposition, OrbitGuide,
+    Simulation, StarRole,
 };
 use crate::postprocess::{NEBULA_FORMAT, PostProcess};
 use crate::units::{
@@ -294,6 +295,39 @@ fn light_visibility(pos: Vec3, lights: &[[f32; 4]; 3], radii: &[f32; 3]) -> [f32
         }
     }
     visibility
+}
+
+// The initial sparks and the plume share the rendered survivor's position
+// between ticks. A grazing encounter has its own independent trajectory.
+fn impact_origin<'a>(sim: &'a Simulation, ev: &ImpactEvent) -> (Vec3, Option<&'a Body>) {
+    if ev.regime != ImpactRegime::HitAndRun
+        && let Some(body) = sim.body_by_id(ev.survivor_id)
+    {
+        return (sim.display_position(body).as_vec3(), Some(body));
+    }
+    (ev.pos.as_vec3(), None)
+}
+
+// A bounded angular footprint keeps the initial flash resolvable in wide
+// views. The ballistic particles still travel at their original world scale.
+fn impact_display_radius(
+    radius: f32,
+    intensity: f32,
+    host_distance: f32,
+    depth: f32,
+    zoom_scale: f32,
+    mode: PlanetScaleMode,
+) -> f32 {
+    let local = (host_distance * 0.28).max(0.012);
+    if mode == PlanetScaleMode::TrueScale {
+        return (radius * 0.12).min(local);
+    }
+    let depth = depth.max(1e-5);
+    let strength = ((intensity - 0.5) * 0.5).clamp(0., 1.).sqrt();
+    let base = (radius * zoom_scale.clamp(0.10, 1.45)).min(local);
+    let glow = (depth * (0.013 + 0.023 * strength)).min(0.46 * host_distance + 0.003 * depth);
+    // Combine in quadrature to avoid a visible size change at the crossover.
+    (base * base + glow * glow).sqrt().min(0.105 * depth)
 }
 
 impl Renderer {
@@ -1128,9 +1162,10 @@ impl Renderer {
         let mut bursts = [GpuImpactBurst::zeroed(); MAX_IMPACT_BURSTS];
         let mut burst_count = 0usize;
         let max_quota = ((self.particle_count / 12) / WORKGROUP_SIZE).max(2) * WORKGROUP_SIZE;
-        for ev in &mut sim.impact_events {
+        for index in 0..sim.impact_events.len() {
+            let ev = &sim.impact_events[index];
             if !ev.ejecta_spawned && burst_count < MAX_IMPACT_BURSTS {
-                ev.ejecta_spawned = true;
+                let (origin, _) = impact_origin(sim, ev);
                 let raw_quota =
                     (512.0 + 768.0 * ev.intensity.sqrt() + 420.0 * ev.ejecta_mass_me.sqrt())
                         .clamp(512.0, 1920.0) as u32;
@@ -1140,12 +1175,7 @@ impl Renderer {
                 self.ejecta_cursor = (start + quota) % self.particle_count;
 
                 bursts[burst_count] = GpuImpactBurst {
-                    pos_intensity: [
-                        ev.pos.x as f32,
-                        ev.pos.y as f32,
-                        ev.pos.z as f32,
-                        ev.intensity,
-                    ],
+                    pos_intensity: origin.extend(ev.intensity).to_array(),
                     vel_speed: [
                         ev.vel.x as f32,
                         ev.vel.y as f32,
@@ -1172,6 +1202,7 @@ impl Renderer {
                     ],
                     slice_regime: [start, quota, ev.regime as u32, ev.peak_temp_k.to_bits()],
                 };
+                sim.impact_events[index].ejecta_spawned = true;
                 burst_count += 1;
             }
         }
@@ -1524,10 +1555,15 @@ impl Renderer {
             let mut fill = Vec3::ZERO;
             let mut fill_direction = Vec3::ZERO;
             for ev in &sim.impact_events {
-                if ev.age_t >= 0.42 || ev.survivor_id == b.id {
+                if ev.age_t >= 0.42 {
                     continue;
                 }
-                let delta = ev.pos.as_vec3() - pos;
+                let delta = if ev.survivor_id == b.id && ev.regime != ImpactRegime::HitAndRun {
+                    // A light at the survivor's centre has no incident direction.
+                    ev.impact_axis.as_vec3() * ev.radius_au * 0.5
+                } else {
+                    ev.pos.as_vec3() - pos
+                };
                 let attenuation = 1. + delta.length_squared() / ev.radius_au.powi(2);
                 let energy = ev.intensity * (1. - ev.age_t / 0.42).powi(3) / attenuation;
                 fill_direction += delta.normalize_or_zero() * energy;
@@ -1673,24 +1709,42 @@ impl Renderer {
 
         // Co-orbiting 3D volumetric blackbody giant-impact plumes (kind = 10.0, zero extra buffer bytes!)
         for ev in &sim.impact_events {
-            let pos = Vec3::new(ev.pos.x as f32, ev.pos.y as f32, ev.pos.z as f32);
+            let (pos, host) = impact_origin(sim, ev);
+            let surface = host.map_or(0., |body| {
+                let rings = body.rings(sim.gas_fraction, sim.age_myr, host_mass);
+                camera.body_radius(
+                    body,
+                    star_vis_rad_f64,
+                    rings.strength.abs() > 0.05,
+                    free_zoom_scale,
+                    visual.scale_mode,
+                    blend_focus_id == Some(body.id),
+                ) as f32
+            });
+            let offset = ev.impact_axis.as_vec3() * surface;
+            let contact = pos + offset;
             let vel_dir = ev.rel_vel_dir.as_vec3();
             let regime_seed = (ev.regime as u32 as f32) + ev.seed.clamp(0.0, 0.98) * 0.5;
-            let plume_scale = match visual.scale_mode {
-                PlanetScaleMode::TrueScale => 0.12_f32,
-                PlanetScaleMode::Adaptive => (free_zoom_scale as f32).clamp(0.10, 1.45),
-            };
-            let plume_rad = (ev.radius_au * plume_scale).min((pos.length() * 0.28).max(0.012));
+            let plume_rad = impact_display_radius(
+                ev.radius_au,
+                ev.intensity,
+                pos.length(),
+                (pos - eye).dot(forward),
+                free_zoom_scale as f32,
+                visual.scale_mode,
+            );
             let plume_dist = (pos - eye).length();
             let plume_sort_key = (plume_dist - plume_rad * 0.45).max(0.0).powi(2);
             self.planet_scratch.push((
                 plume_sort_key,
                 GpuPlanet {
                     appearance: Appearance {
+                        // Preserve the host offset and radius for ray occlusion.
+                        rings: offset.extend(surface).to_array(),
                         medium: ev.plane_normal.as_vec3().extend(ev.peak_temp_k).to_array(),
                         ..Default::default()
                     },
-                    pos_rad: [pos.x, pos.y, pos.z, plume_rad],
+                    pos_rad: contact.extend(plume_rad).to_array(),
                     comp: [
                         ev.impact_axis.x as f32,
                         ev.impact_axis.y as f32,
@@ -2296,6 +2350,26 @@ mod tests {
     use super::*;
     use crate::scenarios::{ScenarioId, SimConfig};
     use glam::DVec3;
+
+    #[test]
+    fn impact_glow_resolves_in_a_wide_view_and_stays_local_up_close() {
+        let adaptive = |power, orbit, depth| {
+            impact_display_radius(0.06, power, orbit, depth, 1., PlanetScaleMode::Adaptive)
+        };
+        let depth = 30.;
+        let small = adaptive(0.5, 3., depth);
+        let giant = adaptive(2.5, 3., depth);
+        let px = 540. / (2. * depth * (21_f32.to_radians()).tan());
+        assert!(small * px > 8. && giant * px < 28.);
+        assert!(small < giant);
+        assert!(adaptive(2.5, 0.1, depth) < small);
+        assert!(adaptive(2.5, 3., 0.025) <= 0.105 * 0.025);
+        let exact = |power, distance| {
+            impact_display_radius(0.06, power, 3., distance, 1., PlanetScaleMode::TrueScale)
+        };
+        assert_eq!(exact(0.5, depth), exact(2.5, 1.));
+        assert_eq!(exact(0.5, depth), 0.06 * 0.12);
+    }
 
     #[test]
     fn stellar_eclipses_use_physical_radii_and_front_to_back_order() {
