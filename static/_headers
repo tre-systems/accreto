@@ -38,6 +38,15 @@
 /frontiers.html
   Cache-Control: no-cache
 
+/balance
+  Cache-Control: no-cache
+
+/balance/
+  Cache-Control: no-cache
+
+/balance.html
+  Cache-Control: no-cache
+
 /stability
   Cache-Control: no-cache
 

@@ -60,6 +60,7 @@ pub struct DiskBounds {
 #[derive(Clone)]
 struct TransportBand {
     gaussian: [f64; GRID_BINS],
+    contrast: f64,
     growth_myr: f64,
     fade_start: f64,
 }
@@ -72,7 +73,7 @@ impl TransportBand {
         }
         let growth = ramp(age_myr / self.growth_myr);
         let fade = ramp((age_myr / lifetime_myr - self.fade_start) / 0.35);
-        2. * growth * (1. - fade)
+        self.contrast * growth * (1. - fade)
     }
 }
 
@@ -884,7 +885,7 @@ impl DiskGrid {
 
     /// Opt-in, resolved variations in radial transport inspired by Stadler
     /// et al. (2022). Positions and lifetimes are experimental priors.
-    pub(crate) fn enable_evolving_rings(&mut self, star_mass_solar: f64, seed: u64) {
+    pub(crate) fn enable_evolving_rings(&mut self, star_mass_solar: f64, seed: u64, contrast: f64) {
         use rand::{RngExt, SeedableRng, rngs::StdRng};
         // Separate stream so the planet and disk draws remain paired.
         let mut rng = StdRng::seed_from_u64(seed ^ 0x4f55_5445_5252_494e);
@@ -914,11 +915,26 @@ impl DiskGrid {
             };
             TransportBand {
                 gaussian,
+                contrast,
                 growth_myr,
                 fade_start: 0.5 + 0.75 * rng.random::<f64>(),
             }
         });
         self.transport_bands = Some(Box::new(bands));
+    }
+
+    /// Annular inventory with partial cells at both boundaries.
+    pub(crate) fn pebbles_between(&self, lo: f64, hi: f64) -> f64 {
+        let edge = (0.5 * self.d_ln_r).exp();
+        self.r
+            .iter()
+            .zip(self.sigma_p.iter())
+            .map(|(r, sigma)| {
+                let a = (r / edge).clamp(lo, hi);
+                let b = (r * edge).clamp(lo, hi);
+                sigma * PI * (b * b - a * a)
+            })
+            .sum()
     }
 
     /// A stationary external pressure feature. Modify the pressure gradient
@@ -1118,7 +1134,7 @@ mod tests {
     fn transport_bands_have_finite_lifetimes_and_respect_disk_edges() {
         let mut disk = DiskGrid::new(1., 1., 1., 4e-4);
         let control = disk.clone();
-        disk.enable_evolving_rings(1., 321);
+        disk.enable_evolving_rings(1., 321, 2.);
         assert_eq!(disk.sigma_g, control.sigma_g);
         assert_eq!(disk.sigma_p, control.sigma_p);
         assert_eq!(disk.eta, control.eta);
@@ -1130,12 +1146,12 @@ mod tests {
             assert_eq!(band.strength(5., 3.), 0.);
             assert!(band.gaussian.iter().any(|g| *g > 0.95));
         }
-        disk.enable_evolving_rings(1., 321);
+        disk.enable_evolving_rings(1., 321, 2.);
         assert_eq!(
             disk.transport_bands.as_ref().unwrap()[0].gaussian,
             bands[0].gaussian
         );
-        disk.enable_evolving_rings(1., 322);
+        disk.enable_evolving_rings(1., 322, 2.);
         assert_ne!(
             disk.transport_bands.as_ref().unwrap()[0].gaussian,
             bands[0].gaussian
@@ -1150,7 +1166,7 @@ mod tests {
                 ..DiskBounds::default()
             },
         );
-        truncated.enable_evolving_rings(1., 321);
+        truncated.enable_evolving_rings(1., 321, 2.);
         for band in truncated.transport_bands.unwrap().iter() {
             for (r, g) in truncated.r.iter().zip(band.gaussian) {
                 if g > 0.95 {
@@ -1166,7 +1182,7 @@ mod tests {
         // Track a nonuniform vapor pulse separately from the total gas mass.
         for star in [0.2, 1., 1.4] {
             let mut disk = DiskGrid::new(star, 1., 1., 4e-4);
-            disk.enable_evolving_rings(star, 321);
+            disk.enable_evolving_rings(star, 321, 2.);
             for k in 0..GRID_BINS {
                 if (4.0..15.0).contains(&disk.r[k]) {
                     disk.vapor[k] = 0.02 * disk.sigma_g[k];
@@ -1189,19 +1205,25 @@ mod tests {
     }
 
     #[test]
+    fn pebble_inventory_partitions_even_at_partial_cells() {
+        let d = DiskGrid::new(1., 1., 1., 4e-4);
+        let edges = [0., 2., 8., 32., 1e6];
+        let sum = edges
+            .windows(2)
+            .map(|p| d.pebbles_between(p[0], p[1]))
+            .sum::<f64>();
+        assert!((sum - d.total_pebble_mass_me).abs() < 1e-10);
+        assert_eq!(d.pebbles_between(8., 8.), 0.);
+    }
+
+    #[test]
     fn evolving_rings_redistribute_pebbles() {
         let mut control = DiskGrid::new(1., 1., 1., 4e-4);
         let mut disk = control.clone();
-        disk.enable_evolving_rings(1., 321);
+        disk.enable_evolving_rings(1., 321, 2.);
         let mut fine = disk.clone();
         let mut previous = disk.total_gas_mass_me + disk.total_pebble_mass_me;
-        let extent = (0.5 * disk.d_ln_r).exp();
-        let area = disk.r.map(|r| {
-            let a = (r / extent).clamp(8., 32.);
-            let b = (r * extent).clamp(8., 32.);
-            PI * (b * b - a * a)
-        });
-        let mass = |d: &DiskGrid| d.sigma_p.iter().zip(area).map(|(p, a)| p * a).sum::<f64>();
+        let mass = |d: &DiskGrid| d.pebbles_between(8., 32.);
         let traps = |d: &DiskGrid| {
             d.eta
                 .windows(2)

@@ -422,7 +422,8 @@ export function createAnalysis({ app, markDirty, follow, signal }) {
       chooser.disabled = !bodies.length;
     }
     const experiment = tel.profile && tel.profile !== 'standard' ? ' · ' + formationLabel(tel.profile) : '';
-    el('system').textContent = tel.scenario_label + experiment + ' · Seed ' + tel.seed_str;
+    const fine = tel.fine_orbits && tel.post_gas_years != null ? ' · Fine steps' : '';
+    el('system').textContent = tel.scenario_label + experiment + fine + ' · Seed ' + tel.seed_str;
     const merged = tel.giant_mergers ? ' · ' + tel.giant_mergers + (tel.giant_mergers === 1 ? ' giant merger' : ' giant mergers') : '';
     const late = tel.post_gas_years == null ? '' : ' · ' + tel.post_gas_years.toFixed(1) + ' yr since gas cutoff';
     el('time').textContent = tel.age_myr.toFixed(2) + ' Myr · ' + tel.orbital_years.toFixed(1) + ' orbital yr' + late + merged;

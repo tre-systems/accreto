@@ -158,12 +158,38 @@ pub enum FormationModel {
     Balanced,
     Evolution,
     Receding,
+    Inertia,
+    FaintRings,
+    Partial,
+    Moderate,
+    ModerateDrift,
+}
+
+impl FormationModel {
+    pub(crate) fn ring_contrast(self) -> Option<f64> {
+        match self {
+            Self::Structured | Self::Balanced => Some(2.),
+            Self::FaintRings | Self::Partial => Some(0.5),
+            Self::Moderate | Self::ModerateDrift => Some(1.),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn planet_inertia(self) -> bool {
+        matches!(
+            self,
+            Self::Inertia | Self::Partial | Self::Moderate | Self::ModerateDrift
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SimConfig {
     #[serde(default)]
     pub profile: FormationModel,
+    /// Resolve shorter periapse passages after gas dispersal.
+    #[serde(default)]
+    pub fine_orbits: bool,
     pub scenario: ScenarioId,
     /// Stellar hierarchy topology (Single, CloseBinary P-type, WideBinary S-type, or Hierarchical Trinary).
     #[serde(default)]
@@ -206,6 +232,7 @@ impl SimConfig {
             ScenarioId::SolarAnalog => Self {
                 scenario,
                 profile: FormationModel::Standard,
+                fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
                 star_mass_solar: 1.0,
                 companion_mass_solar: 0.0,
@@ -223,6 +250,7 @@ impl SimConfig {
             ScenarioId::CompactSuperEarths => Self {
                 scenario,
                 profile: FormationModel::Standard,
+                fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
                 star_mass_solar: 0.35,
                 companion_mass_solar: 0.0,
@@ -240,6 +268,7 @@ impl SimConfig {
             ScenarioId::HotJupiter => Self {
                 scenario,
                 profile: FormationModel::Standard,
+                fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
                 star_mass_solar: 1.10,
                 companion_mass_solar: 0.0,
@@ -257,6 +286,7 @@ impl SimConfig {
             ScenarioId::HeavyMultiGiant => Self {
                 scenario,
                 profile: FormationModel::Standard,
+                fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
                 star_mass_solar: 1.35,
                 companion_mass_solar: 0.0,
@@ -274,6 +304,7 @@ impl SimConfig {
             ScenarioId::MetalPoorRocky => Self {
                 scenario,
                 profile: FormationModel::Standard,
+                fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
                 star_mass_solar: 0.92,
                 companion_mass_solar: 0.0,
@@ -291,6 +322,7 @@ impl SimConfig {
             ScenarioId::GrandTack => Self {
                 scenario,
                 profile: FormationModel::Standard,
+                fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
                 star_mass_solar: 1.0,
                 companion_mass_solar: 0.0,
@@ -308,6 +340,7 @@ impl SimConfig {
             ScenarioId::TrappistResonant => Self {
                 scenario,
                 profile: FormationModel::Standard,
+                fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
                 star_mass_solar: 0.12,
                 companion_mass_solar: 0.0,
@@ -325,6 +358,7 @@ impl SimConfig {
             ScenarioId::Circumbinary => Self {
                 scenario,
                 profile: FormationModel::Standard,
+                fine_orbits: false,
                 star_architecture: StarArchitecture::CloseBinary,
                 star_mass_solar: 0.96,
                 companion_mass_solar: 0.46,
@@ -342,6 +376,7 @@ impl SimConfig {
             ScenarioId::WideBinary => Self {
                 scenario,
                 profile: FormationModel::Standard,
+                fine_orbits: false,
                 star_architecture: StarArchitecture::WideBinary,
                 star_mass_solar: 1.05,
                 companion_mass_solar: 0.78,
@@ -359,6 +394,7 @@ impl SimConfig {
             ScenarioId::HierarchicalTrinary => Self {
                 scenario,
                 profile: FormationModel::Standard,
+                fine_orbits: false,
                 star_architecture: StarArchitecture::Trinary,
                 star_mass_solar: 0.95,
                 companion_mass_solar: 0.42,

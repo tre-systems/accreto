@@ -22,14 +22,15 @@ impl Simulation {
         // display sample. This estimate never feeds the physical trajectory.
         let mu = self.host_mass_solar() + b.total_mass_solar();
         let field = |p: DVec3| {
-            let r2 = p.length_squared() + 1e-8;
+            let r2 = p.length_squared() + self.stellar_softening2();
             p * (-mu / (r2 * r2.sqrt()))
         };
         let other = b.acc - field(b.pos);
         let v = b.vel + b.acc * (dt / 6.);
         let mid = b.pos + v * (dt * 0.5);
         let a = field(mid) + other;
-        let corrected = a - mu * (dt * dt / 24.) * Self::field_derivative(mid, a, 1e-8);
+        let corrected =
+            a - mu * (dt * dt / 24.) * Self::field_derivative(mid, a, self.stellar_softening2());
         let outgoing = v + corrected * (dt * (2. / 3.));
         let end = mid + outgoing * (dt * 0.5);
         (end, outgoing + (field(end) + other) * (dt / 6.))
@@ -50,11 +51,12 @@ impl Simulation {
         let bodies = &self.bodies;
         let n = bodies.len();
         let eps2 = self.pair_softening2();
+        let star_eps2 = self.stellar_softening2();
         let grad = &mut self.gradient;
         grad.clear();
         let mut origin = DVec3::ZERO;
         for b in bodies {
-            let g = Self::field_derivative(b.pos, b.acc, 1e-8);
+            let g = Self::field_derivative(b.pos, b.acc, star_eps2);
             origin += b.total_mass_solar() * g;
             grad.push(-m * g);
         }
@@ -153,6 +155,63 @@ mod tests {
                     "{fd:?} vs {g:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn late_gravity_tracks_a_kepler_orbit_for_a_thousand_periods() {
+        let mut initial = Simulation::new(SimConfig::default());
+        initial.bodies.truncate(1);
+        initial.gas_fraction = 0.;
+        initial.bodies[0].gas_me = 300.;
+        let star = initial.host_mass_solar();
+        let mu = star + initial.bodies[0].total_mass_solar();
+        let a: f64 = 0.072;
+        let period = (a.powi(3) / mu).sqrt();
+        for e in [0.2, 0.6] {
+            let run = |fine| {
+                let mut sim = initial.clone();
+                sim.config.fine_orbits = fine;
+                let p0 = DVec3::X * (a * (1. - e));
+                sim.bodies[0].pos = p0;
+                sim.bodies[0].vel = -DVec3::Z * (mu * (1. + e) / p0.length()).sqrt();
+                assert_eq!(sim.stellar_softening2(), 1e-8);
+                sim.cutoff = Some(GasCutoff {
+                    age_myr: 0.,
+                    orbital_years: 0.,
+                    impacts: 0,
+                    ticks: 0,
+                    bodies: 1,
+                });
+                let subdivisions = sim.orbital_subdivisions(star);
+                if fine {
+                    // The initial phase should not change a bound orbit's timestep.
+                    sim.bodies[0].pos = -DVec3::X * (a * (1. + e));
+                    sim.bodies[0].vel =
+                        DVec3::Z * (mu * (1. - e) / sim.bodies[0].pos.length()).sqrt();
+                    assert_eq!(sim.orbital_subdivisions(star), subdivisions);
+                    sim.bodies[0].pos = p0;
+                    sim.bodies[0].vel = -DVec3::Z * (mu * (1. + e) / p0.length()).sqrt();
+                }
+                // Round up to a whole number of uniform steps per orbit. This
+                // isolates the base step and force law from encounters and growth.
+                let n =
+                    (period * subdivisions as f64 / (TICK_SEC * ORBIT_YR_PER_SEC)).ceil() as usize;
+                let h = period * CODE_TIME_PER_YEAR / n as f64;
+                sim.compute_accelerations();
+                for _ in 0..1000 * n {
+                    sim.forward_substep(h, 0.);
+                }
+                let b = &sim.bodies[0];
+                let apsis = b.vel.cross(b.pos.cross(b.vel)) / mu - b.pos.normalize();
+                let error = b.pos.distance(p0) / a;
+                let angle = apsis.z.atan2(apsis.x).abs().to_degrees();
+                println!("e={e} fine={fine} steps={n} offset/a={error:.6e} apsis_deg={angle:.6e}");
+                (error, angle)
+            };
+            let normal = run(false);
+            let fine = run(true);
+            assert!(fine.0 < normal.0 && fine.1 < normal.1);
         }
     }
 

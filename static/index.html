@@ -315,6 +315,13 @@
               <label for="formation-model">Model</label>
               <select id="formation-model" aria-label="Formation model">
                 <option value="standard">Standard</option>
+                <optgroup label="Migration and dust" data-study="/balance#physics">
+                  <option value="inertia">Giant inertia</option>
+                  <option value="faint-rings">Weak rings</option>
+                  <option value="partial">Weak + inertia</option>
+                  <option value="moderate">Moderate + inertia</option>
+                  <option value="moderate-drift">Moderate + corotation</option>
+                </optgroup>
                 <optgroup label="Formation experiments">
                   <option value="structured">Evolving rings</option>
                   <option value="gradient">Wave torque</option>
@@ -338,7 +345,15 @@
                   <option value="coupled">Ring + unbraked Type I</option>
                 </optgroup>
               </select>
-              <a class="mini-pill" href="/frontiers" target="_blank" rel="noopener" aria-label="Formation experiments and results">Study ↗</a>
+              <a class="mini-pill" id="formation-study" href="/frontiers" target="_blank" rel="noopener" aria-label="Formation experiments and results">Study ↗</a>
+            </div>
+            <div class="control">
+              <label for="late-orbits">After gas</label>
+              <select id="late-orbits" aria-label="Orbital steps after gas dispersal" title="Fine steps improve resolution near the star and can slow playback after gas disperses.">
+                <option value="normal">Standard steps</option>
+                <option value="fine">Fine steps · slower</option>
+              </select>
+              <a class="mini-pill" href="/balance#precision" target="_blank" rel="noopener" aria-label="Orbit accuracy tests">Tests ↗</a>
             </div>
           </div>
         </details>

@@ -103,6 +103,23 @@ impl HeadlessSystem {
         Ok(())
     }
 
+    /// Set the late gravity mode before the first step, as in the browser.
+    pub fn set_fine_orbits(&mut self, enabled: bool) -> Result<(), JsValue> {
+        if self.0.age_myr != 0. {
+            return Err(AppError::Config("Expected an unstarted run".into()).into());
+        }
+        self.0.config.fine_orbits = enabled;
+        Ok(())
+    }
+
+    /// Instantaneous pebble masses in Earth masses, in the 2–8 and 8–32 AU bands.
+    pub fn pebble_bands(&self) -> Vec<f64> {
+        vec![
+            self.0.disk.pebbles_between(2., 8.),
+            self.0.disk.pebbles_between(8., 32.),
+        ]
+    }
+
     pub fn max_residual_me(&self) -> f64 {
         self.0.max_sampled_residual_me()
     }
@@ -628,6 +645,10 @@ impl AccretoApp {
         self.draft.alpha_visc = alpha.clamp(2e-4, 1.25e-3);
     }
 
+    pub fn set_fine_orbits(&mut self, enabled: bool) {
+        self.draft.fine_orbits = enabled;
+    }
+
     pub fn set_formation_model(&mut self, name: &str) -> Result<(), JsValue> {
         self.draft.profile = parse_profile(name)?;
         Ok(())
@@ -870,6 +891,11 @@ mod tests {
             ("discovery", "183000265", "icy-ring"),
             ("discovery", "189000000", "coupled"),
             ("discovery", "189000001", "concentrated"),
+            ("discovery", "189000001", "inertia"),
+            ("discovery", "189000001", "faint-rings"),
+            ("discovery", "189000001", "partial"),
+            ("discovery", "189000001", "moderate"),
+            ("discovery", "189000001", "moderate-drift"),
             ("discovery", "189000001", "structured"),
             ("discovery", "183000013", "gradient"),
             ("discovery", "189000000", "trapped"),

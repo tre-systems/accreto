@@ -34,6 +34,7 @@ if (isMainThread) {
     if (job.profile || job.refinement) {
       sim.configure_study(job.profile ?? 'standard', job.refinement ?? 0);
     }
+    if (job.fine) sim.set_fine_orbits(true);
     const config = JSON.parse(sim.config_json());
     const results = ages.map(age => {
       const s = JSON.parse(sim.run_to(age));
@@ -51,6 +52,7 @@ if (isMainThread) {
         hz: [s.hz_inner_au, s.hz_outer_au], impacts: s.total_impacts,
         post: s.post_gas_years, hits: s.post_gas_impacts, ejected: s.ejected_count,
         eaten: s.accreted_by_star_count, mergers: s.giant_mergers, residual: sim.max_residual_me(),
+        ...(job.pebbles ? { pebbles: Array.from(sim.pebble_bands()) } : {}),
         ...(job.inventory ? {
           // Sum on the surviving chart branches, omitting other branches to avoid double counting.
           inventory: s.chart_bodies.map(b => [b.id, b.iron_pct, b.silicate_pct, b.photoevap_lost_me,

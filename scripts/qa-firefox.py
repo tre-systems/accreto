@@ -251,9 +251,16 @@ def check(browser, base):
     print("Analysis, linked selection, keyboard, speed restoration and layouts passed")
 
     # A short disk lifetime exercises the transition in an ordinary browser run.
-    browser.get(base + "?scenario=solar-analog&seed=20260101&lt=1.5&view=analysis")
+    browser.get(
+        base
+        + "?scenario=solar-analog&seed=20260101&lt=1.5&view=analysis&model=moderate&fine=1"
+    )
     wait.until(lambda _: element("analysis").is_displayed())
     assert "since gas cutoff" not in element("analysis-time").text
+    assert "Moderate + inertia" in element("analysis-system").text
+    assert "Fine steps" not in element("analysis-system").text
+    assert element("formation-study").get_attribute("href").endswith("/balance#physics")
+    assert element("late-orbits").get_property("value") == "fine"
     element("analysis-speed").send_keys(Keys.END)
     wait.until(lambda _: "since gas cutoff" in element("analysis-time").text)
     click("analysis-play")
@@ -261,6 +268,7 @@ def check(browser, base):
     assert js("return arguments[0].scrollWidth <= innerWidth", element("analysis"))
     viewport(1200, 800)
     late = element("analysis-time").text
+    assert "Fine steps" in element("analysis-system").text
     click("analysis-back")
     browser.find_element(By.CSS_SELECTOR, '[popovertarget="epoch-guide"]').click()
     wait.until(lambda _: element("stage-late").is_displayed())
@@ -269,6 +277,18 @@ def check(browser, base):
     assert element("stage-orbits").text.removesuffix(" yr") + " orbital yr" in late
     assert not element("error-banner").is_displayed()
     print("Post-gas clocks, collision count and mobile layout passed", late)
+
+    browser.get(base + "balance")
+    wait.until(lambda _: element("compare").is_displayed())
+    for width in [1200, 320]:
+        viewport(width, 720)
+        for metric in ["early", "late", "inner", "pebbles"]:
+            Select(element("metric")).select_by_value(metric)
+            assert len(element("bars").find_elements(By.TAG_NAME, "i")) == 12
+            assert js("return document.documentElement.scrollWidth <= innerWidth")
+        assert "14.53" in element("bars").text
+        assert "Median Earth masses" in element("scale").text
+    print("Migration and dust comparison passed at desktop and mobile widths")
 
 
 if __name__ == "__main__":

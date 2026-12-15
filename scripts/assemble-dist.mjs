@@ -106,6 +106,7 @@ if (existsSync(articleCssRawPath)) {
     [join(outDir, 'census.html'), 'dist/census.html'],
     [join(outDir, 'growth.html'), 'dist/growth.html'],
     [join(outDir, 'frontiers.html'), 'dist/frontiers.html'],
+    [join(outDir, 'balance.html'), 'dist/balance.html'],
     [join(outDir, 'stability.html'), 'dist/stability.html'],
     [notFoundPath, 'dist/404.html'],
   ]) {
@@ -128,13 +129,14 @@ function hashArticleScript(page) {
   return name;
 }
 const growthName = hashArticleScript('growth');
+const balanceName = hashArticleScript('balance');
 const frontiersName = hashArticleScript('frontiers');
 
 // 3b. Emit exact-filename immutable cache rules in dist/_headers (never wildcards!)
 // Prevents an older Worker deployment from stamping `immutable` onto a transient 404 during rollout.
 const headersPath = join(outDir, '_headers');
 if (existsSync(headersPath)) {
-  const immutableRules = [appName, analysisName, growthName, frontiersName, cssName, articleCssName, `pkg/${glueName}`, `pkg/${wasmName}`]
+  const immutableRules = [appName, analysisName, growthName, frontiersName, balanceName, cssName, articleCssName, `pkg/${glueName}`, `pkg/${wasmName}`]
     .map((rel) => `/${rel}\n  Cache-Control: public, max-age=31536000, immutable`)
     .join('\n\n');
   const existingHeaders = readFileSync(headersPath, 'utf8').trimEnd();
@@ -151,6 +153,18 @@ const required = [
   growthName,
   'frontiers.html',
   frontiersName,
+  'balance.html',
+  balanceName,
+  'data/balance-chart.json',
+  'data/balance.csv',
+  'data/balance-bodies.csv',
+  'data/balance-fine.json',
+  'data/balance-precision.csv',
+  'data/balance-disks.json',
+  'data/balance-disks.csv',
+  'data/balance-followup.csv',
+  'data/balance-followup.json',
+  'data/balance-mergers.csv',
   'stability.html',
   'data/frontiers.csv',
   'data/frontiers-bodies.csv',

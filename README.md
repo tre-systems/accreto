@@ -127,7 +127,7 @@ To verify a sample in Firefox, serve a temporary directory with the test page, C
 mkdir -p target/replay/pkg
 cp scripts/census-firefox.html target/replay/index.html
 cp pkg/accreto.js pkg/accreto_bg.wasm target/replay/pkg/
-cp static/data/census.csv static/data/growth.csv static/data/frontiers.csv target/replay/
+cp static/data/census.csv static/data/growth.csv static/data/frontiers.csv static/data/balance.csv target/replay/
 node scripts/serve-static.mjs --dir target/replay --port 8794
 ```
 
@@ -182,6 +182,35 @@ The plan uses the published early wide-giant hosts for follow-up. The report ind
 - `survival` follows every early Standard host of a 30–6,000 Earth mass body at 8–32 AU to 5.55 and 22.2 Myr. Use the Standard holdout row at 5.55 Myr where samples overlap. The independent `rings` follow-up selects every Structured host with a distant giant in the 5.55 Myr holdout and runs to 22.2 Myr. The two selection ages give different conditional samples.
 - `migration`, `moderate`, `outer` and `compare` reuse the formation study’s drift, core and check panels. Keep these development runs separate from the holdout.
 - Join CSVs by `row`, then `id` for planets. Inventory covers the comparison and holdout panels. Signals cover counted planets in the holdout. The small survey JSON contains expected planet counts per radius bin, before division by stars. Empty signal cells mark invalid geometry. The survey shares its selection function with Analysis.
+
+### Reproducing the migration and dust study
+
+The [migration and dust study](https://accreto.tre.systems/balance) has 990 runs and 1,966 checkpoints. The release build supplies both the WebAssembly runner and the browser. Start at the repository root after `npm run build:wasm`. The calculations use several cores and can take substantial time.
+
+```bash
+mkdir -p target
+uv run python -B scripts/balance.py --plan > target/balance.json
+node scripts/census.mjs target/balance.json 8 > target/balance.ndjson
+uv run python -B scripts/balance.py target/balance.ndjson
+cmp balance.csv static/data/balance.csv
+cmp balance-bodies.csv static/data/balance-bodies.csv
+cmp balance-chart.json static/data/balance-chart.json
+cargo test --release late_gravity_tracks -- --nocapture
+```
+
+Join the tables on `row`. Match ID within a given phase, profile and seed. Pebble masses integrate partial grid cells in each radial band. The first 16 FGK early distant-giant hosts from the population screen form `outer`. The first 16 FGK stars of its holdout supply `pilot`. The `validation` phase uses 120 new FGK seeds chosen by index. A `slow-` prefix denotes the 0.3 migration test, which reuses the same stars. The `normal` and `fine` phases compare 26 orbital years after the seven reference cutoffs. Use `?balance` in the Firefox census setup for six exact replay checks. The browser accepts `fine=1` independently of the `model` parameter.
+
+```bash
+node scripts/balance-orbits.mjs precision > target/balance-fine.json
+node scripts/balance-orbits.mjs disks > target/balance-disks.json
+node scripts/balance-orbits.mjs followup > target/balance-followup.json
+uv run scripts/balance-gravity.py precision target/balance-fine.json
+uv run scripts/balance-gravity.py disks target/balance-disks.json
+uv run scripts/balance-gravity.py followup target/balance-followup.json
+uv run scripts/balance-mergers.py target/balance-followup.json
+```
+
+`precision` verifies exact cutoff states and compares with the independent orbit controls below. `disks` takes the first three seeds in each pilot group. `followup` pairs every moderate-model distant-giant host at 5.55 Myr in validation with Standard. For the orbit integrations alone, replace `target/` with `static/data/` to use the published inputs. Each gravity command writes a CSV in the working directory. An empty steps field indicates adaptive IAS15. Integrations with fewer than two planets above the mass cut are omitted. The separate perfect-merger test tracks the four original moderate-model giants. Compare detection times and outcomes across solvers, especially near close encounters.
 
 ### Reproducing the independent orbit tests
 

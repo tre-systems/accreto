@@ -27,12 +27,17 @@ async function check() {
   const app = await AccretoApp.create(document.querySelector('canvas'));
   const params = new URLSearchParams(location.search);
   const frontiers = params.has('frontiers');
-  const growth = frontiers || params.has('growth');
-  const [header, ...lines] = (await (await fetch(frontiers ? 'frontiers.csv' : growth ? 'growth.csv' : 'census.csv')).text()).trim().split('\n');
+  const balance = params.has('balance');
+  const growth = balance || frontiers || params.has('growth');
+  const [header, ...lines] = (await (await fetch(balance ? 'balance.csv' : frontiers ? 'frontiers.csv' : growth ? 'growth.csv' : 'census.csv')).text()).trim().split('\n');
   const keys = header.split(',');
   const rows = lines.map(line => Object.fromEntries(line.split(',').map((v, i) => [keys[i], v])));
   log.textContent = '';
-  const cases = frontiers ? [
+  const cases = balance ? [
+    ['pilot', '210004884', true, 'moderate'], ['outer', '210000151', false, 'inertia'],
+    ['slow-pilot', '210004887', false, 'moderate-drift'], ['pilot', '210004885', true, 'partial'],
+    ['pilot', '210004884', false, 'faint-rings'], ['fine', '183000241', true, 'standard'],
+  ] : frontiers ? [
     ['screen', '210000002', false, 'standard'], ['migration', '183000013', true, 'gradient'],
     ['compare', '189000001', true, 'structured'], ['compare', '189000000', false, 'trapped'],
     ['compare', '189000001', false, 'balanced'], ['compare', '189000001', true, 'evolution'],
@@ -45,13 +50,18 @@ async function check() {
     ['solar', '186000000', true], ['control', '183000000', false],
   ];
   for (const [phase, seed, render, profile] of cases) {
-    const row = rows.find(r => r.phase === phase && r.seed === seed && +r.age === (phase === 'screen' ? 1.85 : 5.55) &&
+    const row = rows.find(r => r.phase === phase && r.seed === seed &&
+      (phase === 'fine' ? +r.post === 26 : +r.age === (phase === 'screen' ? 1.85 : 5.55)) &&
       (!growth || r.profile === profile));
     if (!row) throw Error('Missing ' + phase + ' ' + seed);
     log.textContent += (profile ?? phase) + ' ' + seed + ' · ' + (render ? '3D' : 'analysis');
     app.load_scenario_with_seed(row.scenario ?? 'discovery', seed);
     if (growth) {
       app.set_formation_model(profile);
+      if (balance) {
+        app.set_migration_strength(+row.migration);
+        app.set_fine_orbits(phase === 'fine');
+      }
       app.apply_config_keep_seed();
     } else if (phase === 'control') {
       app.set_disk_mass(+row.disk);

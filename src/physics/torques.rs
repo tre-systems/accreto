@@ -10,6 +10,13 @@ pub(super) fn torque_edge(inner: f64, gas: f64) -> f64 {
     inner * gas.clamp(0.1, 1.).powf(-2. / 7.)
 }
 
+// Inertial slowdown of the gap-opening contribution only. Use the
+// unperturbed column in Earth masses/AU², not the depleted gap floor.
+pub(super) fn inertia_factor(mass: f64, sigma: f64, r: f64) -> f64 {
+    let local = 4. * PI * r * r * sigma;
+    local / (local + mass)
+}
+
 const GAMMA: f64 = 1.4;
 
 #[derive(Clone, Copy)]
@@ -22,9 +29,10 @@ impl Regime {
     pub(super) fn for_model(profile: FormationModel) -> Option<Self> {
         match profile {
             FormationModel::Gradient => Some(Self::Saturated),
-            FormationModel::Trapped | FormationModel::Balanced | FormationModel::Receding => {
-                Some(Self::Diffusive)
-            }
+            FormationModel::Trapped
+            | FormationModel::Balanced
+            | FormationModel::Receding
+            | FormationModel::ModerateDrift => Some(Self::Diffusive),
             _ => None,
         }
     }
@@ -112,6 +120,15 @@ mod tests {
     use crate::physics::Simulation;
     use crate::scenarios::{ScenarioId, SimConfig};
     use glam::DVec3;
+
+    #[test]
+    fn planet_inertia_slows_drift_most_in_a_depleted_disk() {
+        let sigma = 100. / (4. * PI * 25.);
+        assert_eq!(inertia_factor(100., 0., 5.), 0.);
+        assert!((inertia_factor(100., sigma, 5.) - 0.5).abs() < 1e-14);
+        assert!(inertia_factor(300., sigma, 5.) < 0.5);
+        assert!(inertia_factor(100., sigma * 1e6, 5.) > 0.99999);
+    }
 
     #[test]
     fn gradient_sampling_recovers_power_laws_and_excludes_gap_filter() {

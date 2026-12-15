@@ -899,6 +899,7 @@ pub struct SystemTelemetry {
     pub scenario: ScenarioId,
     pub scenario_label: &'static str,
     pub profile: FormationModel,
+    pub fine_orbits: bool,
     pub star_architecture: StarArchitecture,
     pub star_architecture_label: &'static str,
     pub seed_str: String,
@@ -1466,11 +1467,9 @@ impl Simulation {
         ) {
             self.disk.enable_pressure_ring(m_star);
         }
-        if matches!(
-            self.config.profile,
-            FormationModel::Structured | FormationModel::Balanced
-        ) {
-            self.disk.enable_evolving_rings(m_star, self.config.seed);
+        if let Some(contrast) = self.config.profile.ring_contrast() {
+            self.disk
+                .enable_evolving_rings(m_star, self.config.seed, contrast);
         }
         let r_snow = self.disk.r_snow;
         let is_cb = self.config.star_architecture.is_circumbinary();
@@ -2007,20 +2006,65 @@ impl Simulation {
         }
     }
 
+    #[inline]
+    fn fine_orbits_active(&self) -> bool {
+        self.config.fine_orbits && self.cutoff.is_some() && !self.reference_dynamics
+    }
+
+    // Inside the single-star removal surface there is no long-lived orbit
+    // to resolve. Use the planet-pair floor for the post-gas point-mass test.
+    #[inline]
+    fn stellar_softening2(&self) -> f64 {
+        if self.fine_orbits_active() && self.stars.len() == 1 {
+            1e-16
+        } else {
+            1e-8
+        }
+    }
+
+    // For bound Kepler motion P_eff = P (1-e)^(3/2) / sqrt(1+e).
+    // Use angular momentum to avoid subtracting nearly equal numbers
+    // in q = a(1-e), especially for fresh scattering events.
+    fn pericentre_scale(body: &Body, m_star: f64) -> f64 {
+        let r = body.pos.length().max(1e-12);
+        let mu = m_star + body.total_mass_solar();
+        let energy2 = body.vel.length_squared() - 2. * mu / r;
+        if energy2 >= 0. {
+            return r;
+        }
+        let h2 = body.pos.cross(body.vel).length_squared();
+        let e = (1. + energy2 * h2 / (mu * mu)).max(0.).sqrt();
+        let q = h2 / (mu * (1. + e));
+        // Express the target period on the host-mass scale used by the block scheduler.
+        q * (m_star / (mu * (1. + e))).cbrt()
+    }
+
     fn orbital_subdivisions(&self, m_star: f64) -> usize {
         // Even a low-mass seed can cross a planet's orbit. Resolve its motion
         // before it grows across the mutual-gravity mass threshold.
         let late = self.cutoff.is_some() && !self.reference_dynamics;
+        let fine = self.fine_orbits_active();
         let mut r_min_active = 0.6_f64;
         for b in &self.bodies {
             if b.alive {
                 let r = b.pos.length();
-                r_min_active = r_min_active.min(if late { r } else { r.max(self.disk.r_in) });
+                let scale = if fine && self.stars.len() == 1 {
+                    Self::pericentre_scale(b, m_star)
+                } else if late {
+                    r
+                } else {
+                    r.max(self.disk.r_in)
+                };
+                r_min_active = r_min_active.min(scale);
             }
         }
         let p_min_yr = (r_min_active.powi(3) / m_star.max(0.1)).sqrt();
         let mut max_safe_dt_yr = if late {
-            let target = if self.forward_gravity() { 32. } else { 64. };
+            let target = if self.forward_gravity() && !fine {
+                32.
+            } else {
+                64.
+            };
             (p_min_yr / target).clamp(0.00006, 0.014)
         } else {
             (p_min_yr / 36.).clamp(0.00022, 0.014)
@@ -2171,7 +2215,7 @@ impl Simulation {
             // Verlet kick. Approximate the change in the guide's central field
             // without a second N-body solve or writing back to the integrator.
             let gravity = |p: DVec3| {
-                let r2 = p.length_squared() + 1e-8;
+                let r2 = p.length_squared() + self.stellar_softening2();
                 p * (-mu / (r2 * r2.sqrt()))
             };
             let start = body.pos - start_focus / mass;
@@ -2433,6 +2477,10 @@ impl Simulation {
                 ticks: 0,
                 bodies: 0,
             });
+            if self.fine_orbits_active() {
+                // The first late kick must already use the late force law.
+                self.compute_accelerations();
+            }
         }
         // Update cached orbital elements, provenance bounds
         for b in &mut self.bodies {
@@ -2476,7 +2524,7 @@ impl Simulation {
     ///
     /// Mathematically equivalent to inertial barycentric N-body integration to full `f64` precision.
     pub fn compute_accelerations(&mut self) {
-        let eps2 = 1.0e-8_f64; // 1e-4 AU softening
+        let eps2 = self.stellar_softening2();
         let eps2_fly = 0.01_f64;
         let n = self.bodies.len();
         let n_stars = self.stars.len();
@@ -2703,7 +2751,7 @@ impl Simulation {
     /// Compute total system mechanical energy and angular momentum vector (in solar/AU/code units)
     /// in the true inertial barycentric frame across all bound stars and planets!
     pub fn total_energy_and_ang_mom(&self) -> (f64, DVec3) {
-        let eps2 = 1.0e-8_f64;
+        let eps2 = self.stellar_softening2();
 
         let mut m_tot = 0.0;
         let mut sum_mr = DVec3::ZERO;
@@ -3077,6 +3125,11 @@ impl Simulation {
 
                 let type_ii =
                     0.60 * alpha_rel * sigma_local_rel.powf(0.45) * (r_xz / 3.0).powf(-0.45);
+                let type_ii = if self.config.profile.planet_inertia() {
+                    type_ii * torques::inertia_factor(m_me, sigma_g, r_xz)
+                } else {
+                    type_ii
+                };
                 let mut raw_mig_rate =
                     (type_i * g_self + type_ii * (1.0 - g_self)) * dir_factor * mig_strength;
 
@@ -3624,6 +3677,7 @@ impl Simulation {
         let mut any_changed = false;
         let mut limit2 = f64::INFINITY;
         let refine = !self.reference_dynamics;
+        let fine = self.fine_orbits_active();
 
         // 1. Starfall onto ANY bound star & hyperbolic ejections (exiting rogues leave cleanly!)
         for b in &mut self.bodies {
@@ -3638,7 +3692,16 @@ impl Simulation {
                 // A scattered body can plunge far inside the disk edge within
                 // one tick. Resolve motion about the actual star even there.
                 if refine && d2 < 0.25 {
-                    limit2 = limit2.min(0.04 * d2 * d2.sqrt() / s.mass_solar);
+                    let orbital = d2 * d2.sqrt() / s.mass_solar;
+                    let bound = if fine {
+                        // Respond immediately if an encounter sharply reduces
+                        // the period between base-step rebases.
+                        let crossing = d2 / (b.vel - s.vel).length_squared().max(1e-30);
+                        (2. * PI / 64.).powi(2) * orbital.min(crossing)
+                    } else {
+                        0.04 * d2 * d2.sqrt() / s.mass_solar
+                    };
+                    limit2 = limit2.min(bound);
                 }
                 if d2 < r_eat * r_eat {
                     hit_star = true;
@@ -4819,6 +4882,7 @@ impl Simulation {
             scenario: self.config.scenario,
             scenario_label: self.config.scenario.label(),
             profile: self.config.profile,
+            fine_orbits: self.config.fine_orbits,
             star_architecture: self.config.star_architecture,
             star_architecture_label: self.config.star_architecture.label(),
             seed_str: self.config.seed.to_string(),

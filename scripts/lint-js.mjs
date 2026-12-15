@@ -7,6 +7,8 @@ const files = [
   'static/analysis.js',
   'static/growth.js',
   'static/frontiers.js',
+  'static/balance.js',
+  'scripts/balance-orbits.mjs',
   'scripts/survey.mjs',
   'scripts/stability.mjs',
   'scripts/assemble-dist.mjs',

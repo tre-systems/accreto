@@ -3157,6 +3157,7 @@ function createSystemLab(app, actions, signal) {
   const rows = [
     ['Seed', s => s.tel.seed_str],
     ['Model', s => formationLabel(s.cfg.profile)],
+    ['After gas', s => s.cfg.fine_orbits ? 'Fine steps' : 'Standard steps'],
     ['Age', s => `${s.tel.age_myr.toFixed(3)} Myr`],
     ['Host mass', s => `${s.tel.host_mass_solar.toFixed(2)} M☉`],
     ['Initial disk', s => `${s.cfg.disk_mass_mmsn.toFixed(2)}×`],
@@ -3912,6 +3913,11 @@ async function boot() {
     const lifetimeReadout = document.getElementById('lifetime-readout');
     const migrationSlider = document.getElementById('migration-slider');
     const formationModel = document.getElementById('formation-model');
+    const lateOrbits = document.getElementById('late-orbits');
+    const formationStudy = document.getElementById('formation-study');
+    const syncStudy = () => {
+      formationStudy.href = formationModel.selectedOptions[0]?.parentElement.dataset.study || '/frontiers';
+    };
     const migrationReadout = document.getElementById('migration-readout');
     const particlesSlider = document.getElementById('particles-slider');
     const particlesReadout = document.getElementById('particles-readout');
@@ -4086,6 +4092,8 @@ async function boot() {
         const cfg = JSON.parse(cfgJson);
         syncMultiStarControls(cfg);
         formationModel.value = cfg.profile;
+        syncStudy();
+        lateOrbits.value = cfg.fine_orbits ? 'fine' : 'normal';
         starMassSlider.value = cfg.star_mass_solar.toFixed(2);
         setSliderText(starMassSlider, starMassReadout, `${cfg.star_mass_solar.toFixed(2)} M☉`);
         diskMassSlider.value = cfg.disk_mass_mmsn.toFixed(2);
@@ -4163,8 +4171,9 @@ async function boot() {
       const model = params.get('model');
       const hasModel = [...formationModel.options].some(option => option.value === model);
       const qAlpha = parseNum('alpha');
+      const fineOrbits = params.get('fine') === '1';
       const hasCustomPhysics =
-        hasModel ||
+        hasModel || fineOrbits ||
         qArch !== null ||
         qM !== null ||
         qMb !== null ||
@@ -4197,6 +4206,7 @@ async function boot() {
           if (qZ !== null) app.set_metallicity(qZ);
           if (qLt !== null) app.set_disk_lifetime(qLt);
           if (hasModel) app.set_formation_model(model);
+          if (fineOrbits) app.set_fine_orbits(true);
           if (qMig !== null) app.set_migration_strength(qMig);
           if (qAlpha !== null) app.set_viscosity(qAlpha);
           cfgJson = app.apply_config_keep_seed();
@@ -4482,8 +4492,14 @@ async function boot() {
       setSliderText(lifetimeSlider, lifetimeReadout, `${v.toFixed(1)} Myr`);
     });
 
+    lateOrbits.addEventListener('change', () => {
+      app.set_fine_orbits(lateOrbits.value === 'fine');
+      setPhysicsDirty(true);
+    });
+
     formationModel.addEventListener('change', () => {
       app.set_formation_model(formationModel.value);
+      syncStudy();
       setPhysicsDirty(true);
     });
 
@@ -4676,7 +4692,7 @@ async function boot() {
     shareSeedBtn?.addEventListener('click', async () => {
       if (halted || !app) return;
       const u = new URL(window.location.href);
-      for (const k of ['age', 'model', 'arch', 'm', 'mb', 'sep', 'be', 'mc', 'osep', 'd', 'z', 'lt', 'mig', 'alpha']) {
+      for (const k of ['age', 'model', 'fine', 'arch', 'm', 'mb', 'sep', 'be', 'mc', 'osep', 'd', 'z', 'lt', 'mig', 'alpha']) {
         u.searchParams.delete(k);
       }
       u.searchParams.set('scenario', scenarioSelect.value);
@@ -4685,6 +4701,7 @@ async function boot() {
         const cur = JSON.parse(app.config_json());
         const base = scenarioBaseCfg || cur;
         if (cur.profile !== 'standard') u.searchParams.set('model', cur.profile);
+        if (cur.fine_orbits) u.searchParams.set('fine', '1');
         // Preserve exact values, including companion masses derived from a primary.
         // Rounding to the slider readout can change a replay of the same seed.
         const params = {
