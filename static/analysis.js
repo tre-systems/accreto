@@ -17,6 +17,45 @@ export function formationLabel(profile) {
   return profile;
 }
 
+// A common selection experiment for the interactive view and population study.
+// A mature, single-star radius proxy keeps the comparison independent of the
+// accelerated pre-main-sequence clock. Probabilities are marginal per planet.
+export function observing(mass, radius, axis, ecc, star) {
+  if (![mass, radius, axis, star].every(v => Number.isFinite(v) && v > 0) ||
+      !(ecc >= 0 && ecc < 1)) return null;
+  const total = star + mass * 3.0034896e-6;
+  const years = Math.sqrt(axis ** 3 / total);
+  const days = 365.25 * years;
+  const rStar = 0.00465047 * star ** .8;
+  const ratio = radius * 4.25875e-5 / rStar;
+  if (axis * (1 - ecc) <= rStar * (1 + ratio) || ratio >= 1) return null;
+  const depth = 1e6 * ratio ** 2;
+  const k = 28.4329 * (mass / 317.828) / Math.cbrt(years * total ** 2) / Math.sqrt(1 - ecc ** 2);
+  // Require one full orbit in 20 years and K sin(i) >= 3 m/s.
+  const rv = years <= 20 && k >= 3 ? Math.sqrt(1 - (3 / k) ** 2) : 0;
+  // Four uninterrupted years, random start phase. For each argument of
+  // periapse integrate the detectable interval in cos(i). Count full transits
+  // only. Box depth, small-angle chord duration and 60 ppm per six hours.
+  const cycles = 4 / years;
+  const whole = Math.floor(cycles);
+  let transit = 0;
+  if (cycles > 2) {
+    for (let j = 0; j < 16; j++) {
+      const speed = (1 + ecc * Math.sin((j + .5) * Math.PI / 8)) / Math.sqrt(1 - ecc ** 2);
+      const hours = 24 * days / Math.PI * (rStar / axis) / speed;
+      const meets = n => {
+        if (n < 3) return 0;
+        const snr = depth / 60 * Math.sqrt(n * hours / 6);
+        const maxImpact = Math.min(1 - ratio, Math.sqrt(Math.max(0, 1 - (7.1 / snr) ** 4)));
+        return maxImpact * (rStar / axis) * speed / Math.sqrt(1 - ecc ** 2);
+      };
+      const partial = cycles - whole;
+      transit += ((1 - partial) * meets(whole) + partial * meets(whole + 1)) / 16;
+    }
+  }
+  return { days, depth, k, transit, rv };
+}
+
 const number = n => String(Number(n.toPrecision(3)));
 const limits = b => [b.semi_major_axis_au * (1 - b.eccentricity), b.semi_major_axis_au * (1 + b.eccentricity)];
 
@@ -65,6 +104,118 @@ export function inventory({ disk, small }) {
   return [...bins.values()];
 }
 
+// Only fetch the small, frozen reference tables once the record is opened.
+export function referencePeriods(solar, catalogue) {
+  const systems = new Map([['Solar System', []]]);
+  for (const line of solar.trim().split('\n').slice(1)) {
+    const [, a, , m] = line.split(',');
+    systems.get('Solar System').push(365.25 * Math.sqrt(a ** 3 / (1 + m / 5.97217 * 3.0034896e-6)));
+  }
+  for (const line of catalogue.trim().split('\n').slice(1)) {
+    const [, host, , , , period, limit] = line.split(',');
+    if (limit !== '0' || !(+period > 0)) continue;
+    if (!systems.has(host)) systems.set(host, []);
+    systems.get(host).push(+period);
+  }
+  return systems;
+}
+
+function createRecord(app, el, signal) {
+  const select = el('reference');
+  const write = (key, value) => {
+    const node = el(key);
+    if (node.textContent !== value) node.textContent = value;
+  };
+  const pct = fraction => fraction > 0 && fraction < .0001 ? '<0.01%' : number(100 * fraction) + '%';
+  const mass = value => {
+    if (!value || value >= .0001) return number(value) + ' M⊕';
+    const [mantissa, power] = value.toExponential(2).split('e-');
+    return mantissa + ' × 10⁻' + power.replace(/\d/g, n => '⁰¹²³⁴⁵⁶⁷⁸⁹'[n]) + ' M⊕';
+  };
+  let systems, requested = false, current, lastSample;
+  function dots(node, entries) {
+    const visible = entries.filter(([d]) => d >= 1 && d <= 1e5);
+    while (node.childElementCount > visible.length) node.lastElementChild.remove();
+    visible.forEach(([p, chosen], i) => {
+      const dot = node.children[i] || node.appendChild(document.createElement('i'));
+      dot.style.left = 20 * Math.log10(p) + '%';
+      dot.classList.toggle('selected', Boolean(chosen));
+      dot.title = number(p) + ' days';
+    });
+    return visible.length;
+  }
+  function compare() {
+    if (!current || !systems) return;
+    const data = systems.get(select.value) || [];
+    const n = dots(el('current'), current);
+    const m = dots(el('known'), data.map(d => [d, false]));
+    const caption = 'Top · model ' + n + '/' + current.length + ' planets (gold marks selection). Bottom · ' +
+      select.value + ' ' + m + '/' + data.length + '. Log scale, 1–100,000 days.';
+    write('key', caption);
+    el('axis').setAttribute('aria-label', caption);
+  }
+  select.addEventListener('change', compare, { signal });
+  return (body, tel) => {
+    const sample = [tel.seed_str, tel.profile, tel.age_myr, tel.orbital_years, body?.id,
+      body?.mass_me, body?.semi_major_axis_au, tel.chart_bodies.length].join('/');
+    if (lastSample === sample) return;
+    lastSample = sample;
+    el('empty').hidden = Boolean(body);
+    el('report').hidden = !body;
+    if (!body) return;
+    if (!requested) {
+      requested = true;
+      const get = async file => {
+        const res = await fetch('/data/' + file + '-reference.csv', { signal });
+        if (!res.ok) throw Error('Reference unavailable');
+        return res.text();
+      };
+      Promise.all([get('solar'), get('exoplanet')]).then(tables => {
+        systems = referencePeriods(...tables);
+        compare();
+      }).catch(() => {
+        select.disabled = true;
+        write('key', 'Reference systems unavailable. Reload to retry.');
+      });
+    }
+    const track = JSON.parse(app.analysis_history_json(body.id));
+    write('origin', number(body.birth_a_au) + ' → ' + number(body.semi_major_axis_au) + ' AU');
+    write('delivery', track ? mass(track.delivered_h2o_me) : '—');
+    write('stripped', track ? mass(track.impact_loss_me) : '—');
+    write('xuv', mass(body.photoevap_lost_me));
+    const candidate = track?.pairs.find(p => p.librating.some(Boolean));
+    const pair = closestSpacing(tel.chart_bodies, body.id, tel.host_mass_solar);
+    const status = candidate ? 'Possible ' + candidate.j + '∶' + (candidate.j - 1) + ' resonance' :
+      pair ? (pair.overlap ? 'Radial overlap with #' : 'Closest neighbour #') + pair.id : 'No measured pair';
+    write('resonance', status + ' · ' + body.impact_count + ' impacts in lineage');
+    let sum = 0;
+    for (const [key, value] of [['iron', body.iron_pct], ['rock', body.silicate_pct],
+      ['ice', body.water_pct], ['gas', body.gas_pct]]) {
+      write(key, pct(value / 100));
+      sum += value;
+      if (key !== 'gas') {
+        const layer = document.getElementById('layer-' + (key === 'iron' ? 'metal' : key));
+        layer.setAttribute('r', 48 * Math.sqrt(Math.min(1, sum / 100)));
+      }
+    }
+    write('water', track ? 'Tagged H₂O · ' + pct((track.now.ice + track.now.vapor) / body.mass_me) +
+      ' by mass, including vapour' : 'Water inventory unavailable');
+    const star = tel.host_mass_solar;
+    const obs = tel.stars.length === 1 && observing(body.mass_me, body.radius_re, body.semi_major_axis_au,
+      body.eccentricity, star);
+    const period = b => 365.25 * Math.sqrt(b.semi_major_axis_au ** 3 / (star + 3.0034896e-6 * b.mass_me));
+    write('period', number(period(body)) + ' d');
+    write('depth', obs ? number(obs.depth) + ' ppm' : '—');
+    write('velocity', obs ? number(obs.k) + ' m/s' : '—');
+    write('odds', obs ? pct(obs.transit) + ' · ' + pct(obs.rv) : '—');
+    write('detect', obs ? 'Random sightlines · 4 yr transit search · 20 yr radial velocity (RV) search' :
+      'Signal estimates require one star and a detached orbit.');
+    current = tel.chart_bodies.filter(b => b.mass_me >= .12 || b.id === body.id)
+      .map(b => [period(b), b.id === body.id]);
+    compare();
+  };
+}
+
 export function createAnalysis({ app, markDirty, follow, signal }) {
   const el = name => document.getElementById('analysis-' + name);
   const windowEl = document.getElementById('analysis');
@@ -72,6 +223,8 @@ export function createAnalysis({ app, markDirty, follow, signal }) {
   const ctx = canvas.getContext('2d');
   const chooser = el('body');
   const ranges = el('ranges');
+  const record = el('record');
+  const showRecord = createRecord(app, el, signal);
   const layers = [el('pebbles'), el('small')];
   const enabled = button => button.getAttribute('aria-pressed') === 'true';
   let solids;
@@ -197,6 +350,7 @@ export function createAnalysis({ app, markDirty, follow, signal }) {
 
   function describe(announce = false) {
     const body = tel.chart_bodies.find(b => b.id === selected);
+    if (record.open) showRecord(body, tel);
     el('follow').disabled = !body;
     chooser.value = body ? String(selected) : '';
     const info = el('elements');
@@ -280,7 +434,13 @@ export function createAnalysis({ app, markDirty, follow, signal }) {
   }
 
   const pick = id => { selected = id; describe(true); };
-  ranges.addEventListener('change', () => { if (tel) describe(true); });
+  ranges.addEventListener('change', () => { if (tel) describe(true); }, { signal });
+  record.addEventListener('toggle', () => {
+    if (record.open && tel) {
+      describe();
+      record.scrollIntoView({ block: 'nearest' });
+    }
+  }, { signal });
   layers.forEach((button, i) => button.addEventListener('click', () => {
     button.setAttribute('aria-pressed', String(!enabled(button)));
     if (!layers.some(enabled)) layers[1 - i].setAttribute('aria-pressed', 'true');

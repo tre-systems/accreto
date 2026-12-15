@@ -51,6 +51,11 @@ if (isMainThread) {
         hz: [s.hz_inner_au, s.hz_outer_au], impacts: s.total_impacts,
         post: s.post_gas_years, hits: s.post_gas_impacts, ejected: s.ejected_count,
         eaten: s.accreted_by_star_count, mergers: s.giant_mergers, residual: sim.max_residual_me(),
+        ...(job.inventory ? {
+          // Sum on the surviving chart branches, omitting other branches to avoid double counting.
+          inventory: s.chart_bodies.map(b => [b.id, b.iron_pct, b.silicate_pct, b.photoevap_lost_me,
+            b.birth_a_au, b.impact_count, b.temperature_k]),
+        } : {}),
         planets };
     });
     sim.free();

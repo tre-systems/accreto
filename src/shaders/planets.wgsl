@@ -443,6 +443,13 @@ fn ring_profile(radius: f32, outer: f32, seed: f32, pixel: f32, narrow: f32) -> 
     return vec2<f32>(mix(tau, arcs, narrow), b_warmth);
 }
 
+// Same radial column for the visible debris and its projected shadow.
+fn debris_column(r: f32, outer: f32) -> f32 {
+    let x = (r - 1.22) / max(outer - 1.22, 0.01);
+    return smoothstep(1.22, 1.36, r) * exp(-(r - 1.22) * 1.32)
+        * (1.0 - smoothstep(0.70, 1.0, x));
+}
+
 fn disk_taper(r: f32) -> f32 {
     return smoothstep(1.22, 1.53, r) * exp(-(r - 1.22) * 0.82)
         * (1.0 - smoothstep(2.28, 3.05, r));
@@ -1376,7 +1383,13 @@ fn shade(in: VsOut) -> vec4<f32> {
                     if (is_debris) {
                         // Short-lived asymmetric post-impact debris.
                         let cooling = body.rings.w;
-                        let syn_ang = r_ang + time * 0.42 - r_ring * (2.8 + 6.2 * cooling);
+                        // Illustrative Keplerian shear. Keep the phase tied to
+                        // debris age and average out tightly wound structure.
+                        let turns = 56.0 * cooling / (r_ring * sqrt(r_ring));
+                        let winding = 1.5 * turns / r_ring;
+                        let coherence = ring_filter(3.0 * winding + 7.2, footprint)
+                            * (1.0 - smoothstep(0.20, 0.90, cooling));
+                        let syn_ang = r_ang + time * 0.42 + turns - r_ring * 2.8;
                         let syn_p = vec3<f32>(
                             cos(syn_ang) * r_ring * 3.6,
                             r_ring * 6.8,
@@ -1385,14 +1398,13 @@ fn shade(in: VsOut) -> vec4<f32> {
                         let syn_f = fbm3_lod(syn_p, ring_lod);
                         let syn_streams = ridged3_lod(vec3<f32>(cos(syn_ang) * 2.4, r_ring * 11.5, sin(syn_ang) * 2.4) + vec3<f32>(seed * 7.7), ring_lod);
                         let fine_ringlets = 0.72 + 0.28 * ring_filter(64.0, footprint) * sin(r_ring * 64.0 + syn_f * 5.0 + seed * 19.0);
-                        let shear = 0.48 + 0.52 * sin(r_ang * 3.0 + time * 1.4 - r_ring * 7.2 + syn_f * 2.2 + seed * 14.0);
-                        let syn_fade = smoothstep(1.22, 1.36, r_ring) * exp(-(r_ring - 1.22) * 1.32)
-                            * (1.0 - smoothstep(0.70, 1.0, radial_fraction));
+                        let shear = 0.52 + 0.46 * coherence * sin(syn_ang * 3.0 + syn_f * 2.2 + seed * 14.0);
+                        let syn_fade = debris_column(r_ring, r_outer);
                         let roche_t = clamp(1.0 - (r_ring - 1.24) / 1.26, 0.0, 1.0);
                         let molten_col = impact_blackbody(0.20 + 0.68 * roche_t * (0.38 + 0.62 * syn_streams));
                         let dust_cool = vec3<f32>(0.50, 0.31, 0.21) * (0.18 + 0.82 * shadow_avg);
                         let syn_col = mix(dust_cool, molten_col, exp(-18.0 * cooling) * roche_t * (0.65 + 0.35 * syn_streams));
-                        let syn_raw = syn_fade * (0.32 + 0.88 * syn_streams) * fine_ringlets * shear * abs_ring_s * ring_fade_in * 0.78 * tau_boost;
+                        let syn_raw = syn_fade * mix(0.76, 0.32 + 0.88 * syn_streams, coherence) * fine_ringlets * shear * abs_ring_s * ring_fade_in * 0.78 * tau_boost;
                         let syn_a = clamp(1.0 - exp(-syn_raw * 1.42), 0.0, 0.86);
                         ring_premul = vec4<f32>(syn_col * syn_a, syn_a) * solid_blend;
                     } else {
@@ -1662,7 +1674,9 @@ fn shade(in: VsOut) -> vec4<f32> {
             gg_alb = mix(gg_alb, pole_col, pole_hood * 0.64);
 
             var gg_emit = vec3<f32>(0.0);
-            let kh_glow = smoothstep(320.0, 1850.0, excess_k);
+            // Visible emission favours the hottest, most transparent
+            // bands. Cold deep-interior heat is predominantly infrared.
+            let kh_glow = smoothstep(680.0, 1800.0, temp_k) * smoothstep(0.0, 470.0, excess_k);
             if (pw.hot_giant > 0.005) {
                 let hot_t = pw.hot_giant;
                 let dark_alkali = mix(
@@ -2141,6 +2155,10 @@ fn shade(in: VsOut) -> vec4<f32> {
                     icy_alb *= 1.0 + (0.16 * ridge - 0.44 * seam) * cr_lod;
                 }
                 var rk_alb = sil_alb * p_sil + merc_alb * p_merc + icy_alb * p_icy;
+                // Broad iron-rich dry plains, attenuated under ice and haze.
+                let dry_rock = p_sil * (1.0 - smoothstep(0.03, 0.20, water_f));
+                let oxide = smoothstep(0.25, 0.55, iron_f) * dry_rock * (1.0 - basalt);
+                rk_alb *= mix(vec3<f32>(1.0), vec3<f32>(1.09, 0.84, 0.70), oxide);
                 rk_alb *= 1.0 - 0.36 * basalt * p_sil;
                 rk_alb = mix(rk_alb, vec3<f32>(0.37, 0.34, 0.31), metal * 0.48);
                 let cr_bump = 0.038 * p_sil + 0.056 * p_merc + 0.018 * p_icy;
@@ -2298,7 +2316,7 @@ fn shade(in: VsOut) -> vec4<f32> {
                             let sh_prof = ring_profile(r_hit, r_out_sh, seed, penumbra, pw.w_ice_giant);
                             let disk_r = 1.22 + 1.83 * (r_hit - 1.22) / (r_out_sh - 1.22);
                             let tau = mix(sh_prof.x, disk_taper(disk_r) * 0.6, cpd_sh);
-                            let ring_tau = select(tau, 0.40 * disk_taper(disk_r), is_debris);
+                            let ring_tau = select(tau, 0.44 * debris_column(r_hit, r_out_sh), is_debris);
                             // Diffuse light partially fills the shadow of a dusty disk.
                             let direct = exp(-ring_tau * abs_ring_s * ring_fade_in / max(abs(d_l), 0.09));
                             ring_shadow_i = mix(direct, 1.0, 0.06 + 0.26 * cpd_sh);
@@ -2356,13 +2374,18 @@ fn shade(in: VsOut) -> vec4<f32> {
         // Beer-Lambert Rayleigh aerial perspective veil across sunlit limbs of atmospheric worlds
         var lit_surface = albedo * (ambient_vec + diff_acc);
         if (rayleigh_veil > 0.01 && rayleigh_w_acc > 1.0e-4) {
-            let airmass = clamp(1.0 - exp(-rayleigh_veil * (1.0 / max(ndotv, 0.22) - 0.85)), 0.0, 0.56);
+            // At the limb a finite scale height limits the path
+            // through a curved atmosphere. Avoid a fixed angular cutoff.
+            let height = clamp(body.medium.x, 0.0002, 0.08);
+            let slant = sqrt((1.0 + 2.0 * height) / (ndotv * ndotv + 2.0 * height));
+            let airmass = 1.0 - exp(-rayleigh_veil * (slant - 0.85));
             let veil_blend = clamp(airmass * rayleigh_w_acc * 0.60, 0.0, 0.60);
             // Relative Rayleigh cross sections at red, green and blue
             // wavelengths, softened by spectrally neutral cloud scattering.
             let spectral = mix(vec3<f32>(0.50, 1.0, 1.98), vec3<f32>(1.0), 0.42 + 0.55 * body.medium.w);
             let scatter = vec3<f32>(1.0) - exp(log(1.0 - veil_blend) * spectral);
             lit_surface = mix(lit_surface, rayleigh_acc / max(rayleigh_w_acc, 1.0e-4), scatter);
+            spec_acc *= vec3<f32>(1.0) - scatter;
         }
 
         let flash = body.fill_color.rgb * max(dot(n, body.fill_direction.xyz), 0.0);

@@ -143,7 +143,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     let time = scene.time_and_disk.x;
     let r_snow = scene.time_and_disk.w;
-    let r_disk_max = min(scene.flags.z * 0.58, 28.5);
+    // In continuum mode the outer dust maximum can be beyond the
+    // scattered-light field. Trace the entire simulated radial grid.
+    let r_disk_max = select(min(scene.flags.z * 0.58, 28.5), scene.flags.z, millimeter);
     let giant_count = u32(scene.flags.w);
     let gas_vis = pow(gas, 0.65);
 
@@ -220,8 +222,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 // 1.3 mm continuum proxy. The normalized pebble column sets
                 // optical depth. h nu/k = 11.07 K at this wavelength. No
                 // scattered-light palette, jets or procedural eddies here.
-                let optical_depth = bin.dust.y * settled * dt / max(h, 1e-5)
-                    * inner_edge * outer_edge * 0.38;
+                // Average the radial footprint on grazing rays. Use smooth
+                // transitions as individual cells become resolvable.
+                let dr = max(pixel, abs(dot(p.xz, rd.xz)) * dt / max(r, 0.001));
+                let broad = smoothstep(0.55, 1.7, dr * inv_ln_span_127 / max(r, 0.001));
+                var column = bin.dust.y;
+                if (broad > 0.001) {
+                    let offset = min(0.35 * dr, 0.4 * r);
+                    let inside = sample_disk_pre(r - offset, r_in_disk, r_out_disk, ln_r_in, inv_ln_span_127);
+                    let outside = sample_disk_pre(r + offset, r_in_disk, r_out_disk, ln_r_in, inv_ln_span_127);
+                    column = mix(column, 0.5 * (inside.dust.y + outside.dust.y), broad * 0.66);
+                }
+                let window = 1.0 - smoothstep(0.90 * r_disk_max, r_disk_max, r);
+                let optical_depth = column * settled * dt / max(h, 1e-5)
+                    * inner_edge * window * 0.38;
                 let transmission = exp(-optical_depth);
                 let planck = 1.0 / (exp(11.07 / max(bin.dust.w, 3.0)) - 1.0);
                 let signal = planck / (planck + 19.0);
@@ -382,5 +396,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
-    return vec4<f32>(accum, disk_alpha);
+    // Compress the large dynamic range of a cool optically thin disk
+    // without colouring empty pixels or changing foreground transmission.
+    if (millimeter) {
+        let luma = dot(accum, vec3<f32>(0.213, 0.715, 0.072));
+        accum *= 4.5 / (1.0 + 4.0 * luma);
+    }
+    return vec4<f32>(accum, disk_alpha) * smoothstep(0.004, 0.018, gas);
 }

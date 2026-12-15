@@ -315,6 +315,14 @@
               <label for="formation-model">Model</label>
               <select id="formation-model" aria-label="Formation model">
                 <option value="standard">Standard</option>
+                <optgroup label="Formation experiments">
+                  <option value="structured">Evolving rings</option>
+                  <option value="gradient">Wave torque</option>
+                  <option value="trapped">Corotation traps</option>
+                  <option value="receding">Receding inner edge</option>
+                  <option value="balanced">Rings + traps</option>
+                  <option value="evolution">Interiors + escape</option>
+                </optgroup>
                 <optgroup label="Experiments · Embryos">
                   <option value="annulus">Inner annulus</option>
                   <option value="rocky">Larger rocky seeds</option>
@@ -330,7 +338,7 @@
                   <option value="coupled">Ring + unbraked Type I</option>
                 </optgroup>
               </select>
-              <a class="mini-pill" href="/growth" target="_blank" rel="noopener" aria-label="Formation experiments and results">Study ↗</a>
+              <a class="mini-pill" href="/frontiers" target="_blank" rel="noopener" aria-label="Formation experiments and results">Study ↗</a>
             </div>
           </div>
         </details>
@@ -653,6 +661,69 @@
           </div>
           <div id="analysis-elements" class="tabular"></div>
         </div>
+        <details id="analysis-record">
+          <summary>Planet record <span>Formation · Interior · Detection</span></summary>
+          <div id="analysis-empty">Select a body on the plot to see its record.</div>
+          <div id="analysis-report" hidden>
+            <div class="record-columns">
+              <div>
+                <h2>Formation <span>Simulated</span></h2>
+                <dl>
+                  <dt>Birth → now</dt><dd id="analysis-origin"></dd>
+                  <dt>H₂O delivered</dt><dd id="analysis-delivery"></dd>
+                  <dt>Gas stripped</dt><dd id="analysis-stripped"></dd>
+                  <dt>XUV loss</dt><dd id="analysis-xuv"></dd>
+                </dl>
+                <p id="analysis-resonance"></p>
+              </div>
+              <div>
+                <h2>Interior <span>By mass</span></h2>
+                <div class="record-sections">
+                  <svg viewBox="-50 -50 100 100" width="82" height="82" aria-hidden="true">
+                    <circle r="48" fill="#8fbdec"/>
+                    <circle id="layer-ice" fill="#63d3d1"/>
+                    <circle id="layer-rock" fill="#e0a56c"/>
+                    <circle id="layer-metal" fill="#bf6d58"/>
+                  </svg>
+                  <dl>
+                    <dt>Iron</dt><dd id="analysis-iron"></dd>
+                    <dt>Silicate</dt><dd id="analysis-rock"></dd>
+                    <dt>Volatiles</dt><dd id="analysis-ice"></dd>
+                    <dt>Gas</dt><dd id="analysis-gas"></dd>
+                  </dl>
+                </div>
+                <p id="analysis-water"></p>
+              </div>
+              <div>
+                <h2>Detection <span>Illustrative</span></h2>
+                <dl>
+                  <dt>Orbital period</dt><dd id="analysis-period"></dd>
+                  <dt>Transit depth</dt><dd id="analysis-depth"></dd>
+                  <dt>Stellar RV · edge-on</dt><dd id="analysis-velocity"></dd>
+                  <dt>Transit · RV chance</dt><dd id="analysis-odds"></dd>
+                </dl>
+                <p id="analysis-detect"></p>
+              </div>
+            </div>
+            <div class="record-compare">
+              <div class="control">
+                <label for="analysis-reference">Periods</label>
+                <select id="analysis-reference" aria-label="Comparison system">
+                  <option>Solar System</option><option>Kepler-11</option><option>Kepler-138</option>
+                  <option>TRAPPIST-1</option><option>GJ 876</option><option>51 Peg</option><option>HD 154345</option>
+                </select>
+              </div>
+              <div id="analysis-axis" role="img">
+                <div id="analysis-current"></div><div id="analysis-known"></div>
+                <div class="record-ticks"><span>1 d</span><span>10</span><span>100</span><span>1k</span><span>10k</span><span>100k d</span></div>
+              </div>
+            </div>
+            <p id="analysis-key"></p>
+            <p>Losses and incoming water follow the surviving branch. Area represents mass. Layer thickness is schematic.
+              <a href="/frontiers#signals" target="_blank" rel="noopener">Survey assumptions and limits ↗</a>
+            </p>
+          </div>
+        </details>
         <div class="analysis-hz tabular">
           <span id="analysis-band"></span>
           <span id="analysis-members"></span>

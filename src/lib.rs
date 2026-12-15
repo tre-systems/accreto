@@ -385,6 +385,11 @@ impl AccretoApp {
         serde_json::to_string(&branch).unwrap_or_else(|_| "null".into())
     }
 
+    /// Request an Analysis branch without changing the camera or its selection.
+    pub fn analysis_history_json(&self, id: u32) -> String {
+        serde_json::to_string(&self.sim.formation_track(id)).unwrap_or_else(|_| "null".into())
+    }
+
     pub fn balance_json(&self, albedo: f64, emissivity: f64) -> String {
         let result = self
             .sim
@@ -865,6 +870,12 @@ mod tests {
             ("discovery", "183000265", "icy-ring"),
             ("discovery", "189000000", "coupled"),
             ("discovery", "189000001", "concentrated"),
+            ("discovery", "189000001", "structured"),
+            ("discovery", "183000013", "gradient"),
+            ("discovery", "189000000", "trapped"),
+            ("discovery", "189000000", "receding"),
+            ("discovery", "189000001", "balanced"),
+            ("discovery", "189000001", "evolution"),
         ] {
             let mut run = super::HeadlessSystem::new(scenario, seed, None, None).unwrap();
             run.configure_study(profile, 0).unwrap();

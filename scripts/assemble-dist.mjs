@@ -105,6 +105,8 @@ if (existsSync(articleCssRawPath)) {
     [physicsPath, 'dist/physics.html'],
     [join(outDir, 'census.html'), 'dist/census.html'],
     [join(outDir, 'growth.html'), 'dist/growth.html'],
+    [join(outDir, 'frontiers.html'), 'dist/frontiers.html'],
+    [join(outDir, 'stability.html'), 'dist/stability.html'],
     [notFoundPath, 'dist/404.html'],
   ]) {
     if (existsSync(pagePath)) {
@@ -115,19 +117,24 @@ if (existsSync(articleCssRawPath)) {
   }
 }
 
-const growthPath = join(outDir, 'growth.js');
-const growthName = `growth.${hashFile(growthPath)}.js`;
-renameSync(growthPath, join(outDir, growthName));
-const growthPage = join(outDir, 'growth.html');
-writeFileSync(growthPage, replaceChecked(
-  readFileSync(growthPage, 'utf8'), 'src="/growth.js"', `src="/${growthName}"`, 'dist/growth.html',
-));
+function hashArticleScript(page) {
+  const file = join(outDir, page + '.js');
+  const name = `${page}.${hashFile(file)}.js`;
+  renameSync(file, join(outDir, name));
+  const html = join(outDir, page + '.html');
+  writeFileSync(html, replaceChecked(
+    readFileSync(html, 'utf8'), `src="/${page}.js"`, `src="/${name}"`, `dist/${page}.html`,
+  ));
+  return name;
+}
+const growthName = hashArticleScript('growth');
+const frontiersName = hashArticleScript('frontiers');
 
 // 3b. Emit exact-filename immutable cache rules in dist/_headers (never wildcards!)
 // Prevents an older Worker deployment from stamping `immutable` onto a transient 404 during rollout.
 const headersPath = join(outDir, '_headers');
 if (existsSync(headersPath)) {
-  const immutableRules = [appName, analysisName, growthName, cssName, articleCssName, `pkg/${glueName}`, `pkg/${wasmName}`]
+  const immutableRules = [appName, analysisName, growthName, frontiersName, cssName, articleCssName, `pkg/${glueName}`, `pkg/${wasmName}`]
     .map((rel) => `/${rel}\n  Cache-Control: public, max-age=31536000, immutable`)
     .join('\n\n');
   const existingHeaders = readFileSync(headersPath, 'utf8').trimEnd();
@@ -142,6 +149,20 @@ const required = [
   'census.html',
   'growth.html',
   growthName,
+  'frontiers.html',
+  frontiersName,
+  'stability.html',
+  'data/frontiers.csv',
+  'data/frontiers-bodies.csv',
+  'data/frontiers-inventory.csv',
+  'data/frontiers-signals.csv',
+  'data/frontiers-survey.json',
+  'data/stability.csv',
+  'data/stability-controls.csv',
+  'data/stability-adaptive.csv',
+  'data/stability-states.json',
+  'data/stability-matched.json',
+  'data/stability-matched.csv',
   'data/growth-tracks.json',
   'data/growth.csv',
   'data/growth-bodies.csv',

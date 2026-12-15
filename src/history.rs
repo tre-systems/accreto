@@ -49,6 +49,8 @@ pub struct Encounter {
 pub struct Track<'a> {
     pub id: u32,
     pub beyond_snow: bool,
+    pub delivered_h2o_me: f64,
+    pub impact_loss_me: f64,
     pub points: &'a [Point],
     pub now: Point,
     pub omitted_impacts: usize,
@@ -180,6 +182,8 @@ impl Simulation {
         Some(Track {
             id,
             beyond_snow: b.birth_beyond_snow,
+            delivered_h2o_me: b.delivered_h2o_me,
+            impact_loss_me: b.impact_loss_me,
             points: &b.history.points,
             now: Point::new(b, self.age_myr, self.snow_line, Some("Now")),
             omitted_impacts: b.history.omitted_impacts,

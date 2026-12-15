@@ -11,9 +11,13 @@
 //! 5. Physical-contact Leinhardt & Stewart (2012) giant impacts (mergers + hit-and-run mantle stripping)
 //!    and an approximate XUV envelope-loss model.
 
+mod evolution;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod experiments;
 mod forward;
+#[path = "stability.rs"]
+mod stability;
+mod torques;
 
 use crate::diagnostics::Monitor;
 use crate::disk::{DiskBounds, DiskGrid, DiskPerturber, GRID_BINS};
@@ -240,6 +244,11 @@ pub struct Body {
     pub periapsis_rad: f64,
     pub true_anomaly_rad: f64,
     pub age_myr_cache: f64,
+    /// Gas-mass-weighted accretion time in the thermal experiment.
+    envelope_epoch: Option<f64>,
+    /// Direct transfers along this body's surviving branch, in Earth masses.
+    pub(crate) delivered_h2o_me: f64,
+    pub(crate) impact_loss_me: f64,
     pub history: History,
     /// Rotating surface directions and illustrative angular radii, newest first.
     pub impact_scars: [[f32; 4]; 4],
@@ -309,6 +318,9 @@ impl Body {
     }
 
     pub fn physical_radius_earth(&self) -> f64 {
+        if let Some(epoch) = self.envelope_epoch {
+            return evolution::radius(self, epoch);
+        }
         planet_radius_earth(
             self.iron_me,
             self.silicate_me,
@@ -1454,6 +1466,12 @@ impl Simulation {
         ) {
             self.disk.enable_pressure_ring(m_star);
         }
+        if matches!(
+            self.config.profile,
+            FormationModel::Structured | FormationModel::Balanced
+        ) {
+            self.disk.enable_evolving_rings(m_star, self.config.seed);
+        }
         let r_snow = self.disk.r_snow;
         let is_cb = self.config.star_architecture.is_circumbinary();
         let a_crit_p = if is_cb && self.stars.len() >= 2 {
@@ -1555,6 +1573,10 @@ impl Simulation {
                 periapsis_rad: el.periapsis_rad,
                 true_anomaly_rad: el.true_anomaly_rad,
                 age_myr_cache: 0.0,
+                envelope_epoch: (self.config.profile == FormationModel::Evolution)
+                    .then_some(self.age_myr),
+                delivered_h2o_me: 0.,
+                impact_loss_me: 0.,
                 history: History::default(),
                 impact_scars: [[0.; 4]; 4],
                 scar_ages_myr: [0.; 4],
@@ -1680,6 +1702,10 @@ impl Simulation {
                 periapsis_rad: el.periapsis_rad,
                 true_anomaly_rad: el.true_anomaly_rad,
                 age_myr_cache: 0.0,
+                envelope_epoch: (self.config.profile == FormationModel::Evolution)
+                    .then_some(self.age_myr),
+                delivered_h2o_me: 0.,
+                impact_loss_me: 0.,
                 history: History::default(),
                 impact_scars: [[0.; 4]; 4],
                 scar_ages_myr: [0.; 4],
@@ -1769,6 +1795,10 @@ impl Simulation {
                 periapsis_rad: el.periapsis_rad,
                 true_anomaly_rad: el.true_anomaly_rad,
                 age_myr_cache: 0.0,
+                envelope_epoch: (self.config.profile == FormationModel::Evolution)
+                    .then_some(self.age_myr),
+                delivered_h2o_me: 0.,
+                impact_loss_me: 0.,
                 history: History::default(),
                 impact_scars: [[0.; 4]; 4],
                 scar_ages_myr: [0.; 4],
@@ -1876,6 +1906,10 @@ impl Simulation {
             periapsis_rad: el.periapsis_rad,
             true_anomaly_rad: el.true_anomaly_rad,
             age_myr_cache: self.age_myr,
+            envelope_epoch: (self.config.profile == FormationModel::Evolution)
+                .then_some(self.age_myr),
+            delivered_h2o_me: 0.,
+            impact_loss_me: 0.,
             history: History::default(),
             impact_scars: [[0.; 4]; 4],
             scar_ages_myr: [0.; 4],
@@ -2833,8 +2867,12 @@ impl Simulation {
     fn apply_emergent_disk_torques(&mut self, dt_orb: f64, dt_myr: f64, midpoint: bool) {
         let m_star = self.host_mass_solar();
         let mig_strength = self.config.migration_strength;
-        let r_mag = self.disk.r_in;
         let is_cb = self.disk.inner_cavity_au > 0.0;
+        let r_mag = if !is_cb && self.config.profile == FormationModel::Receding {
+            torques::torque_edge(self.disk.r_in, self.gas_fraction)
+        } else {
+            self.disk.r_in
+        };
         let alpha_rel = (self.config.alpha_visc / 4.0e-4).clamp(0.4, 3.0);
         // Stellar-mass-scaled Type I corotation threshold & low-mass onset (enables TRAPPIST-1 migration!)
         let m_mig_min = (0.25 * m_star.powf(0.85)).clamp(0.06, 0.28);
@@ -2844,10 +2882,12 @@ impl Simulation {
         let mmr_outer_r = (0.65 * m_star.sqrt()).max(0.26);
         let mut inner_radii = [0.0_f64; 32];
         let mut n_inner_r = 0_usize;
-        let spacing_brake = !matches!(
-            self.config.profile,
-            FormationModel::Free | FormationModel::Coupled
-        );
+        let regime = torques::Regime::for_model(self.config.profile);
+        let spacing_brake = regime.is_none()
+            && !matches!(
+                self.config.profile,
+                FormationModel::Free | FormationModel::Coupled
+            );
         if spacing_brake && mig_strength > 0.0 {
             for b in &self.bodies {
                 if b.alive && !b.is_rogue && b.eccentricity < 0.35 && b.total_mass_me() >= 0.10 {
@@ -3039,6 +3079,23 @@ impl Simulation {
                     0.60 * alpha_rel * sigma_local_rel.powf(0.45) * (r_xz / 3.0).powf(-0.45);
                 let mut raw_mig_rate =
                     (type_i * g_self + type_ii * (1.0 - g_self)) * dir_factor * mig_strength;
+
+                if let Some(regime) = regime {
+                    // Replace only the embedded low-mass component. The signed
+                    // torque already includes the wave direction. Avoid a second
+                    // sign from the empirical gap asymmetry. Preserve the cavity
+                    // prescription, tapering smoothly through its outer edge.
+                    let q = m_me * EARTH_MASS_IN_SOLAR / m_star;
+                    let local = sigma_g * r_xz * r_xz * EARTH_MASS_IN_SOLAR / m_star;
+                    let coeff =
+                        regime.coefficient(&self.disk, r_xz, q, h_r, self.config.alpha_visc);
+                    let drift = coeff * q * local * (omega_k * 2.0 * PI * 1e6) / (h_r * h_r);
+                    let rim = ((r_xz - trap_stop) / (trap_outer - trap_stop)).clamp(0.0, 1.0);
+                    let weight = rim * rim * (3.0 - 2.0 * rim)
+                        / ((1.0 + (q / h_r.powi(3)).powi(2))
+                            * (1.0 + (b.eccentricity / h_r).powi(2)));
+                    raw_mig_rate += weight * g_self * (drift - type_i * dir_factor) * mig_strength;
+                }
 
                 // Reduce convergence near nominal 4:3 and 3:2 period ratios.
                 if raw_mig_rate > 0.0 && r_xz < mmr_outer_r && n_inner_r >= 2 && m_me < 15.0 {
@@ -3341,7 +3398,11 @@ impl Simulation {
                         let (mass, vapor) = self.disk.accrete(r, feed_w, req_gas, true);
                         dm_gas = mass;
                         self.bodies[idx].vapor_me += vapor;
-                        self.bodies[idx].gas_me += dm_gas;
+                        let b = &mut self.bodies[idx];
+                        if let Some(epoch) = &mut b.envelope_epoch {
+                            *epoch = evolution::mix_epoch(*epoch, b.gas_me, self.age_myr, dm_gas);
+                        }
+                        b.gas_me += dm_gas;
                         if dm_gas > 0.05 {
                             significant_mass_change = true;
                         }
@@ -3411,8 +3472,12 @@ impl Simulation {
                 // Energy-limited mass loss runs smoothly across ALL masses (massive giants lose ~1e-4 Me/Myr,
                 // while 25-60 Me Hot Neptunes & close-in Sub-Neptunes erode naturally!)
                 let disk_shield = ((0.35 - gas_frac) / 0.20).clamp(0.0, 1.0);
-                let loss_rate_me_per_myr =
-                    2.4e-5 * l_xuv_rel * r_p_re.powi(3) / (r * r * m_p_me) * disk_shield;
+                let loss_rate_me_per_myr = if b.envelope_epoch.is_some() {
+                    evolution::escape(b, m_star, l_xuv_sat, self.age_myr, tau_sat_myr, r)
+                        * disk_shield
+                } else {
+                    2.4e-5 * l_xuv_rel * r_p_re.powi(3) / (r * r * m_p_me) * disk_shield
+                };
                 let lost = (loss_rate_me_per_myr * dt_myr).min(b.gas_me);
                 b.vapor_me *= 1. - lost / b.gas_me.max(1e-30);
                 b.gas_me = (b.gas_me - lost).max(0.0);
@@ -3787,16 +3852,25 @@ impl Simulation {
         let strip_frac = (0.16 + 0.22 * (v_ratio - 1.15)).clamp(0.14, 0.55);
         let stripped_si = self.bodies[small].silicate_me * strip_frac;
         let stripped_h2o = self.bodies[small].water_me * (strip_frac * 1.45).min(0.75);
-        let stripped_gas = self.bodies[small].gas_me * 0.65;
+        let runner =
+            evolution::retention(&self.bodies[small], &self.bodies[big], v_imp, b_param, 0.35);
+        let survivor =
+            evolution::retention(&self.bodies[big], &self.bodies[small], v_imp, b_param, 1.);
+        let stripped_gas = self.bodies[small].gas_me * (1. - runner);
+        let target_loss = self.bodies[big].gas_me * (1. - survivor);
+        self.bodies[big].gas_me -= target_loss;
+        self.bodies[big].vapor_me *= survivor;
+        self.bodies[big].impact_loss_me += target_loss;
+        self.bodies[small].impact_loss_me += stripped_gas;
 
         let ice_lost =
             self.bodies[small].ice_me * stripped_h2o / self.bodies[small].water_me.max(1e-30);
         self.bodies[small].ice_me -= ice_lost;
-        self.bodies[small].vapor_me *= 0.35;
+        self.bodies[small].vapor_me *= runner;
         self.bodies[small].silicate_me -= stripped_si;
         self.bodies[small].water_me -= stripped_h2o;
         self.bodies[small].gas_me -= stripped_gas;
-        self.monitor.transfers.stripped_me += stripped_gas;
+        self.monitor.transfers.stripped_me += stripped_gas + target_loss;
 
         // Return stripped rocky/icy mantle debris into the 1D DiskGrid pebble reservoir!
         let mid_pos = (self.bodies[big].pos * m_big + self.bodies[small].pos * m_small) / m_tot;
@@ -3879,7 +3953,7 @@ impl Simulation {
             b_param,
             v_ratio,
             v_imp,
-            ejecta_solids + stripped_gas,
+            ejecta_solids + stripped_gas + target_loss,
             m_tot,
             peak_temp_k,
             ice_frac,
@@ -3958,6 +4032,21 @@ impl Simulation {
             1.0 - strip
         };
 
+        let target_keep = evolution::retention(
+            &self.bodies[big],
+            &self.bodies[small],
+            v_imp,
+            b_param,
+            gas_retention,
+        );
+        let incoming_keep = evolution::retention(
+            &self.bodies[small],
+            &self.bodies[big],
+            v_imp,
+            b_param,
+            gas_retention,
+        );
+        let incoming_epoch = self.bodies[small].envelope_epoch;
         let s_iron = self.bodies[small].iron_me;
         let s_silicate = self.bodies[small].silicate_me;
         let s_ice = self.bodies[small].ice_me;
@@ -3985,9 +4074,25 @@ impl Simulation {
             target.silicate_me += s_silicate;
             target.water_me += s_water;
             target.ice_me += s_ice;
-            target.vapor_me = (target.vapor_me + s_vapor) * gas_retention;
-            self.monitor.transfers.stripped_me += (target.gas_me + s_gas) * (1. - gas_retention);
-            target.gas_me = (target.gas_me + s_gas) * gas_retention;
+            target.delivered_h2o_me += s_ice + s_vapor;
+            let gas_before = target.gas_me + s_gas;
+            if let (Some(epoch), Some(incoming)) = (&mut target.envelope_epoch, incoming_epoch) {
+                let retained = target.gas_me * target_keep;
+                let added = s_gas * incoming_keep;
+                *epoch = evolution::mix_epoch(*epoch, retained, incoming, added);
+                target.gas_me = retained + added;
+                target.vapor_me = target.vapor_me * target_keep + s_vapor * incoming_keep;
+            } else {
+                target.vapor_me = (target.vapor_me + s_vapor) * gas_retention;
+                target.gas_me = gas_before * gas_retention;
+            }
+            let loss = if target.envelope_epoch.is_some() {
+                (gas_before - target.gas_me).max(0.)
+            } else {
+                gas_before * (1. - gas_retention)
+            };
+            self.monitor.transfers.stripped_me += loss;
+            target.impact_loss_me += loss;
 
             // Leinhardt & Stewart (2012) Eq. 44 continuous Erosive Shatter remnant law (continuous at q_ratio = 1.8 -> 0.10!)
             if regime == ImpactRegime::ErosiveShatter {

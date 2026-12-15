@@ -67,6 +67,8 @@
         <a href="#migration-audit">Migration audit</a>
         <a href="/census">Planet census ↗</a>
         <a href="/growth">Formation experiments ↗</a>
+        <a href="/frontiers">Survey simulator ↗</a>
+        <a href="/stability">Independent orbit tests ↗</a>
         <a href="#s07">07 Disk Dispersal</a>
         <a href="#s08">08 Impacts &amp; XUV</a>
         <a href="#s09">09 Multi-Star Systems</a>
@@ -834,15 +836,23 @@
         <h2><span class="num">06</span>Disk migration, cavity parking, and the Grand Tack</h2>
         <p>
           Embedded planets exchange angular momentum with gas at inner and outer Lindblad
-          resonances. In an unperturbed disk, the outer torque dominates and drives inward
-          migration: low-mass planets follow Type&nbsp;I scaling (Paardekooper et al. 2011
+          resonances. In Standard the net wave torque usually drives inward
+          migration. Low-mass planets use a simplified Type&nbsp;I rate (compare Paardekooper et al. 2011
           <a href="#r24">[24]</a>), transitioning via the local gap depth into viscous Type&nbsp;II
           migration once a giant opens a gap (Kanagawa et al. 2018 <a href="#r25">[25]</a>). Gas
           drag simultaneously damps eccentricities and inclinations (Tanaka &amp; Ward 2004
-          <a href="#r26">[26]</a>). For compact systems the code estimates period ratios
+          <a href="#r26">[26]</a>). For compact systems Standard estimates period ratios
           from instantaneous distances. It suppresses inward drift below 1.38 and reduces
           it near 1.50. That spacing rule encourages compact groups like those in the
           TRAPPIST-1 preset <a href="#r27">[27]</a>.
+        </p>
+        <p>
+          The <a href="/frontiers#physics">alternative models</a> separate the effect of
+          dust trapping in evolving pressure rings from the effect of torques on planets.
+          Wave torque, Corotation traps, Rings + traps and Receding inner edge all turn
+          off the spacing brake. Their local slopes come from the gas and temperature
+          grids. Diffusion can sustain outward corotation torque in the latter three.
+          The moving torque edge uses remaining gas as an accretion proxy.
         </p>
         <p>
           A period ratio near 3:2 means that the inner planet completes about three orbits
@@ -919,7 +929,16 @@
           # identifies the neighbour. Both bodies must have at least 0.12 Earth masses.
           Radial overlap means they visit some of the same distances from the star.
           Their orbital orientations and timing can keep them apart.
-          See <a href="/growth#time">the stability experiments</a> for the formula and limits.
+          See <a href="/growth#time">the spacing tests</a> for the formula and
+          <a href="/stability">the direct orbit integrations</a> for their limits.
+        </p>
+        <p>
+          Open <strong>Planet record</strong> for the selected body’s origin, atmospheric
+          losses and mass fractions. The circles encode mass by area. Their boundaries
+          have no depth scale. The <a href="/frontiers#interiors">Interiors + escape</a>
+          experiment changes the mass–radius relation, the cooling clock and gas loss.
+          Compare the period pattern with a known system and check the
+          <a href="/frontiers#signals">observing assumptions</a> before interpreting a signal.
         </p>
         <p>
           Open <a href="/?scenario=hot-jupiter&amp;seed=20260303&amp;view=analysis">Hot Jupiter in Analysis</a>
@@ -1696,9 +1715,18 @@
           grains. The 1.3&nbsp;mm view highlights settled material, an effect seen in
           <a href="https://esawebb.org/videos/potm2501a/">observations of HH 30</a>.
           The disk layer uses normalized pebble density, a thermal source function at
-          the grid temperature and an illustrative colour scale. The rest of the scene
+          the grid temperature and an illustrative colour scale. It samples the full radial
+          grid and averages adjacent columns where a pixel or ray step spans multiple
+          cells. The rest of the scene
           stays visible for orientation. Brightness is uncalibrated and the view omits
           telescope resolution and noise.
+        </p>
+        <p>
+          <strong>Reading a close-up.</strong> The atmospheric veil softens reflections
+          along long paths near the limb. The iron fraction influences the tint of dry
+          terrain. It cannot tell us whether the surface contains iron oxides. Impact
+          debris winds more quickly near the planet and casts a shadow with the same
+          radial density profile. The colours and apparent winding time are illustrative.
         </p>
         <p>
           <strong>Reading the orbits.</strong> A close-in giant pulls its star back and

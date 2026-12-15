@@ -29,6 +29,24 @@
 /growth.html
   Cache-Control: no-cache
 
+/frontiers
+  Cache-Control: no-cache
+
+/frontiers/
+  Cache-Control: no-cache
+
+/frontiers.html
+  Cache-Control: no-cache
+
+/stability
+  Cache-Control: no-cache
+
+/stability/
+  Cache-Control: no-cache
+
+/stability.html
+  Cache-Control: no-cache
+
 /census
   Cache-Control: no-cache
 

@@ -127,7 +127,7 @@ To verify a sample in Firefox, serve a temporary directory with the test page, C
 mkdir -p target/replay/pkg
 cp scripts/census-firefox.html target/replay/index.html
 cp pkg/accreto.js pkg/accreto_bg.wasm target/replay/pkg/
-cp static/data/census.csv static/data/growth.csv target/replay/
+cp static/data/census.csv static/data/growth.csv static/data/frontiers.csv target/replay/
 node scripts/serve-static.mjs --dir target/replay --port 8794
 ```
 
@@ -160,6 +160,50 @@ Join the CSVs on `row`. Identify a run by `phase`, `profile`, `level` and `seed`
 | `fine` | Four compact pilot systems to 5.55 Myr and five Standard distant-giant hosts to 22.2 Myr at half steps. |
 
 The `age` target and `actual` disk clock are in Myr. The orbital clock `years` and time since the gas torque cutoff `post` are in years. A blank `post` means the gas fraction has yet to fall to 0.003. The `hits` count starts at that cutoff. The `short`, `tiny`, `close` and `small` columns count planets under 50 days, respectively all chart sizes, below one Earth radius, 1–4.5 Earth radii, and 1–2 Earth radii with periods of at least five days. The `wide` count uses true masses of 30–6,000 Earth masses at 8–32 AU. The `max_outer` mass is in Earth masses. Use `cls2` and `cls8` for projected counts per star and `hot` for a projected host probability. The `min_hill` and `overlap` columns give the closest spacing in mutual Hill radii and the number of adjacent pairs with overlapping orbital ranges among planets of at least 0.12 Earth masses.
+
+### Reproducing the population study
+
+The [population study](https://accreto.tre.systems/frontiers) uses the release build above. [Disk transport](studies/disk.md) explains `structured`. [Local torques](studies/migration.md) describes `gradient`, `trapped`, `receding` and `balanced`. [Interiors and escape](studies/evolution.md) covers `evolution`. In Analysis, expand **Planet record** to explore the selected body and compare its system with the reference periods. Press **B** in the orrery to inspect the 1.3 mm dust proxy.
+
+```bash
+uv run python scripts/frontiers.py --plan > target/frontiers.json
+node scripts/census.mjs target/frontiers.json 8 > target/frontiers.ndjson
+uv run python scripts/frontiers.py target/frontiers.ndjson
+node scripts/survey.mjs .
+for file in frontiers.csv frontiers-bodies.csv frontiers-inventory.csv frontiers-signals.csv frontiers-survey.json
+do
+  cmp "$file" "static/data/$file"
+done
+```
+
+The plan uses the published early wide-giant hosts for follow-up. The report independently checks the selection against the new screen. These are over 5,000 systems and can take a long time. Open `http://127.0.0.1:8794/?frontiers` with the Firefox setup above to compare seven rendered or Analysis replays against the published fingerprints.
+
+- `screen` covers 5,004 consecutive Discovery seeds at 1.85 Myr. The last 120 also supply `holdout` at 5.55 Myr. Standard and Structured share all 120 stars, Trapped uses the 80 FGK draws.
+- `survival` follows every early Standard host of a 30–6,000 Earth mass body at 8–32 AU to 5.55 and 22.2 Myr. Use the Standard holdout row at 5.55 Myr where samples overlap. The independent `rings` follow-up selects every Structured host with a distant giant in the 5.55 Myr holdout and runs to 22.2 Myr. The two selection ages give different conditional samples.
+- `migration`, `moderate`, `outer` and `compare` reuse the formation study’s drift, core and check panels. Keep these development runs separate from the holdout.
+- Join CSVs by `row`, then `id` for planets. Inventory covers the comparison and holdout panels. Signals cover counted planets in the holdout. The small survey JSON contains expected planet counts per radius bin, before division by stars. Empty signal cells mark invalid geometry. The survey shares its selection function with Analysis.
+
+### Reproducing the independent orbit tests
+
+The [stability study](https://accreto.tre.systems/stability) transfers browser states to REBOUND 4.6.0. The verification pass compares each gas cutoff against a direct replay and checks the shorter browser controls. The three integrations read the frozen states in `static/data` by default. Supply another state file as the second argument to use different exports. Long runs can take substantial CPU time. Compare event outcomes and conservation errors across solvers. Chaotic encounter times can depend on numerical precision and platform.
+
+```bash
+node scripts/stability.mjs --verify > target/stability.ndjson
+uv run scripts/stability.py export target/stability.ndjson
+cmp stability-states.json static/data/stability-states.json
+uv run scripts/stability.py controls
+uv run scripts/stability.py long
+uv run scripts/stability.py adaptive
+```
+
+The additional four-model experiment follows the same seed used in the population study. It exports cutoff states without the short controls and integrates bodies of 0.12 Earth masses and above for up to 10,000 years. Run `uv run scripts/stability.py matched` to use the frozen states directly.
+
+```bash
+node scripts/stability.mjs --matched > target/matched.ndjson
+uv run scripts/stability.py matched target/matched.ndjson
+cmp stability-matched.json static/data/stability-matched.json
+node scripts/stability.mjs --matched --verify
+```
 
 ### Reproducing the migration experiments
 

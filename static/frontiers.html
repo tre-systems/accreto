@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Which planets would we see? · Accreto population study</title>
+    <meta name="description" content="Compare the planets formed in Accreto with what a telescope could detect. An interactive study of disk rings, inward migration and the survival of distant giants." />
+    <link rel="canonical" href="https://accreto.tre.systems/frontiers" />
+    <meta name="theme-color" content="#05070d" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/article.css" />
+    <style>
+      header.hero { padding-block:clamp(44px,6vw,72px) 34px }
+      header.hero h1, header.hero .lede { text-wrap:balance }
+      section[id] { scroll-margin-top:36px }
+      .fine, figcaption { color:var(--ink-dim); font-size:.9rem }
+      table.audit-table, #survey { font-variant-numeric:tabular-nums }
+      .audit-table td:not(:first-child) { white-space:nowrap }
+      details { margin:1.2rem 0; border-left:2px solid var(--border); padding-left:1rem; font-size:.94rem }
+      summary { color:var(--cyan); cursor:pointer }
+      #survey { margin:1.5rem 0; font-size:.9rem }
+      #survey[hidden] { display:none }
+      #survey .controls { display:flex; flex-wrap:wrap; gap:1em; margin-bottom:1.6em }
+      #survey label { display:grid; gap:.3em; flex:1 1 14em; min-width:0; color:var(--ink-dim) }
+      #survey select { font:inherit; color:var(--head); border:1px solid var(--border); border-radius:8px; padding:0 10px; height:44px; width:100%; background:#0c1326 }
+      #survey .units { color:var(--ink-dim); display:flex; justify-content:space-between; font-size:.9em }
+      #survey-bars > div { display:grid; grid-template-columns:3.5em 1fr 4.2em; gap:1em; align-items:center; min-height:2.2em }
+      #survey-bars > div > div { background:#7899ff12; border-radius:3px }
+      #survey-bars i { display:block; height:.58em; border-radius:3px; background:var(--blue) }
+      #survey-bars[data-mode="1"] i { background:var(--cyan) }
+      #survey-bars[data-mode="2"] i { background:var(--gold) }
+      #survey-bars span:last-child { text-align:right; color:var(--head) }
+      #survey-result { color:var(--head); font-weight:500; margin:1em 0 .4em }
+      @media (max-width:540px) {
+        table.audit-table td, table.audit-table th { padding:9px 8px }
+        #survey-bars > div { gap:.6em }
+      }
+    </style>
+    <script type="module" src="/frontiers.js"></script>
+  </head>
+  <body>
+    <nav class="top">
+      <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
+      <span class="spacer"></span>
+      <a href="/stability">Orbit tests</a>
+      <a href="#data">Data ↓</a>
+    </nav>
+    <header class="hero">
+      <p class="eyebrow">Population study · 15 December 2026</p>
+      <h1>Which planets would we see?</h1>
+      <p class="lede">Dust rings help giants grow far from a star. Gas can carry smaller planets inward. How often do these worlds form, and which ones could we find?</p>
+      <nav class="toc" aria-label="Study sections">
+        <a href="#signals">Try a survey</a><a href="#physics">Disk physics</a>
+        <a href="#validation">Fresh disks</a><a href="#survival">Survival</a>
+        <a href="#interiors">Interiors</a><a href="#data">Methods</a>
+      </nav>
+    </header>
+    <main>
+      <section id="signals">
+        <h2>Look through a survey</h2>
+        <p>A small planet can cross its star many times while a distant giant completes
+          a fraction of one orbit. Switch between counting every planet, looking for dips
+          in starlight and measuring the star’s motion along our line of sight.</p>
+        <figure id="survey" hidden>
+          <div class="controls">
+            <label>Model and star group
+              <select id="survey-sample">
+                <option value="standard-FGK">Standard · FGK</option>
+                <option value="structured-FGK">Evolving rings · FGK</option>
+                <option value="trapped-FGK">Corotation traps · FGK</option>
+                <option value="standard-M">Standard · M dwarfs</option>
+                <option value="structured-M">Evolving rings · M dwarfs</option>
+              </select>
+            </label>
+            <label>Counting method
+              <select id="survey-mode">
+                <option value="0">All planets</option>
+                <option value="1">Transits · 4 years</option>
+                <option value="2">Radial velocity · 20 years</option>
+              </select>
+            </label>
+          </div>
+          <div class="units"><span>Radius in Earth radii</span><span>Per 100 stars</span></div>
+          <div id="survey-bars"></div>
+          <p id="survey-result" role="status"></p>
+          <figcaption>Snapshot at 5.55 million years (Myr). Minimum mass 0.12 Earth masses.
+            The scale stays fixed across models for each method. The survey bars give expected
+            counts averaged over viewing angles. One star can contribute several planets.</figcaption>
+        </figure>
+        <p id="survey-error" hidden>Survey unavailable. The <a href="#data">downloadable tables</a> contain the same counts.</p>
+        <noscript>Enable JavaScript for the chart or use the <a href="#data">survey tables</a>.</noscript>
+        <p>Standard forms 697 counted planets around 80 FGK stars. From random viewing
+          angles the four-year search would detect about <strong>1.5 transiting planets
+          per 100 stars</strong>. With Corotation traps it would detect 10.7, despite
+          there being fewer planets overall. More planets sit close enough to cross
+          their stars frequently.</p>
+        <p class="fine">These are young systems. At 5.55 Myr the FGK median eccentricity
+          is 0.008 in Standard and 0.018 with Corotation traps. The median outer-to-inner
+          period ratio of adjacent counted planets is about 1.37 in both. The medians
+          pool planets or pairs, giving greater weight to crowded systems.</p>
+        <details>
+          <summary>What would count as a detection?</summary>
+          <p>We use the same <a href="https://exoplanetarchive.ipac.caltech.edu/docs/poet_calculations.html">two-body period and velocity relations</a>
+            as the planet record. Each single star has an illustrative mature radius in solar
+            units equal to its mass in solar units raised to 0.8. Young stars can be larger.
+            A body intersecting its star has no estimate.</p>
+          <p><strong>Transits.</strong> Four continuous years, at least three full transits,
+            white noise of 60 parts per million per six hours and a combined signal-to-noise
+            threshold of 7.1. We use a box-shaped dip of depth (planet radius / star radius)²,
+            a small-angle chord duration and random starting phase. We integrate over isotropic
+            viewing angles and 16 directions of periapse, excluding grazing transits.</p>
+          <p><strong>Radial velocity.</strong> We require a full period within 20 years and
+            a projected stellar velocity semi-amplitude of at least 3 m/s. For an edge-on
+            amplitude K above the threshold, the viewing probability is √(1 − (3/K)²).</p>
+          <p>These idealized searches omit gaps, stellar variability, limb darkening,
+            blending and recovery losses. They illustrate selection effects. Matching a real
+            catalogue requires survey-specific target lists and
+            <a href="https://arxiv.org/abs/2010.04796">injection and recovery tests</a>.
+            Marginal probabilities add for expected planet counts. They do not tell us
+            how many different stars show a signal.</p>
+        </details>
+      </section>
+      <section id="physics">
+        <h2>One disk, three different outcomes</h2>
+        <p>Start with <a href="/?scenario=discovery&amp;seed=189000009&amp;age=5.55&amp;view=analysis">seed 189000009</a>.
+          In Standard it has neither a close pair nor a distant giant at 5.55 Myr.
+          <a href="/?scenario=discovery&amp;seed=189000009&amp;age=5.55&amp;view=analysis&amp;model=structured">Evolving rings</a>
+          produces a distant giant.
+          <a href="/?scenario=discovery&amp;seed=189000009&amp;age=5.55&amp;view=analysis&amp;model=trapped">Corotation traps</a>
+          produces three close planets. Combining
+          <a href="/?scenario=discovery&amp;seed=189000009&amp;age=5.55&amp;view=analysis&amp;model=balanced">rings and traps</a>
+          leaves just one close planet and no distant giant. Follow
+          <a href="/stability#matched">all four versions after gas dispersal</a>.</p>
+        <p><strong>Close</strong> means 1–4.5 Earth radii with a period below 50 days.
+          A pair requires at least two. A <strong>distant giant</strong> has 30–6,000 Earth
+          masses and a semi-major axis from 8 AU up to, but excluding, 32 AU. One AU is
+          the mean Earth–Sun distance. These cuts describe a snapshot.</p>
+        <h3>Where do the pebbles go?</h3>
+        <p>Two temporary bands slow gas transport, allowing gas to pile up. Pebbles drift
+          toward the resulting pressure peaks. In a controlled disk with no planets,
+          the 8–32 AU band holds 55.82 Earth masses of pebbles at 1.85 Myr, compared
+          with 9.15 in Standard. Halving the timestep gives 55.80. The extra pebbles
+          come from elsewhere in the disk. Both pressure peaks fade by 5.55 Myr.</p>
+        <p>In 20 disks selected for already growing an outer body of at least 10 Earth
+          masses, Standard gives five distant-giant hosts at 5.55 Myr. Evolving rings
+          gives 11 and Rings + traps gives 14. Selecting promising disks makes this
+          a test of the mechanism. We measure frequency separately on fresh disks.</p>
+        <details>
+          <summary>How the rings and torques work</summary>
+          <p>Following the approach of <a href="https://arxiv.org/abs/2209.07931">Stadler et al.</a>,
+            the experiment varies viscosity in two bands. Their positions are drawn from
+            0.45–0.65 and 1–1.35 times the disk’s characteristic radius. The profile
+            ages with the disk. The <a href="https://github.com/tre-systems/accreto/blob/main/studies/disk.md">disk test</a>
+            lists the parameters and limits. Press B in a young system to view the
+            simulated pebble column at 1.3 mm. Brightness is illustrative.</p>
+          <p>The <a href="https://arxiv.org/abs/1007.4964">Paardekooper et al. torque fit</a>
+            uses local slopes of temperature and gas density. Disk waves usually drive
+            inward drift. Gas travelling alongside the planet can exert an opposing
+            torque when diffusion sustains a contrast across its orbit. Converging
+            drift can trap a planet. Finding a close pair proves neither trapping nor
+            <a href="https://arxiv.org/abs/1703.03634">orbital resonance</a>.</p>
+          <p>Wave torque keeps only the wave term. Corotation traps includes diffusion.
+            Both disable Standard’s spacing brake, so a difference from Standard cannot
+            be attributed to diffusion alone. Receding inner edge also moves the torque
+            taper out as gas disappears, using gas fraction as a proxy for stellar
+            accretion. The gas grid stays fixed. See
+            <a href="https://arxiv.org/abs/1702.02059">Liu et al.</a> and the
+            <a href="https://github.com/tre-systems/accreto/blob/main/studies/migration.md">torque tests</a>.</p>
+        </details>
+        <h3>Can inward drift build close pairs?</h3>
+        <p>On 12 pilot disks, the wave term alone gives three pair hosts. Allowing
+          corotation torque gives two. Moving the inner torque edge still gives two.
+          Reducing the migration multiplier from 0.5 to 0.2 with corotation torque
+          gives none. We compare the alternatives on the same 48 F, G and K star
+          draws (FGK) used in the <a href="/growth">formation experiments</a>.</p>
+        <div class="table-wrap">
+          <table class="audit-table" id="comparison">
+            <thead><tr><th>Model · 48 stars</th><th>Close pair</th><th>Distant giant</th><th>Earth screen</th><th>Hot giant</th></tr></thead>
+            <tbody>
+              <tr><td>Standard</td><td>0</td><td>0</td><td>13</td><td>1</td></tr>
+              <tr><td>Evolving rings</td><td>0</td><td>5</td><td>15</td><td>0</td></tr>
+              <tr><td>Corotation traps</td><td>6</td><td>0</td><td>4</td><td>2</td></tr>
+              <tr><td>Receding inner edge</td><td>8</td><td>0</td><td>4</td><td>5</td></tr>
+              <tr><td>Rings + traps</td><td>1</td><td>3</td><td>4</td><td>0</td></tr>
+              <tr><td>Interiors + escape</td><td>0</td><td>0</td><td>13</td><td>1</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fine">Entries count host stars at 5.55 Myr. A hot giant has mass above
+          0.1 Jupiter masses and a period under ten days. The Earth screen requires
+          0.5–2 Earth masses, 0.8–1.25 Earth radii, under 1% gas, under 10% bulk volatiles
+          and the entire orbit in the <a href="/census#earth">main-sequence habitable zone</a>.
+          It says nothing about surface water or life.</p>
+        <p>The <a href="/?scenario=discovery&amp;seed=189000001&amp;age=5.55&amp;view=analysis&amp;model=receding">moving edge</a>
+          gives the most pairs but also the most hot giants. We take Evolving rings
+          and Corotation traps forward separately to see whether their effects repeat.</p>
+      </section>
+      <section id="validation">
+        <h2>What repeats on fresh disks?</h2>
+        <p>We draw 120 new stars, including 80 FGK stars and 40 lower-mass M dwarfs.
+          Standard and Evolving rings run on all 120. Corotation traps runs on the
+          same 80 FGK stars. Each row counts hosts at 5.55 Myr.</p>
+        <div class="table-wrap">
+          <table class="audit-table" id="validation-table">
+            <thead><tr><th>Model</th><th>Stars</th><th>Close pair</th><th>Distant giant</th><th>Earth screen</th><th>Hot giant</th></tr></thead>
+            <tbody>
+              <tr><td>Standard</td><td>80 FGK</td><td>0</td><td>1</td><td>22</td><td>1</td></tr>
+              <tr><td>Evolving rings</td><td>80 FGK</td><td>0</td><td>9</td><td>14</td><td>0</td></tr>
+              <tr><td>Corotation traps</td><td>80 FGK</td><td>15</td><td>1</td><td>7</td><td>7</td></tr>
+              <tr><td>Standard</td><td>40 M</td><td>0</td><td>0</td><td>10</td><td>1</td></tr>
+              <tr><td>Evolving rings</td><td>40 M</td><td>0</td><td>3</td><td>10</td><td>0</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p><strong>Rings favour distant giants.</strong> Of 120 disks, just one
+          produces distant giants in Standard. Twelve different disks produce them
+          with rings. That gives 12 hosts with rings
+          (10%, 95% interval 5.8–16.7%) and one in Standard (0.8%, 0.1–4.6%).
+          <a href="/?scenario=discovery&amp;seed=210004890&amp;age=5.55&amp;view=analysis&amp;model=structured">Seed 210004890</a>
+          has both a distant giant and a planet that passes the Earth screen.</p>
+        <p><strong>Migration builds compact groups.</strong> Corotation traps gives
+          <a href="/?scenario=discovery&amp;seed=210004887&amp;age=5.55&amp;view=analysis&amp;model=trapped">close pairs</a>
+          on 15 of 80 FGK disks (18.8%, 11.7–28.7%). Standard gives zero (upper limit
+          4.6%). None of the 80 produces five qualifying planets in either model.
+          The same change costs 17 Earth-screen hosts and adds two. Seven of 80 hosts
+          have a 1–2 Earth-radius planet on a 5–50 day orbit, compared with none in
+          Standard. <a href="https://arxiv.org/abs/1304.0460">Petigura et al.</a>
+          estimate 15.1% for their solar-type sample. The stellar selection and ages differ.</p>
+        <h3>How close is a match to the surveys?</h3>
+        <p>For a comparison with the <a href="https://arxiv.org/abs/2105.11584">California Legacy Survey</a>,
+          we count planets with projected masses of 30–6,000 Earth masses and match
+          the two broad <a href="/census#rates">stellar mass groups</a>. The published
+          rates already account for detection completeness. We therefore use the
+          projected population here without applying the illustrative 20-year search.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Planets per 100 stars</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
+            <tbody>
+              <tr><td>Standard</td><td>11.9 ± 4.4</td><td>2.1 ± 2.1</td></tr>
+              <tr><td>Evolving rings</td><td>1.5 ± 1.0</td><td>11.5 ± 3.7</td></tr>
+              <tr><td>Survey</td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fine">Model uncertainties are one standard error across independent
+          stars, weighted 598/719 for FGK and 121/719 for M dwarfs. The bins share
+          stars. Host intervals elsewhere use 95% Wilson limits. These measures describe
+          sampling variation. They omit errors in the physical model and the stellar mix.</p>
+        <p><strong>Standard remains the default.</strong> Evolving rings brings the outer
+          rate closer to the survey but leaves too few giants at 2–8 AU. Corotation traps
+          produces more hot giants and more systems with overlapping radial ranges
+          (41 versus 25 of 80). A useful next test would vary the fraction of disks with
+          pressure structure while independently constraining inner migration.</p>
+        <h3>Earth and the Solar System</h3>
+        <p>In Standard, 32 of 120 stars pass the Earth screen (26.7%, 19.6–35.2%).
+          Requiring a candidate whose radial range stays clear of every other counted
+          planet leaves 24. That extra filter reduces the M dwarf count from ten
+          to three. Neither cut guarantees orbital stability.
+          <a href="/?scenario=discovery&amp;seed=210004884&amp;age=5.55&amp;view=analysis">Inspect a candidate system</a>.</p>
+        <p>Among 36 stars within 10% of the Sun’s mass, no Standard system meets
+          the <a href="/census#solar">broad Solar System definition</a> or the stricter
+          eight-planet match at 5.55 Myr. For zero of 36, the 95% Wilson upper limit
+          is 9.6%. The <a href="/census#solar">larger census</a> is more informative
+          about rare analogues. The new sample tests whether changes repeat.</p>
+      </section>
+      <section id="survival">
+        <h2>Does the same giant stay there?</h2>
+        <p>In 5,004 fresh Standard systems, 50 stars host 67 distant giants by
+          1.85 Myr. That is 1.00% of stars (95% interval 0.76–1.31%). The screen
+          includes all 1,481 disks without a counted planet at this age. Giants
+          that first grow later are outside this follow-up.</p>
+        <details>
+          <summary>Is metallicity the deciding factor?</summary>
+          <p>All 50 hosts have at least solar metallicity in the model. Of 2,533
+            stars at or above solar metallicity, 158 have a body of at least ten
+            Earth masses at 8–32 AU. Only one of 2,471 lower-metallicity stars
+            does. The model gives metal-rich disks more solid material at birth.</p>
+          <p>We rank the disks by their starting supply of solids before the local
+            ice correction. This is proportional to the disk mass setting times
+            metallicity times stellar mass raised to 1.2. All 136 FGK and 23
+            M dwarf systems with such an outer body fall in the highest quarter
+            of their respective groups. This strong dependence is a prediction
+            to test. The comparison cannot separate metallicity from the total
+            supply of solids or establish a metallicity threshold in nature.</p>
+        </details>
+        <div class="table-wrap">
+          <table class="audit-table" id="retention">
+            <thead><tr><th>Model</th><th>Myr</th><th>Original giants</th><th>All giants</th><th>Original hosts</th><th>All hosts</th></tr></thead>
+            <tbody>
+              <tr><td>Standard</td><td>1.85</td><td>67</td><td>67</td><td>50</td><td>50</td></tr>
+              <tr><td>Standard</td><td>5.55</td><td>37</td><td>46</td><td>24</td><td>26</td></tr>
+              <tr><td>Standard</td><td>22.2</td><td>34</td><td>49</td><td>24</td><td>28</td></tr>
+              <tr><td>Evolving rings</td><td>5.55</td><td>14</td><td>14</td><td>12</td><td>12</td></tr>
+              <tr><td>Evolving rings</td><td>22.2</td><td>14</td><td>14</td><td>12</td><td>12</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fine">All columns count only giants still at 8–32 AU in the selected
+          systems. Original giants retain the same body ID. Original hosts retain at
+          least one of their original distant giants. A planet can leave the band
+          and return between measurements.</p>
+        <p>At 22.2 Myr, 34 of the 67 original Standard giants meet the distant cut.
+          Another 31 have moved inside 8 AU. Only two original IDs have left the
+          bound chart, which can also happen in a merger. These systems cover
+          349–1,060 years of orbital motion. In
+          <a href="/?scenario=discovery&amp;seed=210000454&amp;age=1.85&amp;view=analysis">seed 210000454</a>,
+          body 139 qualifies at 1.85 Myr. At
+          <a href="/?scenario=discovery&amp;seed=210000454&amp;age=22.2&amp;view=analysis">22.2 Myr</a>
+          only body 135 qualifies. A host count alone hides the change.</p>
+        <p>We separately follow all twelve Evolving rings hosts in the fresh 5.55 Myr
+          sample. All 14 giants still qualify at 22.2 Myr.
+          <a href="/?scenario=discovery&amp;seed=210004890&amp;age=22.2&amp;view=analysis&amp;model=structured">Body 140 in seed 210004890</a>
+          grows from 71 to 93 Earth masses while moving from 9.85 to 8.76 AU.
+          The initial ages and selection differ, so these rows cannot establish
+          that rings improve the survival rate.</p>
+        <h3>What happens when gravity has more time?</h3>
+        <p>Accreto advances formation faster than orbital motion. To test stability we
+          take seven selected systems from the <a href="/growth#time">formation study</a>
+          at the cutoff of gas torques and pass their positions and velocities to
+          <a href="/stability">independent REBOUND integrations</a>. Two of seven
+          keep all bodies of at least 0.12 Earth masses through 10,000 orbital years
+          in all three calculations.</p>
+        <p>With just the bodies of at least 30 Earth masses, three of six systems reach
+          a million years in the adaptive solver. All three calculations reach that
+          endpoint for only one system. In this very case, including the smaller planets
+          gives the adaptive solver a collision after about 2,579 years. The choice
+          of which bodies to keep can change the conclusion.</p>
+      </section>
+      <section id="interiors">
+        <h2>How much does the atmosphere matter?</h2>
+        <p>In <a href="/?scenario=discovery&amp;seed=189000039&amp;age=5.55&amp;view=analysis&amp;model=evolution">Interiors + escape</a>,
+          select a planet and open <strong>Planet record</strong>. Area shows the mass
+          fractions. The surviving branch records delivered water and gas removed by
+          impacts and high-energy radiation. Compare its periods with the Solar System
+          or Kepler-11. The gold marker identifies the selected body.</p>
+        <p>Across the 48 comparison disks, 371 bodies meet the mass threshold in both
+          models with matching IDs. The radius changes by over 1% for 44 of them and
+          over 5% for one. The same 13 stars meet the Earth screen. The total recorded
+          XUV loss on surviving chart branches is 0.0515 Earth masses in Standard
+          and 0.00347 in the experiment. Mergers can change the surviving branch,
+          so those totals exclude losses recorded only on other branches.</p>
+        <details>
+          <summary>Why this cannot establish the radius valley</summary>
+          <p>The experiment uses a <a href="https://arxiv.org/abs/1512.08827">rocky mass–radius relation</a>,
+            a gas-mass-weighted cooling clock, <a href="https://arxiv.org/pdf/1501.06572#page=4">energy-limited atmospheric escape</a>
+            and <a href="https://arxiv.org/pdf/2007.04321#page=5">impact stripping</a> for
+            rocky bodies with thin atmospheres. The
+            <a href="https://arxiv.org/abs/1311.0329">sub-Neptune envelope fit</a>
+            uses a minimum age of 100 Myr. It cannot resolve early cooling at 5.55 Myr.
+            See the <a href="https://github.com/tre-systems/accreto/blob/main/studies/evolution.md">equations and bounds</a>.</p>
+          <p>The <a href="https://doi.org/10.3847/1538-3881/aa80eb">observed dip near 1.5–2 Earth radii</a>
+            concerns a much older population. The bins above have unequal widths and include all
+            periods. Testing the dip requires evolved radii, period cuts and a calibrated
+            survey response.</p>
+        </details>
+      </section>
+      <section id="data">
+        <h2>Data &amp; methods</h2>
+        <p><a href="/data/frontiers.csv" download>Systems and replays ↓</a> ·
+          <a href="/data/frontiers-bodies.csv" download>Bound bodies ↓</a> ·
+          <a href="/data/frontiers-inventory.csv" download>Interiors ↓</a> ·
+          <a href="/data/frontiers-signals.csv" download>Signals ↓</a> ·
+          <a href="/data/frontiers-survey.json" download>Chart data ↓</a></p>
+        <p>The tables cover 5,084 distinct seeds, 5,834 snapshots and 53,896 body records. The early screen uses 5,004 consecutive
+          Discovery seeds, 210000000–210005003. The final 120 supply the independent
+          5.55 Myr test. The other 80 seeds come from the development panels of 12, 20
+          and 48 disks. Replays, ages and model variants of the same seed are paired.
+          Pooling them inflates the sample size.</p>
+        <p>Join on <code>row</code> for systems and <code>row</code> plus <code>id</code>
+          for bodies. Follow IDs within a seed and model. Mergers can change the mass
+          and history of a retained ID. Bound chart bodies start at 0.015 Earth masses.
+          The interior table covers the 48 comparison and 120 validation disks. The
+          signal table covers counted planets in the validation sample.</p>
+        <p>The headless runner uses the browser’s WebAssembly. Seven Firefox replays across
+          Standard and all six experiments match their <a href="/census#data">numeric fingerprints</a>
+          exactly with variable frame intervals, changing speed and both 3D and Analysis
+          playback. The 120 overlapping Standard
+          snapshots at 1.85 Myr also agree exactly between builds. The largest sampled
+          mass-budget discrepancy is below 2 × 10<sup>−10</sup> Earth masses. See the
+          <a href="https://github.com/tre-systems/accreto#reproducing-the-population-study">reproduction instructions</a>.</p>
+      </section>
+    </main>
+    <footer><a href="/">Open Accreto</a> · <a href="/census">Planet census</a> · <a href="/physics">Physics guide</a></footer>
+  </body>
+</html>

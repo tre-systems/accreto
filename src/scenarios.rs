@@ -152,6 +152,12 @@ pub enum FormationModel {
     Free,
     Reduced,
     Coupled,
+    Structured,
+    Gradient,
+    Trapped,
+    Balanced,
+    Evolution,
+    Receding,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

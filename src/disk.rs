@@ -55,6 +55,27 @@ pub struct DiskBounds {
     pub initial_host_lum_solar: f64,
 }
 
+/// A temporary reduction in gas transport. Only the forcing is prescribed.
+/// Gas, pressure and dust profiles emerge from the disk's existing solvers.
+#[derive(Clone)]
+struct TransportBand {
+    gaussian: [f64; GRID_BINS],
+    growth_myr: f64,
+    fade_start: f64,
+}
+
+impl TransportBand {
+    fn strength(&self, age_myr: f64, lifetime_myr: f64) -> f64 {
+        fn ramp(t: f64) -> f64 {
+            let x = t.clamp(0., 1.);
+            x * x * (3. - 2. * x)
+        }
+        let growth = ramp(age_myr / self.growth_myr);
+        let fade = ramp((age_myr / lifetime_myr - self.fade_start) / 0.35);
+        2. * growth * (1. - fade)
+    }
+}
+
 #[derive(Clone)]
 pub struct DiskGrid {
     pub r_in: f64,
@@ -105,6 +126,7 @@ pub struct DiskGrid {
     pub gpu_bins: [[f32; 4]; GRID_BINS * 2],
     // Optional, prescribed log-pressure perturbation for dust drift experiments.
     log_pressure_ring: Option<Box<[f64; GRID_BINS]>>,
+    transport_bands: Option<Box<[TransportBand; 2]>>,
     sigma_ref_1au: f64,
     alpha_visc: f64,
     alpha_gap: f64,
@@ -252,6 +274,7 @@ impl DiskGrid {
             r_co: 20.0,
             gpu_bins: [[0.0; 4]; GRID_BINS * 2],
             log_pressure_ring: None,
+            transport_bands: None,
             sigma_ref_1au: 60.0,
             alpha_visc: alpha_visc.clamp(1.5e-4, 4.0e-3),
             alpha_gap: (alpha_visc * 3.5).clamp(1.0e-3, 5.0e-3),
@@ -731,6 +754,17 @@ impl DiskGrid {
             *nu_k = self.alpha_visc * hr * hr * (m_star * self.r[k]).sqrt() * CODE_TIME_PER_MYR;
         }
 
+        // Apply the same positive, time-dependent transport coefficient to gas
+        // and its vapor tracer. The midplane turbulence for dust is unchanged.
+        if let Some(bands) = &self.transport_bands {
+            let [a, b] = bands.each_ref().map(|band| band.strength(age_myr, tau));
+            if a + b > 0. {
+                for (k, value) in nu.iter_mut().enumerate() {
+                    *value /= 1. + a * bands[0].gaussian[k] + b * bands[1].gaussian[k];
+                }
+            }
+        }
+
         let mut a_sub = [0.0_f64; GRID_BINS];
         let mut b_diag = [1.0_f64; GRID_BINS];
         let mut c_sup = [0.0_f64; GRID_BINS];
@@ -846,6 +880,45 @@ impl DiskGrid {
             total_gas += self.sigma_g[k] * self.area[k];
         }
         self.total_gas_mass_me = total_gas;
+    }
+
+    /// Opt-in, resolved variations in radial transport inspired by Stadler
+    /// et al. (2022). Positions and lifetimes are experimental priors.
+    pub(crate) fn enable_evolving_rings(&mut self, star_mass_solar: f64, seed: u64) {
+        use rand::{RngExt, SeedableRng, rngs::StdRng};
+        // Separate stream so the planet and disk draws remain paired.
+        let mut rng = StdRng::seed_from_u64(seed ^ 0x4f55_5445_5252_494e);
+        let m_star = star_mass_solar.clamp(0.09, 3.5);
+        let mut scale = (24.0 * m_star.powf(0.60)).clamp(5.8, 38.0);
+        if self.outer_trunc_au > 0. {
+            scale = scale.min(self.outer_trunc_au * 0.85);
+        }
+        let inner = self.r_in.max(self.inner_cavity_au);
+        let outer = if self.outer_trunc_au > 0. {
+            self.outer_trunc_au
+        } else {
+            self.r_out
+        };
+        let bands = [(0.45, 0.65), (1.0, 1.35)].map(|(lo, hi)| {
+            let centre = scale * (lo + (hi - lo) * rng.random::<f64>());
+            let hr = self.sample_h_over_r(centre);
+            let width = (1.5 * hr).max(2. * self.d_ln_r);
+            let omega = (m_star / centre.powi(3)).sqrt() * CODE_TIME_PER_MYR;
+            // Grow over a local diffusion time w²/nu, with a 10 kyr floor.
+            let growth_myr = ((width / hr).powi(2) / (self.alpha_visc * omega)).max(0.01);
+            let gaussian = if centre > inner * width.exp() && centre < outer / width.exp() {
+                self.r
+                    .map(|r| (-0.5 * ((r / centre).ln() / width).powi(2)).exp())
+            } else {
+                [0.; GRID_BINS] // no forcing in a cavity or beyond a tidal truncation
+            };
+            TransportBand {
+                gaussian,
+                growth_myr,
+                fade_start: 0.5 + 0.75 * rng.random::<f64>(),
+            }
+        });
+        self.transport_bands = Some(Box::new(bands));
     }
 
     /// A stationary external pressure feature. Modify the pressure gradient
@@ -1040,6 +1113,154 @@ impl DiskGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transport_bands_have_finite_lifetimes_and_respect_disk_edges() {
+        let mut disk = DiskGrid::new(1., 1., 1., 4e-4);
+        let control = disk.clone();
+        disk.enable_evolving_rings(1., 321);
+        assert_eq!(disk.sigma_g, control.sigma_g);
+        assert_eq!(disk.sigma_p, control.sigma_p);
+        assert_eq!(disk.eta, control.eta);
+        let bands = disk.transport_bands.clone().unwrap();
+        for band in bands.iter() {
+            assert_eq!(band.strength(0., 3.), 0.);
+            assert_eq!(band.strength(band.growth_myr / 2., 3.), 1.);
+            assert_eq!(band.strength(1., 3.), 2.);
+            assert_eq!(band.strength(5., 3.), 0.);
+            assert!(band.gaussian.iter().any(|g| *g > 0.95));
+        }
+        disk.enable_evolving_rings(1., 321);
+        assert_eq!(
+            disk.transport_bands.as_ref().unwrap()[0].gaussian,
+            bands[0].gaussian
+        );
+        disk.enable_evolving_rings(1., 322);
+        assert_ne!(
+            disk.transport_bands.as_ref().unwrap()[0].gaussian,
+            bands[0].gaussian
+        );
+        let mut truncated = DiskGrid::new_with_bounds(
+            1.,
+            1.,
+            1.,
+            4e-4,
+            DiskBounds {
+                outer_trunc_au: 6.,
+                ..DiskBounds::default()
+            },
+        );
+        truncated.enable_evolving_rings(1., 321);
+        for band in truncated.transport_bands.unwrap().iter() {
+            for (r, g) in truncated.r.iter().zip(band.gaussian) {
+                if g > 0.95 {
+                    assert!(*r < 6.);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn structured_transport_conserves_gas_and_water_in_the_closed_disk_limit() {
+        // Keep only radial transport by taking the loss timescale to infinity.
+        // Track a nonuniform vapor pulse separately from the total gas mass.
+        for star in [0.2, 1., 1.4] {
+            let mut disk = DiskGrid::new(star, 1., 1., 4e-4);
+            disk.enable_evolving_rings(star, 321);
+            for k in 0..GRID_BINS {
+                if (4.0..15.0).contains(&disk.r[k]) {
+                    disk.vapor[k] = 0.02 * disk.sigma_g[k];
+                }
+            }
+            let water = |d: &DiskGrid| d.vapor.iter().zip(d.area).map(|(v, a)| v * a).sum::<f64>();
+            let initial = water(&disk);
+            for i in 1..=100 {
+                disk.step_gas_viscous_and_photoevap(0.00185, star, i as f64 * 0.00185, 1e16);
+            }
+            assert!((disk.total_gas_mass_me / disk.initial_gas_mass_me - 1.).abs() < 1e-10);
+            assert!((water(&disk) / initial - 1.).abs() < 1e-10);
+            assert!(
+                disk.vapor
+                    .iter()
+                    .zip(disk.sigma_g)
+                    .all(|(&v, g)| (0.0..=g).contains(&v))
+            );
+        }
+    }
+
+    #[test]
+    fn evolving_rings_redistribute_pebbles() {
+        let mut control = DiskGrid::new(1., 1., 1., 4e-4);
+        let mut disk = control.clone();
+        disk.enable_evolving_rings(1., 321);
+        let mut fine = disk.clone();
+        let mut previous = disk.total_gas_mass_me + disk.total_pebble_mass_me;
+        let extent = (0.5 * disk.d_ln_r).exp();
+        let area = disk.r.map(|r| {
+            let a = (r / extent).clamp(8., 32.);
+            let b = (r * extent).clamp(8., 32.);
+            PI * (b * b - a * a)
+        });
+        let mass = |d: &DiskGrid| d.sigma_p.iter().zip(area).map(|(p, a)| p * a).sum::<f64>();
+        let traps = |d: &DiskGrid| {
+            d.eta
+                .windows(2)
+                .enumerate()
+                .filter(|(_, e)| e[0] < 0. && e[1] >= 0.)
+                .map(|(k, e)| d.r[k] * (d.d_ln_r * e[0] / (e[0] - e[1])).exp())
+                .filter(|r| (8.0..32.0).contains(r))
+                .collect::<Vec<_>>()
+        };
+        for i in 1..=3000 {
+            let age = i as f64 * 0.00185;
+            control.step(0.00185, 1., age, 1., 3., &[]);
+            disk.step(0.00185, 1., age, 1., 3., &[]);
+            for t in [age - 0.000925, age] {
+                fine.step(0.000925, 1., t, 1., 3., &[]);
+            }
+            let total = disk.total_gas_mass_me + disk.total_pebble_mass_me;
+            assert!(total <= previous + 1e-9);
+            previous = total;
+            if [100, 500, 1000, 2000, 3000].contains(&i) {
+                let peaks = traps(&disk);
+                println!(
+                    "{age:.3} Myr, 8–32 AU, {:.4?} Earth masses, {peaks:.2?} AU",
+                    [mass(&control), mass(&disk), mass(&fine)]
+                );
+                assert!(traps(&control).is_empty());
+                assert_eq!(peaks.len(), traps(&fine).len());
+                assert!(mass(&disk) > mass(&control));
+                assert!((mass(&fine) / mass(&disk) - 1.).abs() < 0.01);
+                if i == 1000 {
+                    assert_eq!(peaks.len(), 2);
+                    assert!(mass(&disk) > 2. * mass(&control));
+                    // Insert a giant at the first maximum. Its gap must
+                    // modify the same pressure field sampled by pebbles.
+                    let mut with_giant = disk.clone();
+                    let giant = DiskPerturber {
+                        r_au: peaks[0],
+                        mass_me: 300.,
+                    };
+                    with_giant.recompute_gaps(1., &[giant]);
+                    with_giant.update_pressure_and_stokes(1.);
+                    let shifted = traps(&with_giant);
+                    println!(
+                        "After imposing a gap at {:.2} AU, peaks at {shifted:.2?} AU",
+                        peaks[0]
+                    );
+                    assert!(
+                        shifted
+                            .iter()
+                            .any(|r| *r > 1.1 * peaks[0] && *r < peaks[1] * 0.9)
+                    );
+                    assert_eq!(disk.sigma_g, with_giant.sigma_g);
+                }
+                if i == 3000 {
+                    assert!(peaks.is_empty());
+                }
+            }
+        }
+    }
 
     #[test]
     fn pressure_ring_alters_drift_without_creating_a_mass_reservoir() {
