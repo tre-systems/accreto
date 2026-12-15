@@ -8,6 +8,7 @@ const colors = {
   'magma-world': '#ff8a5b',
 };
 export const bodyColor = kind => colors[kind] || '#e8a468';
+export const countLabel = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 // Look up the active configuration, even when the settings drawer contains an unapplied draft.
 export function formationLabel(profile) {
@@ -187,7 +188,7 @@ function createRecord(app, el, signal) {
     const pair = closestSpacing(tel.chart_bodies, body.id, tel.host_mass_solar);
     const status = candidate ? 'Possible ' + candidate.j + '∶' + (candidate.j - 1) + ' resonance' :
       pair ? (pair.overlap ? 'Radial overlap with #' : 'Closest neighbour #') + pair.id : 'No measured pair';
-    write('resonance', status + ' · ' + body.impact_count + ' impacts in lineage');
+    write('resonance', `${status} · ${countLabel(body.impact_count, 'impact')} in lineage`);
     let sum = 0;
     for (const [key, value] of [['iron', body.iron_pct], ['rock', body.silicate_pct],
       ['ice', body.water_pct], ['gas', body.gas_pct]]) {
@@ -424,7 +425,7 @@ export function createAnalysis({ app, markDirty, follow, signal }) {
     const experiment = tel.profile && tel.profile !== 'standard' ? ' · ' + formationLabel(tel.profile) : '';
     const fine = tel.fine_orbits && tel.post_gas_years != null ? ' · Fine steps' : '';
     el('system').textContent = tel.scenario_label + experiment + fine + ' · Seed ' + tel.seed_str;
-    const merged = tel.giant_mergers ? ' · ' + tel.giant_mergers + (tel.giant_mergers === 1 ? ' giant merger' : ' giant mergers') : '';
+    const merged = tel.giant_mergers ? ' · ' + countLabel(tel.giant_mergers, 'giant merger') : '';
     const late = tel.post_gas_years == null ? '' : ' · ' + tel.post_gas_years.toFixed(1) + ' yr since gas cutoff';
     el('time').textContent = tel.age_myr.toFixed(2) + ' Myr · ' + tel.orbital_years.toFixed(1) + ' orbital yr' + late + merged;
     el('band').textContent = 'HZ ' + number(tel.hz_inner_au) + '–' + number(tel.hz_outer_au) + ' AU';

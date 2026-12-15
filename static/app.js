@@ -1,5 +1,5 @@
 // Accreto — Browser bootstrap, pointer-reveal minimalist HUD, and WebGPU/WASM wiring.
-import { bodyColor, createAnalysis, formationLabel } from './analysis.js';
+import { bodyColor, countLabel, createAnalysis, formationLabel } from './analysis.js';
 import { parameters, starCount, linkSettings, shareSettings } from './settings.js';
 import init, { AccretoApp } from './pkg/accreto.js';
 
@@ -1192,11 +1192,11 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   const renderTooltipDom = (target) => {
     if (target.type === 'planet') {
       const b = target.body;
-      const moonCount = b.moons ? b.moons.length : 0;
+      const moonCount = b.moons?.length ?? 0;
       const metaText = `${b.kind_label} · ${formatAuLabel(b.semi_major_axis_au)} · ${formatMass(b.mass_me, b.mass_mj)}`;
       const moonText =
         moonCount > 0
-          ? `${moonCount} moon${moonCount > 1 ? 's' : ''}: ${b.moons
+          ? `${countLabel(moonCount, 'moon')} · ${b.moons
               .map((m) => `${m.name_suffix} (${formatMoonComp(m.composition)})`)
               .join(', ')}`
           : '';
@@ -2492,16 +2492,16 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     }
 
     // Footer bar
-    const totalMoons = tel.chart_bodies.reduce((acc, b) => acc + (b.moons?.length || 0), 0);
+    const totalMoons = bodies.reduce((acc, b) => acc + (b.moons?.length || 0), 0);
     c.fillStyle = 'rgba(199, 210, 254, 0.58)';
     c.font = '500 12px -apple-system, BlinkMacSystemFont, sans-serif';
     c.textAlign = 'left';
     c.textBaseline = 'bottom';
-    c.fillText(
-      `${tel.planet_count} planets · ${totalMoons} moons · ${(tel.belts || []).length} belts · ${tel.total_impacts || 0} impacts`,
-      42,
-      H - 20,
-    );
+    const counts = [
+      countLabel(tel.planet_count, 'planet'), countLabel(totalMoons, 'moon'),
+      countLabel(tel.belts?.length ?? 0, 'belt'), countLabel(tel.total_impacts, 'impact'),
+    ];
+    c.fillText(counts.join(' · '), 42, H - 20);
     c.textAlign = 'right';
     c.fillStyle = 'rgba(122, 162, 247, 0.84)';
     c.fillText('accreto.tre.systems', W - 42, H - 20);
@@ -2974,7 +2974,7 @@ function drawSystemMap(canvas, systems) {
     }
   });
   canvas.setAttribute('aria-label', systems.map(s =>
-    `${s.label} · ${s.planets.length} planets. ${s.planets.map(b => formatAuLabel(b.semi_major_axis_au)).join(', ')}`
+    `${s.label} · ${countLabel(s.planets.length, 'planet')}. ${s.planets.map(b => formatAuLabel(b.semi_major_axis_au)).join(', ')}`
   ).join('. '));
 }
 
@@ -3061,7 +3061,7 @@ function createSystemLab(app, actions, signal) {
     const current = snapshot(tel, false);
     const paired = comparing && reference;
     const { planets } = current;
-    byId('lab-caption').textContent = `${tel.scenario_label} · ${formatAge(tel.age_myr)} · ${planets.length} ${planets.length === 1 ? 'planet' : 'planets'}`;
+    byId('lab-caption').textContent = `${tel.scenario_label} · ${formatAge(tel.age_myr)} · ${countLabel(planets.length, 'planet')}`;
     drawSystemMap(byId('lab-map'), paired ? [reference, current] : [current]);
     if (!comparing) {
       const bodies = planets.length ? planets : tel.chart_bodies;
