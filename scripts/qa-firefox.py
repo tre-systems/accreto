@@ -5,6 +5,8 @@
 """Run against a local build or deployed site in a fresh, WebGPU-capable Firefox."""
 
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from selenium import webdriver
 from selenium.webdriver.common.action_chains import ActionChains
@@ -14,7 +16,7 @@ from selenium.webdriver.support import expected_conditions as expected
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
 
-def check(browser, base):
+def check(browser, base, downloads):
     wait = WebDriverWait(browser, 45, poll_frequency=0.12)
     js = browser.execute_script
 
@@ -71,14 +73,15 @@ def check(browser, base):
     clock.send_keys(Keys.ARROW_RIGHT)
     assert check_speed() > 0.00001
     clock.send_keys(Keys.END)
-    assert check_speed() == 10
+    assert check_speed() == 100
+    wait.until(lambda _: element("stage-rate").get_property("textContent").endswith("×"))
     wait.until(lambda _: float(element("stamp-age").text.split()[0]) >= 1.0)
     click("clock-play-btn")
     click("chart-analysis")
     wait.until(lambda _: "orbital yr" in element("analysis-time").text)
     assert "20260708" in element("analysis-system").text
     assert element("analysis-play").get_attribute("aria-label") == "Resume simulation"
-    assert element("analysis-rate").text == "10×"
+    assert element("analysis-rate").text == "100×"
     plot = element("analysis-canvas")
     assert js(
         """
@@ -144,7 +147,7 @@ def check(browser, base):
     wait.until(lambda _: element("insp-name").text == name)
     calm = check_speed()
     clock.send_keys(Keys.END)
-    assert calm < check_speed() < 10
+    assert calm < check_speed() <= 10
     track_width = clock.rect["width"]
     clock.send_keys(Keys.HOME)
     assert check_speed() == 0.00001 and clock.rect["width"] == track_width
@@ -167,7 +170,7 @@ def check(browser, base):
     assert "NaN" not in element("inspector-card").text
     key(Keys.ESCAPE)
     wait.until(lambda _: not element("inspector-card").is_displayed())
-    assert check_speed() == 10
+    assert check_speed() == 100
     print(
         "Speed controls, follow and release, layout, history and thermal balance passed"
     )
@@ -241,9 +244,9 @@ def check(browser, base):
     assert "Range " in element("analysis-elements").text
     click("analysis-follow")
     wait.until(lambda _: element("insp-name").text == selected)
-    assert check_speed() < 10
+    assert check_speed() <= 10
     key(Keys.ESCAPE)
-    wait.until(lambda _: check_speed() == 10)
+    wait.until(lambda _: check_speed() == 100)
     ActionChains(browser).send_keys("x").perform()
     wait.until(lambda _: element("analysis").is_displayed())
     click("analysis-back")
@@ -278,6 +281,23 @@ def check(browser, base):
     assert not element("error-banner").is_displayed()
     print("Post-gas clocks, collision count and mobile layout passed", late)
 
+    # A published replay with fourteen planets exercises both lineup layouts.
+    browser.get(base + "?scenario=discovery&seed=189000001&model=ring&age=5.55&view=analysis")
+    wait.until(lambda _: element("analysis-play").get_attribute("aria-label") == "Resume simulation")
+    assert element("analysis-time").text.startswith("5.55 Myr · 78.0 orbital yr")
+    click("analysis-back")
+    assert check_speed() == 0.3
+    ActionChains(browser).send_keys("v").perform()
+    wait.until(lambda _: element("lineup-ref-btn").get_attribute("aria-pressed") == "true")
+    click("controls-toggle")
+    click("save-poster-btn")
+    poster = wait.until(lambda _: next(downloads.glob("accreto-discovery-*.png"), None))
+    wait.until(lambda _: poster.stat().st_size > 10000)
+    header = poster.read_bytes()[:24]
+    assert header.startswith(b"\x89PNG\r\n\x1a\n")
+    assert int.from_bytes(header[16:20]) == 1600 and int.from_bytes(header[20:24]) == 540
+    print("Research replay, Solar System overlay and portrait export passed")
+
     browser.get(base + "balance")
     wait.until(lambda _: element("compare").is_displayed())
     for width in [1200, 320]:
@@ -295,10 +315,10 @@ if __name__ == "__main__":
     options = webdriver.FirefoxOptions()
     options.enable_bidi = True
     options.set_preference("privacy.donottrackheader.enabled", True)
-    with webdriver.Firefox(options=options) as driver:
-        check(
-            driver,
-            sys.argv[1].rstrip("/") + "/"
-            if len(sys.argv) > 1
-            else "http://127.0.0.1:8787/",
-        )
+    base = sys.argv[1].rstrip("/") + "/" if len(sys.argv) > 1 else "http://127.0.0.1:8787/"
+    with TemporaryDirectory() as downloads:
+        options.set_preference("browser.download.folderList", 2)
+        options.set_preference("browser.download.dir", downloads)
+        options.set_preference("browser.helperApps.neverAsk.saveToDisk", "image/png")
+        with webdriver.Firefox(options=options) as driver:
+            check(driver, base, Path(downloads))

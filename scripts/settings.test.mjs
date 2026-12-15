@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createSpeedMeter, sliderToSpeed, speedToSlider } from '../static/controls.js';
 import { linkSettings, shareSettings } from '../static/settings.js';
 
 test('seed links keep exact inputs, including zero, and drop unused companions and stale overrides', () => {
@@ -27,4 +28,31 @@ test('Discovery shares every applicable input even when unchanged', () => {
   assert.deepEqual(Object.fromEntries(params), {
     arch: 'single', m: '1', d: '1.4', z: '1.15', lt: '4.8', mig: '1', alpha: '0.0005',
   });
+});
+
+test('the slider preserves fine inspection and reaches 100× at the system limit', () => {
+  for (const [position, speed] of [[0, .00001], [34, .01], [56, .1], [78, 1], [89, 10], [100, 100]]) {
+    assert.equal(sliderToSpeed(position), speed);
+  }
+  for (const limit of [.00008, .082, Math.PI, 10, 100]) {
+    let previous = 0;
+    for (let position = 0; position <= 100; position += .5) {
+      const speed = sliderToSpeed(position, limit);
+      assert.ok(speed > previous && speed <= limit);
+      assert.equal(speedToSlider(speed, limit), position);
+      previous = speed;
+    }
+    assert.equal(previous, limit);
+  }
+});
+
+test('measured speed uses elapsed orbital years and ignores pauses, resets and long gaps', () => {
+  const measure = createSpeedMeter();
+  assert.equal(measure(0, 0, 100, 'a'), null);
+  assert.equal(measure(1000, 13, 100, 'a'), 5);
+  assert.equal(measure(1100, 13, 0, 'a'), null);
+  assert.equal(measure(2000, 13, 100, 'a'), null);
+  assert.equal(measure(3100, 0, 100, 'a'), null);
+  assert.equal(measure(4200, 6, 100, 'b'), null);
+  assert.equal(measure(7800, 7, 100, 'b'), null);
 });

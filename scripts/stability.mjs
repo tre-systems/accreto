@@ -2,6 +2,7 @@
 // are all five early distant-giant hosts in the first census. Add the paired
 // pressure-ring case and the five-close-planet example from /growth.
 import assert from 'node:assert/strict';
+import { orbitControls } from './orbit-controls.mjs';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -30,17 +31,7 @@ for (const [seed, profile] of cases) {
   const cutoff = JSON.parse(verify ? sim.cartesian_state() : sim.cutoff_state(50));
   assert.equal(cutoff.seed, String(seed));
   assert.equal(cutoff.profile, profile);
-  assert.equal(cutoff.post_gas_years, 0);
-  assert.ok(cutoff.gas_fraction <= .003);
-  const controls = (matched ? [] : [.26, 2.6, 26]).map(years => {
-    // Post-cutoff ticks advance 0.026 orbital years and 0.0004625 model Myr.
-    const snapshot = JSON.parse(sim.run_to(cutoff.age_myr + years / .026 * .0004625));
-    const state = JSON.parse(sim.cartesian_state());
-    assert.ok(Math.abs(state.post_gas_years - years) < 1e-9);
-    assert.equal(snapshot.age_myr, state.age_myr);
-    assert.ok(sim.max_residual_me() < 1e-6);
-    return state;
-  });
+  const controls = orbitControls(sim, cutoff, !matched);
   const row = JSON.stringify({ cutoff, controls });
   if (verify) assert.ok(JSON.stringify(saved) === row, 'Different orbit state for ' + seed + ' ' + profile);
   else console.log(row);

@@ -39,17 +39,23 @@ for (const file of runtime) cpSync(file, join(out, file));
 
 const wasm = asset('pkg/accreto_bg.wasm');
 const glue = asset('pkg/accreto.js', [["'accreto_bg.wasm'", `'${basename(wasm)}'`]]);
-const app = asset('app.js', [
-  ['./pkg/accreto.js', './' + glue],
-  ['./pkg/accreto_bg.wasm', './' + wasm],
-  ['./analysis.js', './' + asset('analysis.js')],
-  ['./settings.js', './' + asset('settings.js')],
-]);
+// Resolve local imports once, including modules shared by several views.
+const modules = new Map([['pkg/accreto.js', glue]]);
+function clientModule(file) {
+  if (modules.has(file)) return modules.get(file);
+  const imports = new Set();
+  for (const [, path] of read(file).matchAll(/from ['"]\.\/([\w./-]+\.js)['"]/g)) imports.add(path);
+  const changes = [...imports].map(path => ['./' + path, './' + clientModule(path)]);
+  if (file === 'app.js') changes.push(['./pkg/accreto_bg.wasm', './' + wasm]);
+  const name = asset(file, changes);
+  modules.set(file, name);
+  return name;
+}
+const app = clientModule('app.js');
 rewrite('index.html', [
   ['src="./app.js"', `src="./${app}"`],
   ['<link rel="stylesheet" href="./styles.css" />', [
-    `<link rel="modulepreload" href="./${app}" />`,
-    `<link rel="modulepreload" href="./${glue}" />`,
+    ...[...modules.values()].reverse().map(path => `<link rel="modulepreload" href="./${path}" />`),
     `<link rel="preload" href="./${wasm}" as="fetch" crossorigin />`,
     `<link rel="stylesheet" href="./${asset('styles.css')}" />`,
   ].join('\n    ')],

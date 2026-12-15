@@ -1,22 +1,9 @@
-// Analysis uses host-centred elements from a single simulation sample.
-// No camera guides, smoothed lineup positions or decorative dust particles.
-const colors = {
-  'gas-giant': '#f5d28e',
-  'ice-giant': '#5c9eff',
-  'sub-neptune': '#67d6ff',
-  'ocean-world': '#4fd1c5',
-  'magma-world': '#ff8a5b',
-};
-export const bodyColor = kind => colors[kind] || '#e8a468';
-export const countLabel = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+import { PLANET_MASS, bodyColor, countLabel, formationLabel } from './display.js';
 
-// Look up the active configuration, even when the settings drawer contains an unapplied draft.
-export function formationLabel(profile) {
-  for (const option of document.getElementById('formation-model').options) {
-    if (option.value === profile) return option.label;
-  }
-  return profile;
-}
+// Use the unsmoothed, host-centred elements at the sampled age.
+const EARTH_MASS_IN_SOLAR = 3.0034896e-6;
+const DAYS_PER_YEAR = 365.25;
+const periodYears = (axis, mass, star) => Math.sqrt(axis ** 3 / (star + mass * EARTH_MASS_IN_SOLAR));
 
 // A common selection experiment for the interactive view and population study.
 // A mature, single-star radius proxy keeps the comparison independent of the
@@ -24,9 +11,9 @@ export function formationLabel(profile) {
 export function observing(mass, radius, axis, ecc, star) {
   if (![mass, radius, axis, star].every(v => Number.isFinite(v) && v > 0) ||
       !(ecc >= 0 && ecc < 1)) return null;
-  const total = star + mass * 3.0034896e-6;
+  const total = star + mass * EARTH_MASS_IN_SOLAR;
   const years = Math.sqrt(axis ** 3 / total);
-  const days = 365.25 * years;
+  const days = DAYS_PER_YEAR * years;
   const rStar = 0.00465047 * star ** .8;
   const ratio = radius * 4.25875e-5 / rStar;
   if (axis * (1 - ecc) <= rStar * (1 + ratio) || ratio >= 1) return null;
@@ -64,7 +51,7 @@ const limits = b => [b.semi_major_axis_au * (1 - b.eccentricity), b.semi_major_a
 // Radial overlap alone says nothing about conjunctions or resonant protection.
 export function closestSpacing(bodies, selected, hostMass) {
   if (!(hostMass > 0)) return null;
-  const planets = bodies.filter(b => b.mass_me >= 0.12);
+  const planets = bodies.filter(b => b.mass_me >= PLANET_MASS);
   const i = planets.findIndex(b => b.id === selected);
   if (i < 0) return null;
   const b = planets[i];
@@ -73,7 +60,7 @@ export function closestSpacing(bodies, selected, hostMass) {
   for (const other of [planets[i - 1], planets[i + 1]]) {
     if (!other) continue;
     const mean = (b.semi_major_axis_au + other.semi_major_axis_au) / 2;
-    const hill = mean * Math.cbrt(3.0034896e-6 * (b.mass_me + other.mass_me) / (3 * hostMass));
+    const hill = mean * Math.cbrt(EARTH_MASS_IN_SOLAR * (b.mass_me + other.mass_me) / (3 * hostMass));
     const distance = Math.abs(b.semi_major_axis_au - other.semi_major_axis_au) / hill;
     const [near, far] = limits(other);
     if (!closest || distance < closest.distance) {
@@ -110,7 +97,7 @@ export function referencePeriods(solar, catalogue) {
   const systems = new Map([['Solar System', []]]);
   for (const line of solar.trim().split('\n').slice(1)) {
     const [, a, , m] = line.split(',');
-    systems.get('Solar System').push(365.25 * Math.sqrt(a ** 3 / (1 + m / 5.97217 * 3.0034896e-6)));
+    systems.get('Solar System').push(DAYS_PER_YEAR * periodYears(a, m / 5.97217, 1));
   }
   for (const line of catalogue.trim().split('\n').slice(1)) {
     const [, host, , , , period, limit] = line.split(',');
@@ -204,14 +191,14 @@ function createRecord(app, el, signal) {
     const star = tel.host_mass_solar;
     const obs = tel.stars.length === 1 && observing(body.mass_me, body.radius_re, body.semi_major_axis_au,
       body.eccentricity, star);
-    const period = b => 365.25 * Math.sqrt(b.semi_major_axis_au ** 3 / (star + 3.0034896e-6 * b.mass_me));
+    const period = b => DAYS_PER_YEAR * periodYears(b.semi_major_axis_au, b.mass_me, star);
     write('period', number(period(body)) + ' d');
     write('depth', obs ? number(obs.depth) + ' ppm' : '—');
     write('velocity', obs ? number(obs.k) + ' m/s' : '—');
     write('odds', obs ? pct(obs.transit) + ' · ' + pct(obs.rv) : '—');
     write('detect', obs ? 'Random sightlines · 4 yr transit search · 20 yr radial velocity (RV) search' :
       'Signal estimates require one star and a detached orbit.');
-    current = tel.chart_bodies.filter(b => b.mass_me >= .12 || b.id === body.id)
+    current = tel.chart_bodies.filter(b => b.mass_me >= PLANET_MASS || b.id === body.id)
       .map(b => [period(b), b.id === body.id]);
     compare();
   };
@@ -342,7 +329,7 @@ export function createAnalysis({ app, markDirty, follow, signal }) {
           ctx.stroke();
         }
         ctx.beginPath();
-        ctx.arc(px, py, b.kind === 'gas-giant' ? 5 : b.mass_me < .12 ? 2.6 : 3.7, 0, 2 * Math.PI);
+        ctx.arc(px, py, b.kind === 'gas-giant' ? 5 : b.mass_me < PLANET_MASS ? 2.6 : 3.7, 0, 2 * Math.PI);
         ctx.fillStyle = bodyColor(b.kind);
         ctx.fill();
       }

@@ -114,7 +114,7 @@
         </p>
         <p>
           Accreto separates orbital motion from disk evolution using two coupled clocks.
-          The logarithmic slider controls both, from 0.00001× to 10× in the system view.
+          The logarithmic slider controls both, from 0.00001× to 100× in the system view.
           The default is 0.30×.
         </p>
         <ul>
@@ -183,15 +183,18 @@
           substep. Curved paths and simultaneous encounters remain approximate.
         </p>
         <p>
-          Frame rate and playback speed determine how many steps run, leaving the physical
-          sequence independent of the display. The renderer estimates motion between
-          steps. Speed is a target. Both clocks slow together if a frame needs
-          more than 240 steps or the browser runs short of time. Every eight
-          steps the simulator checks a soft limit of 7&nbsp;ms for orbital
-          calculations in the orrery and 10&nbsp;ms in Analysis. Select the clock in
-          the simulator to compare system age with orbital time and see how many
-          impacts occur after the gas cutoff.
+          Faster playback fits more steps into each frame. The timestep still depends
+          on the orbits and encounters. Both clocks slow together when the computer
+          cannot keep up. Above 1×, open the clock to see the measured speed.
+          Analysis leaves more time for calculations.
         </p>
+        <details>
+          <summary>How fast can it run?</summary>
+          <p>Up to 10×, a frame allows 240 orbital steps and about 7&nbsp;ms of integration
+            in the 3D view or 10&nbsp;ms in Analysis. At a target of 100×, those limits rise
+            to 2,400 steps and 11 or 14&nbsp;ms. Accreto checks the time every eight steps.
+            At high speeds an inner planet can complete several orbits between frames.</p>
+        </details>
         <p>
           <strong>Following a planet.</strong> A close-in planet can circle the star
           between two frames, making the view appear to spin backwards. When you select

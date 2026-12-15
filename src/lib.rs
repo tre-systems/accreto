@@ -209,7 +209,13 @@ impl AccretoApp {
             // Leave room for input, drawing and the browser compositor. The
             // clock only limits work between complete gravitational steps.
             let clock = web_sys::window().and_then(|window| window.performance());
-            let budget_ms = if analysis { 10. } else { 7. };
+            // Spend more of the frame on integration only when fast-forwarding.
+            let fast = ((self.speed_mult - 10.) / 90.).clamp(0., 1.);
+            let budget_ms = if analysis {
+                10. + 4. * fast
+            } else {
+                7. + 4. * fast
+            };
             let deadline = clock
                 .as_ref()
                 .map_or(f64::INFINITY, |c| c.now() + budget_ms);
@@ -427,7 +433,7 @@ impl AccretoApp {
     }
 
     pub fn set_speed(&mut self, speed: f64) {
-        self.speed_mult = speed.clamp(0.00001, 16.0);
+        self.speed_mult = speed.clamp(0.00001, 100.0);
     }
 
     pub fn speed(&self) -> f64 {

@@ -6,6 +6,12 @@ Install [rustup](https://rustup.rs/), Node.js 22+ and wasm-pack (`cargo install 
 
 `npm run dev` builds the release bundle and serves it at [127.0.0.1:8787](http://127.0.0.1:8787/). To rebuild while the server runs, use `npm run build` in another terminal.
 
+## Where to make changes
+
+- [Simulation](src/physics.rs) schedules the two clocks. [Physics modules](src/physics) handle seeding, migration, growth, collisions and snapshots.
+- [Browser startup](static/app.js) connects the frame loop to [controls](static/controls.js), [panels](static/panels.js) and [Analysis](static/analysis.js).
+- The [lineup](static/lineup.js) and [poster](static/poster.js) share [layout](static/layout.js) and [planet drawing](static/portraits.js). Keep smoothing in the live lineup so exports retain measured orbits.
+
 ## Verify changes
 
 ```bash
@@ -18,7 +24,7 @@ npm run lint:js
 npm run build
 ```
 
-With the server running, use `uv run scripts/qa-firefox.py` to test WebGPU, replay, controls, layouts and device recovery in Firefox. Pass a site URL to check a deployment.
+With the server running, use `uv run scripts/qa-firefox.py` to test WebGPU, playback, replay, portrait export, layouts and device recovery in Firefox. Pass a site URL to check a deployment. The [research replays](studies/README.md#check-a-replay-in-firefox) also compare fast playback with the published measurements.
 
 - Keep Rust free of unsafe code. The shader tests validate the [assembled WGSL](src/shaders.rs) against core WebGPU.
 - Use native browser APIs and ES modules. Keep the [physics guide](static/physics.html) in sync with equations, thresholds and approximations.

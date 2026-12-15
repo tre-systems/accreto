@@ -1,6 +1,7 @@
 // Reuse the original cutoff experiment for the numerical control. A separate
 // paired sample tests the physical disk model with identical solver settings.
 import assert from 'node:assert/strict';
+import { orbitControls } from './orbit-controls.mjs';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -44,16 +45,10 @@ if (isMainThread) {
   sim.configure_study(profile, 0);
   sim.set_fine_orbits(Boolean(reference));
   const cutoff = JSON.parse(sim.cutoff_state(50));
-  assert.equal(cutoff.post_gas_years, 0);
   assert.equal(cutoff.seed, seed);
   assert.equal(cutoff.profile, profile);
   if (reference) assert.deepEqual(cutoff, reference);
-  const controls = (reference ? [.26, 2.6, 26] : []).map(years => {
-    sim.run_to(cutoff.age_myr + years / .026 * .0004625);
-    const state = JSON.parse(sim.cartesian_state());
-    assert.ok(Math.abs(state.post_gas_years - years) < 1e-9);
-    return state;
-  });
+  const controls = orbitControls(sim, cutoff, Boolean(reference));
   assert.ok(sim.max_residual_me() < 1e-6);
   sim.free();
   parentPort.postMessage({ cutoff, controls });

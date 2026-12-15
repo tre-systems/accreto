@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
+import { INFO } from '../static/controls.js';
 
 const sources = dir => readdirSync(dir).filter(f => /\.m?js$/.test(f)).map(f => dir + '/' + f);
 const files = ['worker.js', ...sources('static'), ...sources('scripts')];
@@ -27,16 +28,13 @@ for (const [page, { html }] of pages) {
 }
 
 const app = readFileSync('static/app.js', 'utf8');
-const info = app.match(/const INFO = \{([\s\S]*?)\n\};/);
-assert.ok(info, 'Missing INFO block');
-for (const [, id] of info[1].matchAll(/'([a-z0-9-]+)':/g)) {
+for (const id of Object.keys(INFO)) {
   assert.ok(pages.get('index').ids.has(id), `Missing control for INFO entry ${id}`);
 }
 
 const startup = app.indexOf('new URLSearchParams(window.location.search)');
-for (const fn of ['syncPlayPauseUi', 'syncAutopilotUi', 'syncConfigSliders', 'captureScenarioBase']) {
+for (const fn of ['syncPlayPauseUi', 'syncAutopilotUi', 'captureScenarioBase']) {
   const declaration = app.indexOf(`const ${fn} =`);
   assert.ok(declaration >= 0 && declaration < startup, `Define ${fn} before loading a seed link`);
 }
-assert.equal(app.match(/const exportPoster\s*=/g)?.length, 1, 'Expected one poster exporter');
 console.log(`Checked ${files.length} scripts and ${pages.size} pages.`);
