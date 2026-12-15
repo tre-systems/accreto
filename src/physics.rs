@@ -19,7 +19,7 @@ use crate::diagnostics::Monitor;
 use crate::disk::{DiskBounds, DiskGrid, DiskPerturber, GRID_BINS};
 use crate::history::{Encounter, History};
 use crate::resonance::Resonances;
-use crate::scenarios::{ScenarioId, SimConfig, StarArchitecture};
+use crate::scenarios::{FormationModel, ScenarioId, SimConfig, StarArchitecture};
 use crate::units::{
     CO2_ICE_LINE_K, CODE_TIME_PER_YEAR, EARTH_MASS_IN_SOLAR, EARTH_MASSES_PER_JUPITER,
     EARTH_RADIUS_IN_AU, PlanetScaleMode, SNOW_LINE_TEMP_K, adaptive_zoom_scale,
@@ -886,6 +886,7 @@ impl Default for FlybyStar {
 pub struct SystemTelemetry {
     pub scenario: ScenarioId,
     pub scenario_label: &'static str,
+    pub profile: FormationModel,
     pub star_architecture: StarArchitecture,
     pub star_architecture_label: &'static str,
     pub seed_str: String,
@@ -1447,6 +1448,12 @@ impl Simulation {
     fn seed_system(&mut self) {
         let mut rng = StdRng::seed_from_u64(self.config.seed);
         let m_star = self.host_mass_solar();
+        if matches!(
+            self.config.profile,
+            FormationModel::Ring | FormationModel::IcyRing | FormationModel::Coupled
+        ) {
+            self.disk.enable_pressure_ring(m_star);
+        }
         let r_snow = self.disk.r_snow;
         let is_cb = self.config.star_architecture.is_circumbinary();
         let a_crit_p = if is_cb && self.stars.len() >= 2 {
@@ -1564,10 +1571,19 @@ impl Simulation {
         } else {
             (self.disk.r_in * 2.8).max(0.24 * m_star.powf(0.85))
         };
+        let profile = self.config.profile;
+        let annulus = matches!(
+            profile,
+            FormationModel::Annulus | FormationModel::Concentrated
+        );
+        if annulus {
+            r_ter_min = (self.disk.r_in * 1.5).max(self.disk.r_silicate * 1.05);
+        }
         if is_cb {
             r_ter_min = r_ter_min.max(a_crit_p * 1.06);
         }
-        let mut r_ter_max = (r_snow * 0.85).max(r_ter_min * 2.8);
+        let width = if annulus { 0.40 } else { 0.85 };
+        let mut r_ter_max = (r_snow * width).max(r_ter_min * 2.8);
         if self.disk.outer_trunc_au > 0.0 {
             r_ter_max = r_ter_max
                 .min(self.disk.outer_trunc_au * 0.72)
@@ -1607,6 +1623,14 @@ impl Simulation {
             let mass_me = (annulus_me * ring_profile * (0.72 + 0.56 * rng.random::<f64>()))
                 .clamp(0.0036, 0.0095);
 
+            let mass_me = if matches!(
+                profile,
+                FormationModel::Rocky | FormationModel::Concentrated
+            ) {
+                4.0 * mass_me
+            } else {
+                mass_me
+            };
             let (mass_me, ice_me) = self.disk.accrete(r, r * 0.14, mass_me, false);
             if mass_me <= 0.0 {
                 continue;
@@ -1688,6 +1712,11 @@ impl Simulation {
             let ring_solid_me = 2.0 * PI * r * r * local_sp * 0.00062;
             let mass_me = (ring_solid_me * (0.50 + 0.72 * snow_peak)).clamp(0.0064, 0.0108);
 
+            let mass_me = if matches!(profile, FormationModel::Icy | FormationModel::IcyRing) {
+                3.0 * mass_me
+            } else {
+                mass_me
+            };
             let (mass_me, ice_me) = self.disk.accrete(r, r * 0.22, mass_me, false);
             if mass_me <= 0.0 {
                 continue;
@@ -2815,7 +2844,11 @@ impl Simulation {
         let mmr_outer_r = (0.65 * m_star.sqrt()).max(0.26);
         let mut inner_radii = [0.0_f64; 32];
         let mut n_inner_r = 0_usize;
-        if mig_strength > 0.0 {
+        let spacing_brake = !matches!(
+            self.config.profile,
+            FormationModel::Free | FormationModel::Coupled
+        );
+        if spacing_brake && mig_strength > 0.0 {
             for b in &self.bodies {
                 if b.alive && !b.is_rogue && b.eccentricity < 0.35 && b.total_mass_me() >= 0.10 {
                     let rxz = b.pos.xz().length();
@@ -2979,6 +3012,28 @@ impl Simulation {
                     * coro_damp
                     * (0.05 / h_r).powi(2)
                     * (r_xz / 1.0).powf(-0.42);
+
+                let type_i = match self.config.profile {
+                    FormationModel::Linear
+                    | FormationModel::Free
+                    | FormationModel::Reduced
+                    | FormationModel::Coupled => {
+                        // Locally isothermal Type I inverse drift time (Tanaka et al. 2002).
+                        // The assumed surface density slope is -1. Taper the replacement
+                        // above thermal mass, where the linear derivation ceases to apply.
+                        let ratio = m_me * EARTH_MASS_IN_SOLAR / m_star;
+                        let local = sigma_g * r_xz * r_xz * EARTH_MASS_IN_SOLAR / m_star;
+                        let linear = 3.8 * ratio * local * (omega_k * 2.0 * PI * 1e6) / (h_r * h_r);
+                        let gain = if self.config.profile == FormationModel::Reduced {
+                            0.1
+                        } else {
+                            1.0
+                        };
+                        let weight = 1. / (1. + (ratio / h_r.powi(3)).powi(2));
+                        type_i + weight * (gain * linear - type_i)
+                    }
+                    _ => type_i,
+                };
 
                 let type_ii =
                     0.60 * alpha_rel * sigma_local_rel.powf(0.45) * (r_xz / 3.0).powf(-0.45);
@@ -4658,6 +4713,7 @@ impl Simulation {
         SystemTelemetry {
             scenario: self.config.scenario,
             scenario_label: self.config.scenario.label(),
+            profile: self.config.profile,
             star_architecture: self.config.star_architecture,
             star_architecture_label: self.config.star_architecture.label(),
             seed_str: self.config.seed.to_string(),

@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Which planets last? · Accreto formation experiments</title>
+    <meta name="description" content="Matched experiments on compact systems, the survival of distant giants and the limits of long-term orbital predictions in Accreto." />
+    <link rel="canonical" href="https://accreto.tre.systems/growth" />
+    <meta name="theme-color" content="#05070d" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/article.css" />
+    <style>
+      header.hero { padding-block:clamp(44px,6vw,72px) 34px }
+      header.hero h1, header.hero .lede { text-wrap:balance }
+      section[id] { scroll-margin-top:36px }
+      .fine, figcaption { color:var(--ink-dim); font-size:.9rem }
+      table.audit-table { font-variant-numeric:tabular-nums }
+      .audit-table td:not(:first-child) { white-space:nowrap }
+      details { margin:1.2rem 0; border-left:2px solid var(--border); padding-left:1rem; font-size:.94rem }
+      summary { color:var(--cyan); cursor:pointer }
+      #tracks { margin:1.5rem 0; font-size:.88rem; font-variant-numeric:tabular-nums }
+      #tracks[hidden] { display:none }
+      .track-row, .track-scale { display:grid; grid-template-columns:7em 1fr 5.5em; gap:.75em; align-items:center; min-height:2.5em }
+      .track-row span { text-align:right; color:var(--gold) }
+      .track-rail { position:relative; height:1.8em; background:linear-gradient(to right,transparent 50%,#79d6ff0c 50%) }
+      .track-rail::before, .track-rail::after { content:""; position:absolute; inset:50% 0 auto; border-top:1px solid var(--border) }
+      .track-rail::after { inset:0 auto 0 50%; border-left:1px dashed #79d6ff99 }
+      .track-rail i { position:absolute; top:50%; transform:translate(-50%,-50%); width:7px; height:7px; background:var(--blue); border-radius:50%; z-index:1 }
+      .track-rail .tracked { background:var(--gold); box-shadow:0 0 0 2px var(--bg); width:11px; height:11px; z-index:2 }
+      .track-scale { color:var(--ink-dim) }
+      .track-scale div { display:flex; justify-content:space-between }
+      #track-age { width:100%; margin:0; accent-color:var(--cyan); min-height:36px }
+      #track-label { color:var(--cyan); text-align:right }
+      @media (max-width:540px) {
+        #tracks { font-size:.75rem }
+        table.audit-table td, table.audit-table th { padding:9px 8px }
+      }
+    </style>
+    <script type="module" src="/growth.js"></script>
+  </head>
+  <body>
+    <nav class="top">
+      <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
+      <span class="spacer"></span>
+      <a href="/census">Census</a>
+      <a href="/data/growth.csv" download>Results ↓</a>
+    </nav>
+    <header class="hero">
+      <p class="eyebrow">Formation experiments · 15 December 2026</p>
+      <h1>Which planets last?</h1>
+      <p class="lede">Accreto rarely builds tight groups of small planets or giants far from their stars. Do they fail to form, or do they disappear?</p>
+      <nav class="toc" aria-label="Study sections">
+        <a href="#compact">Compact planets</a><a href="#wide">Distant giants</a>
+        <a href="#time">Stability</a><a href="#data">Data &amp; methods</a>
+      </nav>
+    </header>
+    <main>
+      <section>
+        <h2>What the experiments show</h2>
+        <p><strong>Small planets reach tight orbits when they migrate faster.</strong>
+          Seven of 48 new disks form close pairs under the unbraked migration model.
+          One of the 48 hosts an Earth-like candidate at that age. Standard produces
+          no pairs and 13 such hosts.</p>
+        <p><strong>A pressure ring helps giants grow farther out.</strong> Among the same
+          336 F, G and K type stars (FGK), 20 host a distant giant with a ring, up from
+          five with a smooth background disk. Four of the five standard giants are
+          beyond 8 AU at a model age of 55.5 million years (Myr).</p>
+        <p><strong>The clock matters.</strong> Even that long run covers fewer than
+          3,000 years of orbital motion in our 18 comparison systems. Planets still collide.
+          We keep Standard as the default and make the experiments available under
+          <strong>Model</strong> in Nebula &amp; Star.</p>
+        <p>Each replay runs the same WebAssembly as the headless study. It plays at
+          10× and pauses at the requested snapshot. A long replay can take several
+          minutes. Switch to the orrery to see the same bodies in 3D.</p>
+      </section>
+      <section id="compact">
+        <h2>Can small planets get close enough?</h2>
+        <p>The <a href="/census#systems">first census</a> finds no planet of 1–4.5 Earth radii
+          on a period below 50 days around 336 FGK stars. Kepler-11 alone has five.
+          We use this size and period window to count close planets, pairs and larger groups.
+          A pair here means at least two qualifying bodies around the same star. It says
+          nothing about resonance.</p>
+        <h3>Move the starting material</h3>
+        <p>We vary the starting locations and masses of the ten inner embryos on the
+          same 16 FGK seeds. All embryos draw solids and water from their local disk.
+          Giving one embryo more material leaves less for its neighbours.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Initial conditions</th><th>All bodies under 50 days</th><th>1–4.5 Earth radii</th><th>Earth-like hosts</th></tr></thead>
+            <tbody>
+              <tr><td>Standard</td><td>10</td><td>0</td><td>6/16</td></tr>
+              <tr><td>Narrower annulus</td><td>28</td><td>0</td><td>1/16</td></tr>
+              <tr><td>Four times the inner seed mass</td><td>10</td><td>0</td><td>6/16</td></tr>
+              <tr><td>Both changes</td><td>28</td><td>0</td><td>0/16</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>At 5.55 Myr the narrower annulus nearly triples the number of
+          short-period bodies. Every one is smaller than Earth. The cost is fewer
+          <a href="/census#earth">Earth-like candidates</a> farther out. In eight M-dwarf
+          disks, the same four settings give two, one, zero and zero qualifying close planets
+          respectively. Neither group produces a pair.</p>
+        <details>
+          <summary>How do the starting rings differ?</summary>
+          <p><a href="https://arxiv.org/abs/2301.04680">Batygin &amp; Morbidelli</a>
+            explore a ring of silicate-rich planetesimals. Here we test a simpler initial
+            distribution. The standard inner boundary for these stars is the larger of
+            2.8 cavity radii and 0.24 AU times stellar mass in solar units to the power 0.85.
+            The annulus starts beyond both 1.5 cavity radii and 1.05 silicate sublimation
+            radii. Its nominal outer edge moves from 85% to 40% of the initial water snow-line
+            distance. Both distributions extend at least 2.8 times their inner radius.
+            Ten positions sample equal intervals in log distance, with random offsets.</p>
+          <p>The rocky experiment multiplies each normal request of 0.0036–0.0095 Earth
+            masses by four. The concentrated experiment combines this change with the annulus.
+            The disk supplies at most 55% of the material available locally per withdrawal.
+            Every starting embryo remains below the planet threshold of 0.12 Earth masses.</p>
+        </details>
+        <h3>Let small planets migrate</h3>
+        <p>Gas exerts a torque on a growing planet. Changing the low-mass part of this
+          torque can move a planet inward before the gas disperses.
+          <a href="https://arxiv.org/abs/1703.03634">Izidoro et al.</a> explore how
+          migration assembles compact chains that can later break apart. The
+          <a href="https://arxiv.org/abs/1702.08461">inner disk edge</a> also matters.
+          Here we leave the cavity prescription alone.</p>
+        <p>On 12 of the FGK pilot seeds, one tenth of the linear migration rate
+          produces no pairs. The full rate produces two pair hosts. Removing a rule
+          that slows closely spaced neighbours raises that to four. The most compact
+          example has <a href="/?scenario=discovery&amp;seed=183000013&amp;age=5.55&amp;view=analysis&amp;model=free">five close planets ↗</a>.
+          That matches Kepler-11 on one count alone.</p>
+        <h3>Does the result repeat on fresh disks?</h3>
+        <p>Each row uses the same 48 new FGK seeds at 5.55 Myr. The first count is
+          planets. The other columns count stars, including those with at least two
+          or at least three close planets. The ring experiment changes the outer
+          disk pressure gradient, as described <a href="#wide">below</a>.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Model</th><th>Close planets</th><th>2+ hosts</th><th>3+ hosts</th><th>Earth-like hosts</th></tr></thead>
+            <tbody>
+              <tr><td>Standard</td><td>0</td><td>0</td><td>0</td><td>13</td></tr>
+              <tr><td>Linear Type I</td><td>20</td><td>6</td><td>0</td><td>1</td></tr>
+              <tr><td>Linear without brake</td><td>30</td><td>7</td><td>2</td><td>1</td></tr>
+              <tr><td>Pressure ring</td><td>0</td><td>0</td><td>0</td><td>14</td></tr>
+              <tr><td>Ring + unbraked Type I</td><td>32</td><td>7</td><td>3</td><td>1</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The unbraked model produces close pairs around 14.6% of stars
+          (95% Wilson interval 7.2–27.2%). No fresh system has five qualifying planets.
+          Almost all Earth-like candidates disappear from the sample under stronger
+          migration. Adding the ring does little to offset that loss.</p>
+        <p>For a narrower comparison, <a href="https://arxiv.org/abs/1304.0460">Petigura et al.</a>
+          estimate 15.1% of Sun-like stars host a planet of 1–2 Earth radii with a
+          5–50 day period. Forty test stars have estimated temperatures of 4,100–6,100 K.
+          Host counts in table order are 0, 5, 11, 0 and 10 out of 40.
+          The linear model reaches 12.5% on this measure, yet leaves few Earth-like
+          candidates. We do not simulate Kepler’s target selection, transit search or
+          the evolution of young envelopes to field-star ages.</p>
+        <details>
+          <summary>Which part of the torque changes?</summary>
+          <p>We use the <a href="https://arxiv.org/pdf/1901.01714#page=13">isothermal Type I scaling of Tanaka et al.</a>
+            for gas surface density proportional to 1/r. The inverse drift time is
+            3.8 q (Σ r²/M★) Ω / h², where q is the planet-to-star mass ratio, Σ is
+            local gas surface density, Ω is orbital angular frequency and h is the disk
+            aspect ratio. We evaluate this at the current radius. The reduced model uses
+            10% of this value. The new rate’s weight is 1 / (1 + (q/h³)²).
+            The standard rate takes over above the thermal mass.</p>
+          <p>We keep the gap weighting, Type II rate, direction, timestep cap and common
+            FGK migration multiplier of 0.5. The standard spacing rule uses instantaneous
+            radii to estimate period ratios for nearby inner planets. For inward migration
+            below 15 Earth masses it can stop the drift below a ratio of 1.38 or reduce
+            it by 96% within 0.06 of 1.5. The unbraked variants omit that rule.
+            These ratios alone cannot establish resonant capture.</p>
+        </details>
+      </section>
+      <section id="wide">
+        <h2>What happens to the distant giants?</h2>
+        <p>The first census finds five planets between 8 and 32 astronomical units
+          (AU) with masses of 30–6,000 Earth masses at 5.55 Myr. We follow all five
+          by body ID. This mass cut includes some planets the simulator calls ice giants.
+          We use true mass to follow individual bodies. A comparison with radial-velocity
+          observations requires projected mass.</p>
+        <figure id="tracks" hidden>
+          <div class="track-scale"><label for="track-age">Model age</label>
+            <input id="track-age" type="range" min="0" max="6" step="1" value="6" />
+            <output id="track-label" for="track-age"></output>
+          </div>
+          <div id="track-rows"></div>
+          <div class="track-scale" aria-hidden="true"><span>Seed</span><div><span>0</span><span>8</span><span>16</span></div><span>Orbit (AU)</span></div>
+          <figcaption>Gold marks the original distant giant. Blue marks other giants in the
+            same system. The dashed line is 8 AU. Move the slider through seven measured
+            ages and choose a seed to replay that snapshot. Positions show semi-major axes.</figcaption>
+        </figure>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Seed · original ID</th><th>5.55 Myr</th><th>22.2 Myr</th><th>55.5 Myr</th></tr></thead>
+            <tbody>
+              <tr><td>183000210 · #140</td><td>11.26 AU</td><td>6.61 AU</td><td>6.38 AU</td></tr>
+              <tr><td>183000241 · #139</td><td>10.42 AU</td><td>10.43 AU</td><td>10.42 AU</td></tr>
+              <tr><td>183000265 · #139</td><td>8.78 AU</td><td>8.78 AU</td><td>8.79 AU</td></tr>
+              <tr><td>183000397 · #139</td><td>9.01 AU</td><td>8.99 AU</td><td>8.27 AU</td></tr>
+              <tr><td>183000460 · #140</td><td>11.31 AU</td><td>14.05 AU</td><td>14.66 AU</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>All five IDs are still present on bound orbits at 55.5 Myr. Four remain
+          in the distance band. In seed 183000210, body 140 moves inward and two other
+          giants move beyond 8 AU. In 183000397 a second giant enters the band.
+          Counting only systems with a distant giant would hide both changes.</p>
+        <p>Four out of five gives a 95% Wilson interval of 38–96% for retention in this
+          band. This is a small, selected sample. It suggests a shortage of early distant
+          giants in this model. It cannot establish how often real giants survive.</p>
+        <h3>Can the outer disk grow more giants?</h3>
+        <p>A pressure feature can slow the drift of small solids and change where
+          planets feed. <a href="https://arxiv.org/abs/2406.12340">Lau et al.</a> model
+          giant formation in a structured disk. Our simpler experiment prescribes a
+          stationary ring. It adds no material and imposes no trap on planets.</p>
+        <p>Among the 16 FGK pilot disks a single distant giant appears with the ring.
+          To study disks close to runaway growth, we separately select all 20 FGK
+          systems with a body of at least 10 Earth masses at 8–32 AU in Standard.
+          At 5.55 Myr, five of these systems host a distant giant. Tripling the initial
+          icy embryo mass request raises this to 11, the ring alone to 15 and both
+          together to 18. That selection strongly favours productive disks.</p>
+        <p>We therefore test the ring alone on <strong>all 336 FGK seeds</strong>,
+          including the other 300. The result is 24 distant giants around 20 stars
+          (6.0% of stars), compared with five around five (1.5%). Earth-like host
+          counts change little overall, from 93 to 96, though 16 seeds gain a candidate
+          where there was none and 13 lose their last one.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Giants per 100 stars</th><th>Standard</th><th>FGK rings</th><th>Paired change</th><th>Survey</th></tr></thead>
+            <tbody>
+              <tr><td>2–8 AU</td><td>17.39 ± 2.88</td><td>14.26 ± 2.32</td><td>−3.13 ± 1.07</td><td>14.1 (+2.0, −1.8)</td></tr>
+              <tr><td>8–32 AU</td><td>1.04 ± 0.48</td><td>5.30 ± 1.24</td><td>+4.27 ± 1.01</td><td>8.9 (+3.0, −2.4)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Both estimates move closer to the
+          <a href="https://arxiv.org/abs/2105.11584">California Legacy Survey</a>.
+          The outer estimate still falls below its central value. The ring also
+          removes the only FGK hot-Jupiter host in this cohort. On the 48 fresh seeds
+          just one disk produces a distant giant with a ring and none do in Standard.
+          Compare <a href="/?scenario=discovery&amp;seed=189000001&amp;age=5.55&amp;view=analysis">the smooth disk</a>
+          with <a href="/?scenario=discovery&amp;seed=189000001&amp;age=5.55&amp;view=analysis&amp;model=ring">the same seed with a ring</a>.</p>
+        <h3>Same count, different planets</h3>
+        <p>We follow all 20 ring systems with distant giants to 22.2 Myr. All 24
+          original IDs remain bound. Of those, 22 qualify at 11.1 Myr and 19 at
+          22.2 Myr. The other five have moved inside 8 AU. Five additional bodies
+          now qualify, bringing the total back to 24 across 19 stars.
+          Compare <a href="/?scenario=discovery&amp;seed=183000210&amp;age=5.55&amp;view=analysis&amp;model=ring">seed 183000210 at 5.55 Myr</a>
+          and <a href="/?scenario=discovery&amp;seed=183000210&amp;age=22.2&amp;view=analysis&amp;model=ring">at 22.2 Myr</a>.
+          Both original giants in that band move inward.</p>
+        <p class="fine">Only systems with an early distant giant enter this follow-up.
+          The counts measure retention in those systems. Estimating the later population
+          rate would also require following the other 316 disks.</p>
+        <details>
+          <summary>Pressure, mass and viewing angle</summary>
+          <p>For a solar-mass star the feature is at 14.4 AU. Its radius R is 0.6 times
+            24 M★<sup>0.6</sup> AU, with the latter distance limited to 5.8–38 AU and
+            mass in solar units. We multiply pressure by 1 + exp(−½ [ln(r/R)/0.12]²)
+            when calculating the pressure gradient. This changes the gas headwind,
+            particle sizes and drift. The gas density has no corresponding imposed ring.
+            The separate icy experiment triples the five outer embryos’ requests of
+            0.0064–0.0108 Earth masses, subject to the local supply.</p>
+          <p>The table integrates the probability that projected mass M sin i falls
+            between 30 and 6,000 Earth masses for random disk orientations. Both columns
+            use the <a href="/census#systems">census weighting</a> of 598/719 FGK and
+            121/719 M dwarfs. We keep the same 168 standard M-dwarf controls. The ±
+            values are one standard error across stars. We compute the change within
+            each seed before rounding. These errors exclude model uncertainty,
+            selection of the ring prescription and mismatches in stellar properties.</p>
+        </details>
+      </section>
+      <section id="time">
+        <h2>How stable are the resulting orbits?</h2>
+        <p>We take the first 18 census seeds, including six M dwarfs, without
+          selecting for the planets they produce. We run each in Standard with no
+          intervention. Accreto advances disk evolution much faster than orbital motion.
+          The two clocks remain separate even after gas torques switch off.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Model age</th><th>Orbital years</th><th>Median minimum spacing</th><th>Overlap hosts</th><th>Earth-like hosts</th></tr></thead>
+            <tbody>
+              <tr><td>5.55 Myr</td><td>78–131</td><td>2.55</td><td>8/18</td><td>6/18</td></tr>
+              <tr><td>11.1 Myr</td><td>156–443</td><td>2.44</td><td>9/18</td><td>3/18</td></tr>
+              <tr><td>22.2 Myr</td><td>501–1,067</td><td>2.83</td><td>9/18</td><td>2/18</td></tr>
+              <tr><td>55.5 Myr</td><td>2,373–2,939</td><td>4.39</td><td>9/18</td><td>3/18</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>All 18 disks pass the gas torque cutoff by 22.2 Myr. From there to 55.5 Myr,
+          12 systems experience 19 more impacts. Six of the nine systems with overlapping
+          orbital ranges at 22.2 Myr have a later impact. So do six of the nine without
+          overlap. The impact can involve any bodies in the system. A single snapshot
+          offers little guidance here.</p>
+        <p>At 5.55 Myr four pilot systems have close pairs in the unbraked experiment.
+          Two still qualify at 22.2 Myr, and only one has at least two of the same
+          qualifying IDs. In <a href="/?scenario=discovery&amp;seed=183000013&amp;age=22.2&amp;view=analysis&amp;model=free">seed 183000013 at 22.2 Myr</a>,
+          three of the five original close planets still qualify and a fourth joins them.
+          Planets can leave the sample by growing, migrating or merging.</p>
+        <details>
+          <summary>Read the spacing in Analysis</summary>
+          <p>Enable <strong>All orbital ranges</strong> and select a planet. Accreto
+            orders planets of at least 0.12 Earth masses by semi-major axis and shows
+            the closest neighbour in mutual Hill radii. For a pair, divide the difference
+            in their axes by the mean axis times the cube root of (m₁ + m₂)/(3 M★).
+            We take the smallest spacing per system, then the median across systems.</p>
+          <p>An overlap means an inner orbit’s farthest distance reaches the outer
+            orbit’s nearest distance. Orbital orientation and timing determine whether
+            the planets meet. <a href="https://arxiv.org/abs/1703.08426">Obertas et al.</a>
+            show how strongly instability times can vary with spacing and resonance
+            even for initially circular equal-mass planets. These systems have unequal
+            masses and eccentric orbits. We assign no universal stability threshold.</p>
+        </details>
+        <h3>Does a shorter timestep change the conclusion?</h3>
+        <p>We halve the formation step and target orbital interval from the start,
+          keeping the same ratio of clocks and adaptive encounter handling.
+          At 22.2 Myr the same four out of five original standard giants remain distant
+          at both resolutions. Yet body 140 in seed 183000460 is at 14.05 AU with the
+          regular step and 10.33 AU with the shorter step. The total number of distant
+          giants across these five systems changes from five to six.</p>
+        <p>Three of four compact pilot systems still produce pairs at 5.55 Myr with
+          shorter steps. The five-planet example falls to four. These nine selected
+          comparisons test sensitivity. They cannot establish numerical convergence
+          or survival over a star’s lifetime.</p>
+      </section>
+      <section id="data">
+        <h2>Data &amp; methods</h2>
+        <p><a href="/data/growth.csv" download>System snapshots ↓</a> ·
+          <a href="/data/growth-bodies.csv" download>Individual bodies ↓</a> ·
+          <a href="/data/growth-tracks.json" download>Giant tracks ↓</a></p>
+        <p>We record 1,968 snapshots from 796 runs on 392 Discovery seeds. Of these runs, 787 use
+          browser settings and nine use shorter steps. Repeated ages and alternative
+          physics for the same seed share initial conditions. Count each seed once
+          per comparison. The <a href="/census#data">first census</a> supplies the
+          original matched controls.</p>
+        <details>
+          <summary>Reproduce a comparison</summary>
+          <p>Join the tables on row. The planet table includes bound chart bodies
+            from 0.015 Earth masses. Match a body across ages using its ID within
+            a run. An ID can persist through a merger. The surviving object may have
+            gained mass. Semi-major axes and eccentricities are instantaneous orbital
+            elements. All distance bands include the lower edge and exclude the upper.</p>
+          <p>Our Earth-like screen requires 0.5–2 Earth masses, 0.8–1.25 Earth radii,
+            under 1% gas, under 10% water by mass and the full orbit in the model’s
+            habitable zone. It does not predict surface conditions. Young planet radii
+            and stellar light output are uncertain.</p>
+          <p>The fresh comparison uses the FGK draws from seeds 189000000–189000071.
+            The other experiments reuse seeds from the first census. For each browser
+            run, open its replay link or follow the
+            <a href="https://github.com/tre-systems/accreto#reproducing-the-formation-experiments">reproduction instructions</a>.
+            The <a href="/census#data">same numeric fingerprint</a> covers the clocks,
+            disk gas fraction, habitable zone, impact count and chart body measurements.
+            Four study replays in Firefox match their headless fingerprints at 5.55 Myr
+            across the 3D and Analysis views. The shorter-step controls have no browser link.</p>
+        </details>
+        <p>The next test is to vary ring location and lifetime across independent
+          disks, then follow the same objects with full orbital integrations after
+          the gas disperses. This would help separate the effects of growth, migration
+          and later scattering.</p>
+      </section>
+    </main>
+    <footer><a href="/">Open Accreto</a> · <a href="/census">Planet census</a> · <a href="/physics">Physics guide</a></footer>
+  </body>
+</html>

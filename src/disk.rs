@@ -103,6 +103,8 @@ pub struct DiskGrid {
     /// First bank is shared with the tracer integrator (gas, rim, eta, gap).
     /// The second stores optical inputs (H/r, pebbles, H_peb/H, kelvins).
     pub gpu_bins: [[f32; 4]; GRID_BINS * 2],
+    // Optional, prescribed log-pressure perturbation for dust drift experiments.
+    log_pressure_ring: Option<Box<[f64; GRID_BINS]>>,
     sigma_ref_1au: f64,
     alpha_visc: f64,
     alpha_gap: f64,
@@ -249,6 +251,7 @@ impl DiskGrid {
             r_co2: 8.0,
             r_co: 20.0,
             gpu_bins: [[0.0; 4]; GRID_BINS * 2],
+            log_pressure_ring: None,
             sigma_ref_1au: 60.0,
             alpha_visc: alpha_visc.clamp(1.5e-4, 4.0e-3),
             alpha_gap: (alpha_visc * 3.5).clamp(1.0e-3, 5.0e-3),
@@ -845,6 +848,18 @@ impl DiskGrid {
         self.total_gas_mass_me = total_gas;
     }
 
+    /// A stationary external pressure feature. Modify the pressure gradient
+    /// used by the particles, without adding mass or prescribing a planet trap.
+    pub(crate) fn enable_pressure_ring(&mut self, star_mass_solar: f64) {
+        let centre = 0.6 * (24.0 * star_mass_solar.powf(0.60)).clamp(5.8, 38.0);
+        self.log_pressure_ring = Some(Box::new(self.r.map(|r| {
+            let x = (r / centre).ln() / 0.12;
+            (-0.5 * x * x).exp().ln_1p()
+        })));
+        self.update_pressure_and_stokes(star_mass_solar);
+        self.pack_gpu_bins();
+    }
+
     fn update_pressure_and_stokes(&mut self, star_mass_solar: f64) {
         let m_star = star_mass_solar.max(0.1);
         // Compute midplane pressure P_k ~ Sigma_g_eff * c_s^2 / H ~ Sigma_g_eff * T / (H/r * r)
@@ -853,6 +868,12 @@ impl DiskGrid {
             let h = self.h_over_r[k] * self.r[k];
             let p_val = (self.sigma_g_eff[k].max(1e-7) * self.temp_k[k]) / h.max(1e-5);
             *ln_pk = p_val.ln();
+        }
+
+        if let Some(ring) = &self.log_pressure_ring {
+            for (p, bump) in ln_p.iter_mut().zip(ring.iter()) {
+                *p += bump;
+            }
         }
 
         // Exact centered finite difference eta_k = -0.5 * (H/r)^2 * d(ln P) / d(ln r)
@@ -1019,6 +1040,24 @@ impl DiskGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressure_ring_alters_drift_without_creating_a_mass_reservoir() {
+        let mut disk = DiskGrid::new(1., 1., 1., 4e-4);
+        let before = (disk.sigma_g, disk.sigma_p, disk.ice, disk.vapor, disk.eta);
+        disk.enable_pressure_ring(1.);
+        assert_eq!(before.0, disk.sigma_g);
+        assert_eq!(before.1, disk.sigma_p);
+        assert_eq!(before.2, disk.ice);
+        assert_eq!(before.3, disk.vapor);
+        let inner = disk.bin_index(12.4);
+        let outer = disk.bin_index(16.7);
+        assert!(disk.eta[inner] < before.4[inner] * 0.4);
+        assert!(disk.eta[outer] > before.4[outer]);
+        let eta = disk.eta;
+        disk.update_pressure_and_stokes(1.);
+        assert_eq!(disk.eta, eta);
+    }
 
     #[test]
     fn optical_bins_follow_settling_without_changing_tracer_inputs() {

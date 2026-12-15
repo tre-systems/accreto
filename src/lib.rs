@@ -39,7 +39,7 @@ use crate::error::AppError;
 use crate::graphics::Graphics;
 use crate::physics::Simulation;
 use crate::renderer::{COMPACT_PARTICLE_COUNT, DEFAULT_PARTICLE_COUNT, Renderer, VisualSettings};
-use crate::scenarios::{ScenarioId, SimConfig, StarArchitecture};
+use crate::scenarios::{FormationModel, ScenarioId, SimConfig, StarArchitecture};
 use crate::units::{PlanetScaleMode, adaptive_zoom_scale};
 use glam::Vec2;
 use wasm_bindgen::prelude::*;
@@ -56,6 +56,11 @@ fn seeded_config(scenario_id: &str, seed_str: &str) -> Result<SimConfig, JsValue
         }
     }
     Ok(cfg)
+}
+
+fn parse_profile(name: &str) -> Result<FormationModel, JsValue> {
+    serde_json::from_value(serde_json::Value::String(name.into()))
+        .map_err(|_| AppError::Config(format!("Unknown formation model: {name}")).into())
 }
 
 /// Run the browser build without allocating a GPU. The optional overrides
@@ -85,6 +90,21 @@ impl HeadlessSystem {
             cfg.migration_strength = m.clamp(0., 2.5);
         }
         Ok(Self(Simulation::new(cfg)))
+    }
+
+    /// Set formation inputs before integration. Refinement is only for convergence tests.
+    pub fn configure_study(&mut self, profile: &str, refinement: u8) -> Result<(), JsValue> {
+        if self.0.age_myr > 0. || refinement > 2 {
+            return Err(AppError::Config("Expected an unstarted run and level 0–2".into()).into());
+        }
+        let mut cfg = self.0.config.clone();
+        cfg.profile = parse_profile(profile)?;
+        self.0 = Simulation::with_refinement(cfg, refinement);
+        Ok(())
+    }
+
+    pub fn max_residual_me(&self) -> f64 {
+        self.0.max_sampled_residual_me()
     }
 
     pub fn config_json(&self) -> String {
@@ -524,6 +544,7 @@ impl AccretoApp {
         cfg.seed = cfg.seed.wrapping_add(137);
         if cfg.scenario == ScenarioId::Discovery {
             cfg = population::discovery_draw(cfg.seed);
+            cfg.profile = self.sim.config.profile;
         }
         self.sim.reset(cfg);
         self.draft = self.sim.config.clone();
@@ -600,6 +621,11 @@ impl AccretoApp {
 
     pub fn set_viscosity(&mut self, alpha: f64) {
         self.draft.alpha_visc = alpha.clamp(2e-4, 1.25e-3);
+    }
+
+    pub fn set_formation_model(&mut self, name: &str) -> Result<(), JsValue> {
+        self.draft.profile = parse_profile(name)?;
+        Ok(())
     }
 
     pub fn set_disk_mass(&mut self, mmsn: f64) {
@@ -831,14 +857,21 @@ mod tests {
 
     #[test]
     fn headless_checkpoints_match_a_reseeded_frame_loop() {
-        for (scenario, seed) in [
-            ("discovery", "183000000"),
-            ("discovery", "183000002"),
-            ("solar-analog", "186000000"),
+        for (scenario, seed, profile) in [
+            ("discovery", "183000000", "standard"),
+            ("discovery", "183000002", "standard"),
+            ("solar-analog", "186000000", "standard"),
+            ("discovery", "183000013", "free"),
+            ("discovery", "183000265", "icy-ring"),
+            ("discovery", "189000000", "coupled"),
+            ("discovery", "189000001", "concentrated"),
         ] {
             let mut run = super::HeadlessSystem::new(scenario, seed, None, None).unwrap();
+            run.configure_study(profile, 0).unwrap();
             let mut live = super::Simulation::new(Default::default());
-            live.reset(super::seeded_config(scenario, seed).unwrap());
+            let mut cfg = super::seeded_config(scenario, seed).unwrap();
+            cfg.profile = super::parse_profile(profile).unwrap();
+            live.reset(cfg);
             for age in [0.037, 0.185] {
                 let result: serde_json::Value =
                     serde_json::from_str(&run.run_to(age).unwrap()).unwrap();
@@ -848,6 +881,8 @@ mod tests {
                 let expected: serde_json::Value =
                     serde_json::from_str(&serde_json::to_string(&live.snapshot()).unwrap())
                         .unwrap();
+                assert_eq!(result["profile"], profile);
+                assert!(run.max_residual_me() < 1e-6);
                 for key in ["age_myr", "orbital_years", "gas_fraction", "chart_bodies"] {
                     assert_eq!(result[key], expected[key], "{scenario} {seed} {key}");
                 }

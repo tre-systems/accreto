@@ -31,6 +31,9 @@ if (isMainThread) {
     const { scenario, seed, migration, disk, ages } = job;
     assert.ok(Number.isSafeInteger(seed) && seed >= 0 && ages.length);
     const sim = new HeadlessSystem(scenario, String(seed), disk, migration);
+    if (job.profile || job.refinement) {
+      sim.configure_study(job.profile ?? 'standard', job.refinement ?? 0);
+    }
     const config = JSON.parse(sim.config_json());
     const results = ages.map(age => {
       const s = JSON.parse(sim.run_to(age));
@@ -45,7 +48,10 @@ if (isMainThread) {
       });
       assert.equal(planets.filter(b => b[1] >= 0.12).length, s.planet_count);
       return { age, actual: s.age_myr, years: s.orbital_years, gas: s.gas_fraction,
-        hz: [s.hz_inner_au, s.hz_outer_au], impacts: s.total_impacts, planets };
+        hz: [s.hz_inner_au, s.hz_outer_au], impacts: s.total_impacts,
+        post: s.post_gas_years, hits: s.post_gas_impacts, ejected: s.ejected_count,
+        eaten: s.accreted_by_star_count, mergers: s.giant_mergers, residual: sim.max_residual_me(),
+        planets };
     });
     sim.free();
     parentPort.postMessage(JSON.stringify({ job, config, results }));

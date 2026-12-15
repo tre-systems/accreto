@@ -1,5 +1,5 @@
 // Accreto — Browser bootstrap, pointer-reveal minimalist HUD, and WebGPU/WASM wiring.
-import { bodyColor, createAnalysis } from './analysis.js';
+import { bodyColor, createAnalysis, formationLabel } from './analysis.js';
 import init, { AccretoApp } from './pkg/accreto.js';
 
 // Only an opt-out preference persists; no identifiers or simulation values.
@@ -3156,6 +3156,7 @@ function createSystemLab(app, actions, signal) {
   };
   const rows = [
     ['Seed', s => s.tel.seed_str],
+    ['Model', s => formationLabel(s.cfg.profile)],
     ['Age', s => `${s.tel.age_myr.toFixed(3)} Myr`],
     ['Host mass', s => `${s.tel.host_mass_solar.toFixed(2)} M☉`],
     ['Initial disk', s => `${s.cfg.disk_mass_mmsn.toFixed(2)}×`],
@@ -3910,6 +3911,7 @@ async function boot() {
     const lifetimeSlider = document.getElementById('lifetime-slider');
     const lifetimeReadout = document.getElementById('lifetime-readout');
     const migrationSlider = document.getElementById('migration-slider');
+    const formationModel = document.getElementById('formation-model');
     const migrationReadout = document.getElementById('migration-readout');
     const particlesSlider = document.getElementById('particles-slider');
     const particlesReadout = document.getElementById('particles-readout');
@@ -4083,6 +4085,7 @@ async function boot() {
       try {
         const cfg = JSON.parse(cfgJson);
         syncMultiStarControls(cfg);
+        formationModel.value = cfg.profile;
         starMassSlider.value = cfg.star_mass_solar.toFixed(2);
         setSliderText(starMassSlider, starMassReadout, `${cfg.star_mass_solar.toFixed(2)} M☉`);
         diskMassSlider.value = cfg.disk_mass_mmsn.toFixed(2);
@@ -4157,8 +4160,11 @@ async function boot() {
       const qZ = parseNum('z');
       const qLt = parseNum('lt');
       const qMig = parseNum('mig');
+      const model = params.get('model');
+      const hasModel = [...formationModel.options].some(option => option.value === model);
       const qAlpha = parseNum('alpha');
       const hasCustomPhysics =
+        hasModel ||
         qArch !== null ||
         qM !== null ||
         qMb !== null ||
@@ -4190,6 +4196,7 @@ async function boot() {
           if (qD !== null) app.set_disk_mass(qD);
           if (qZ !== null) app.set_metallicity(qZ);
           if (qLt !== null) app.set_disk_lifetime(qLt);
+          if (hasModel) app.set_formation_model(model);
           if (qMig !== null) app.set_migration_strength(qMig);
           if (qAlpha !== null) app.set_viscosity(qAlpha);
           cfgJson = app.apply_config_keep_seed();
@@ -4475,6 +4482,11 @@ async function boot() {
       setSliderText(lifetimeSlider, lifetimeReadout, `${v.toFixed(1)} Myr`);
     });
 
+    formationModel.addEventListener('change', () => {
+      app.set_formation_model(formationModel.value);
+      setPhysicsDirty(true);
+    });
+
     migrationSlider.addEventListener('input', () => {
       const v = parseFloat(migrationSlider.value);
       app.set_migration_strength(v);
@@ -4664,7 +4676,7 @@ async function boot() {
     shareSeedBtn?.addEventListener('click', async () => {
       if (halted || !app) return;
       const u = new URL(window.location.href);
-      for (const k of ['age', 'arch', 'm', 'mb', 'sep', 'be', 'mc', 'osep', 'd', 'z', 'lt', 'mig', 'alpha']) {
+      for (const k of ['age', 'model', 'arch', 'm', 'mb', 'sep', 'be', 'mc', 'osep', 'd', 'z', 'lt', 'mig', 'alpha']) {
         u.searchParams.delete(k);
       }
       u.searchParams.set('scenario', scenarioSelect.value);
@@ -4672,6 +4684,7 @@ async function boot() {
       try {
         const cur = JSON.parse(app.config_json());
         const base = scenarioBaseCfg || cur;
+        if (cur.profile !== 'standard') u.searchParams.set('model', cur.profile);
         // Preserve exact values, including companion masses derived from a primary.
         // Rounding to the slider readout can change a replay of the same seed.
         const params = {

@@ -1,7 +1,20 @@
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inventory } from '../static/analysis.js';
+import { closestSpacing, inventory } from '../static/analysis.js';
+
+test('mutual Hill spacing follows the closest counted neighbour and reports radial overlap', () => {
+  const planets = [1, 1.001, 1.08, 2].map((axis, id) => ({
+    semi_major_axis_au: axis, id, mass_me: id === 1 ? .01 : 1, eccentricity: id === 2 ? .1 : 0,
+  }));
+  const pair = closestSpacing(planets, 2, 1);
+  assert.equal(pair.id, 0);
+  assert.equal(pair.overlap, true);
+  assert.ok(Math.abs(pair.distance - .08 / (1.04 * Math.cbrt(2 * 3.0034896e-6 / 3))) < 1e-10);
+  assert.equal(closestSpacing(planets, 3, 1).overlap, false);
+  assert.equal(closestSpacing(planets, 1, 1), null);
+  assert.equal(closestSpacing(planets.slice(0, 2), 0, 1), null);
+});
 
 test('partial annuli and sub-threshold bodies preserve their separate mass budgets', () => {
   const disk = [[1, 3], [1.1, 5]];

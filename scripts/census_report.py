@@ -348,9 +348,9 @@ def paired(data):
             )
 
 
-def export(data):
+def export(data, name="census", replay=replay_url):
     keys = [k for k in data[0] if k != "bodies"]
-    with open("census.csv", "w", newline="") as f, open("census-bodies.csv", "w", newline="") as g:
+    with open(f"{name}.csv", "w", newline="") as f, open(f"{name}-bodies.csv", "w", newline="") as g:
         systems = csv.DictWriter(f, fieldnames=["row", *keys, "replay"], lineterminator="\n")
         systems.writeheader()
         bodies = csv.writer(g, lineterminator="\n")
@@ -370,7 +370,7 @@ def export(data):
             ]
         )
         for i, row in enumerate(data, 1):
-            systems.writerow({"row": i, **{k: row[k] for k in keys}, "replay": replay_url(row)})
+            systems.writerow({"row": i, **{k: row[k] for k in keys}, "replay": replay(row)})
             for b in row["bodies"]:
                 bodies.writerow([i, *b[:8], int(b.hz), int(b.full)])
 

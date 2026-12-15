@@ -9,8 +9,39 @@ const colors = {
 };
 export const bodyColor = kind => colors[kind] || '#e8a468';
 
+// Look up the active configuration, even when the settings drawer contains an unapplied draft.
+export function formationLabel(profile) {
+  for (const option of document.getElementById('formation-model').options) {
+    if (option.value === profile) return option.label;
+  }
+  return profile;
+}
+
 const number = n => String(Number(n.toPrecision(3)));
 const limits = b => [b.semi_major_axis_au * (1 - b.eccentricity), b.semi_major_axis_au * (1 + b.eccentricity)];
+
+// Compare adjacent counted planets in the unsmoothed, axis-ordered chart.
+// Radial overlap alone says nothing about conjunctions or resonant protection.
+export function closestSpacing(bodies, selected, hostMass) {
+  if (!(hostMass > 0)) return null;
+  const planets = bodies.filter(b => b.mass_me >= 0.12);
+  const i = planets.findIndex(b => b.id === selected);
+  if (i < 0) return null;
+  const b = planets[i];
+  const [q, Q] = limits(b);
+  let closest = null;
+  for (const other of [planets[i - 1], planets[i + 1]]) {
+    if (!other) continue;
+    const mean = (b.semi_major_axis_au + other.semi_major_axis_au) / 2;
+    const hill = mean * Math.cbrt(3.0034896e-6 * (b.mass_me + other.mass_me) / (3 * hostMass));
+    const distance = Math.abs(b.semi_major_axis_au - other.semi_major_axis_au) / hill;
+    const [near, far] = limits(other);
+    if (!closest || distance < closest.distance) {
+      closest = { id: other.id, distance, overlap: q <= far && near <= Q };
+    }
+  }
+  return closest;
+}
 
 // Fixed tenth-decade bins. Split the disk cells by overlapping annulus area,
 // retaining the entire mass even when a cell straddles a boundary.
@@ -175,6 +206,13 @@ export function createAnalysis({ app, markDirty, follow, signal }) {
         'a ' + number(body.semi_major_axis_au) + ' AU', 'e ' + body.eccentricity.toFixed(3),
         'Range ' + number(q) + '–' + number(Q) + ' AU'];
       if (body.in_habitable_zone) entries.push(body.orbit_within_hz ? 'Full orbit in HZ' : 'Axis in HZ');
+      if (ranges.checked) {
+        const pair = closestSpacing(tel.chart_bodies, selected, tel.host_mass_solar);
+        if (pair) {
+          entries.push('To #' + pair.id + ' · ' + pair.distance.toFixed(1) + ' mutual Hill radii');
+          if (pair.overlap) entries.push('Radial overlap');
+        }
+      }
       if (info.childElementCount !== entries.length) {
         info.replaceChildren(...entries.map(() => document.createElement('span')));
       }
@@ -229,7 +267,8 @@ export function createAnalysis({ app, markDirty, follow, signal }) {
         ...bodies.map(b => new Option(b.label + ' · #' + b.id, String(b.id))));
       chooser.disabled = !bodies.length;
     }
-    el('system').textContent = tel.scenario_label + ' · Seed ' + tel.seed_str;
+    const experiment = tel.profile && tel.profile !== 'standard' ? ' · ' + formationLabel(tel.profile) : '';
+    el('system').textContent = tel.scenario_label + experiment + ' · Seed ' + tel.seed_str;
     const merged = tel.giant_mergers ? ' · ' + tel.giant_mergers + (tel.giant_mergers === 1 ? ' giant merger' : ' giant mergers') : '';
     const late = tel.post_gas_years == null ? '' : ' · ' + tel.post_gas_years.toFixed(1) + ' yr since gas cutoff';
     el('time').textContent = tel.age_myr.toFixed(2) + ' Myr · ' + tel.orbital_years.toFixed(1) + ' orbital yr' + late + merged;
@@ -241,7 +280,7 @@ export function createAnalysis({ app, markDirty, follow, signal }) {
   }
 
   const pick = id => { selected = id; describe(true); };
-  ranges.addEventListener('change', draw);
+  ranges.addEventListener('change', () => { if (tel) describe(true); });
   layers.forEach((button, i) => button.addEventListener('click', () => {
     button.setAttribute('aria-pressed', String(!enabled(button)));
     if (!layers.some(enabled)) layers[1 - i].setAttribute('aria-pressed', 'true');

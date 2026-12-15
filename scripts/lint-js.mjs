@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 const files = [
   'static/app.js',
   'static/analysis.js',
+  'static/growth.js',
   'scripts/assemble-dist.mjs',
   'scripts/census.mjs',
   'scripts/serve-static.mjs',

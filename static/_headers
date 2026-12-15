@@ -20,6 +20,15 @@
 /physics.html
   Cache-Control: no-cache
 
+/growth
+  Cache-Control: no-cache
+
+/growth/
+  Cache-Control: no-cache
+
+/growth.html
+  Cache-Control: no-cache
+
 /census
   Cache-Control: no-cache
 

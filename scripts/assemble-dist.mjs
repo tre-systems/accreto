@@ -104,6 +104,7 @@ if (existsSync(articleCssRawPath)) {
   for (const [pagePath, label] of [
     [physicsPath, 'dist/physics.html'],
     [join(outDir, 'census.html'), 'dist/census.html'],
+    [join(outDir, 'growth.html'), 'dist/growth.html'],
     [notFoundPath, 'dist/404.html'],
   ]) {
     if (existsSync(pagePath)) {
@@ -114,11 +115,19 @@ if (existsSync(articleCssRawPath)) {
   }
 }
 
+const growthPath = join(outDir, 'growth.js');
+const growthName = `growth.${hashFile(growthPath)}.js`;
+renameSync(growthPath, join(outDir, growthName));
+const growthPage = join(outDir, 'growth.html');
+writeFileSync(growthPage, replaceChecked(
+  readFileSync(growthPage, 'utf8'), 'src="/growth.js"', `src="/${growthName}"`, 'dist/growth.html',
+));
+
 // 3b. Emit exact-filename immutable cache rules in dist/_headers (never wildcards!)
 // Prevents an older Worker deployment from stamping `immutable` onto a transient 404 during rollout.
 const headersPath = join(outDir, '_headers');
 if (existsSync(headersPath)) {
-  const immutableRules = [appName, analysisName, cssName, articleCssName, `pkg/${glueName}`, `pkg/${wasmName}`]
+  const immutableRules = [appName, analysisName, growthName, cssName, articleCssName, `pkg/${glueName}`, `pkg/${wasmName}`]
     .map((rel) => `/${rel}\n  Cache-Control: public, max-age=31536000, immutable`)
     .join('\n\n');
   const existingHeaders = readFileSync(headersPath, 'utf8').trimEnd();
@@ -131,6 +140,11 @@ const required = [
   'index.html',
   'physics.html',
   'census.html',
+  'growth.html',
+  growthName,
+  'data/growth-tracks.json',
+  'data/growth.csv',
+  'data/growth-bodies.csv',
   'data/census.csv',
   'data/census-bodies.csv',
   'data/solar-reference.csv',

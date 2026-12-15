@@ -127,11 +127,39 @@ To verify a sample in Firefox, serve a temporary directory with the test page, C
 mkdir -p target/replay/pkg
 cp scripts/census-firefox.html target/replay/index.html
 cp pkg/accreto.js pkg/accreto_bg.wasm target/replay/pkg/
-cp static/data/census.csv target/replay/
+cp static/data/census.csv static/data/growth.csv target/replay/
 node scripts/serve-static.mjs --dir target/replay --port 8794
 ```
 
 `uv run python scripts/catalogue.py` queries the NASA Exoplanet Archive and the California Legacy Survey stellar table and refreshes the six example systems. The live archive evolves. The study uses the 15 December 2026 snapshot. The Solar System reference combines JPL masses in 10²⁴ kg with the J2000 elements in Table 1, using the Earth–Moon barycentre for Earth.
+
+### Reproducing the formation experiments
+
+The [formation study](https://accreto.tre.systems/growth) compares 796 runs on 392 Discovery seeds, with 1,968 snapshots and 21,649 body records. The job list groups all requested ages of each run. Replaying every job takes substantial CPU time, especially for systems with very short inner periods. Adjust the worker count to suit the machine. The reference build uses Rust 1.96.0, wasm-pack 0.15.0 and Node 26.7.0.
+
+```bash
+npm run build:wasm
+uv run python scripts/growth_report.py --plan > target/growth.json
+node scripts/census.mjs target/growth.json 8 > target/growth.ndjson
+uv run python scripts/growth_report.py target/growth.ndjson
+cmp growth.csv static/data/growth.csv
+cmp growth-bodies.csv static/data/growth-bodies.csv
+cmp growth-tracks.json static/data/growth-tracks.json
+```
+
+The browser accepts the same `model` parameter as the `profile` column. In Nebula & Star choose Model to run the experiment on a different disk. Standard is the default. The `annulus`, `rocky`, `concentrated` and `icy` profiles change embryo placement or mass. The `ring` and `icy-ring` profiles prescribe a pressure feature. The `reduced`, `linear` and `free` profiles test Type I migration. The `coupled` profile combines the ring with unbraked linear migration. For example, compare [Standard](https://accreto.tre.systems/?scenario=discovery&seed=189000001&age=5.55&view=analysis) and [Pressure ring](https://accreto.tre.systems/?scenario=discovery&seed=189000001&age=5.55&view=analysis&model=ring). To verify the four study replays, open `http://127.0.0.1:8794/?growth` in Firefox using the census setup above.
+
+Join the CSVs on `row`. Identify a run by `phase`, `profile`, `level` and `seed`. Follow `id` within that run. Level 0 uses browser steps. The nine level 1 runs halve the formation step and target orbital interval and omit the replay URL. Each fingerprint uses the same fields and chart order as the census. All phases include bound chart bodies from 0.015 Earth masses.
+
+| Phase | Selection |
+| --- | --- |
+| `pilot`, `drift` | First 24 census seeds for embryo tests, FGK draws from the first 18 for migration. Four compact systems continue to 22.2 Myr. |
+| `dust`, `cores`, `extent` | Disjoint sets of 16 pilot FGK disks, 20 disks with an outer body of at least 10 Earth masses in Standard, and 300 remaining FGK disks. Select `ring` across all three for the paired comparison. All 20 ring systems with early distant giants continue to 22.2 Myr. |
+| `check` | Same 48 fresh FGK disks per profile. Seed 189000001 continues to 22.2 Myr with the ring. |
+| `long`, `wide` | First 18 census seeds and all five distant-giant hosts in Standard, each through 55.5 Myr. |
+| `fine` | Four compact pilot systems to 5.55 Myr and five Standard distant-giant hosts to 22.2 Myr at half steps. |
+
+The `age` target and `actual` disk clock are in Myr. The orbital clock `years` and time since the gas torque cutoff `post` are in years. A blank `post` means the gas fraction has yet to fall to 0.003. The `hits` count starts at that cutoff. The `short`, `tiny`, `close` and `small` columns count planets under 50 days, respectively all chart sizes, below one Earth radius, 1–4.5 Earth radii, and 1–2 Earth radii with periods of at least five days. The `wide` count uses true masses of 30–6,000 Earth masses at 8–32 AU. The `max_outer` mass is in Earth masses. Use `cls2` and `cls8` for projected counts per star and `hot` for a projected host probability. The `min_hill` and `overlap` columns give the closest spacing in mutual Hill radii and the number of adjacent pairs with overlapping orbital ranges among planets of at least 0.12 Earth masses.
 
 ### Reproducing the migration experiments
 

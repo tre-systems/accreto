@@ -311,6 +311,27 @@
               <input id="migration-slider" type="range" min="0.00" max="2.50" step="0.01" value="0.55" />
               <span id="migration-readout" class="readout">0.55×</span>
             </div>
+            <div class="control">
+              <label for="formation-model">Model</label>
+              <select id="formation-model" aria-label="Formation model">
+                <option value="standard">Standard</option>
+                <optgroup label="Experiments · Embryos">
+                  <option value="annulus">Inner annulus</option>
+                  <option value="rocky">Larger rocky seeds</option>
+                  <option value="concentrated">Annulus + rocky seeds</option>
+                  <option value="icy">Larger icy seeds</option>
+                </optgroup>
+                <optgroup label="Experiments · Disk">
+                  <option value="ring">Pressure ring</option>
+                  <option value="icy-ring">Ring + icy seeds</option>
+                  <option value="reduced">Reduced Type I</option>
+                  <option value="linear">Linear Type I</option>
+                  <option value="free">Linear without brake</option>
+                  <option value="coupled">Ring + unbraked Type I</option>
+                </optgroup>
+              </select>
+              <a class="mini-pill" href="/growth" target="_blank" rel="noopener" aria-label="Formation experiments and results">Study ↗</a>
+            </div>
           </div>
         </details>
 

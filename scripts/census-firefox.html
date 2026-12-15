@@ -25,19 +25,28 @@ async function fingerprint(s) {
 async function check() {
   await init();
   const app = await AccretoApp.create(document.querySelector('canvas'));
-  const [header, ...lines] = (await (await fetch('census.csv')).text()).trim().split('\n');
+  const growth = new URLSearchParams(location.search).has('growth');
+  const [header, ...lines] = (await (await fetch(growth ? 'growth.csv' : 'census.csv')).text()).trim().split('\n');
   const keys = header.split(',');
   const rows = lines.map(line => Object.fromEntries(line.split(',').map((v, i) => [keys[i], v])));
   log.textContent = '';
-  for (const [phase, seed, render] of [
+  const cases = growth ? [
+    ['check', '189000001', true, 'ring'], ['drift', '183000013', false, 'free'],
+    ['check', '189000025', false, 'coupled'], ['wide', '183000265', true, 'standard'],
+  ] : [
     ['holdout', '183000000', true], ['holdout', '183000002', false],
     ['solar', '186000000', true], ['control', '183000000', false],
-  ]) {
-    const row = rows.find(r => r.phase === phase && r.seed === seed && +r.age === 5.55);
+  ];
+  for (const [phase, seed, render, profile] of cases) {
+    const row = rows.find(r => r.phase === phase && r.seed === seed && +r.age === 5.55 &&
+      (!growth || r.profile === profile));
     if (!row) throw Error('Missing ' + phase + ' ' + seed);
     log.textContent += phase + ' ' + seed + ' · ' + (render ? '3D' : 'analysis');
-    app.load_scenario_with_seed(row.scenario, seed);
-    if (phase === 'control') {
+    app.load_scenario_with_seed(row.scenario ?? 'discovery', seed);
+    if (growth) {
+      app.set_formation_model(profile);
+      app.apply_config_keep_seed();
+    } else if (phase === 'control') {
       app.set_disk_mass(+row.disk);
       app.set_migration_strength(+row.migration);
       app.apply_config_keep_seed();
