@@ -769,26 +769,74 @@ fn dispersal_keeps_orbit_speed_and_matches_age_across_frame_splits() {
 }
 
 #[test]
-fn fast_crossing_registers_one_impact_outside_both_endpoints() {
-    let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
-    sim.bodies.truncate(2);
-    for (b, sign) in sim.bodies.iter_mut().zip([-1., 1.]) {
-        b.pos = DVec3::X * (1. + 0.003 * sign);
-        b.vel = -DVec3::Z - DVec3::X * (0.3 * sign);
-        b.acc = DVec3::ZERO;
-        b.iron_me = 0.3;
-        b.silicate_me = 0.7;
-        b.water_me = 0.;
-        b.gas_me = 0.;
+fn endpoint_pairs_match_a_fresh_encounter_scan() {
+    for n in [24, 25] {
+        let mut sim = Simulation::new(SimConfig::default());
+        sim.bodies.truncate(n);
+        for (i, b) in sim.bodies.iter_mut().enumerate() {
+            b.pos = DVec3::X * (1. + i as f64 * 0.1);
+            b.vel = DVec3::Z * (i as f64).sin();
+            b.iron_me = if i % 4 == 1 { 1. } else { 0.001 };
+            b.silicate_me = 0.;
+            b.water_me = 0.;
+            b.gas_me = 0.;
+        }
+        sim.refresh_collision_radii();
+        sim.compute_accelerations();
+        sim.forward_substep(1e-4, 0.);
+        assert!(!sim.resolve_collisions_and_escapes(1e-4));
+        let limit = sim.step_limit2;
+        assert!(limit.is_finite());
+        sim.prime_encounters();
+        assert_eq!(limit, sim.step_limit2);
     }
-    sim.refresh_collision_radii();
-    let radius = sim.coll_rad_scratch.iter().sum::<f64>();
-    assert!(sim.bodies[0].pos.distance(sim.bodies[1].pos) > radius);
-    sim.verlet_substep(0.02, 0.);
-    assert!(sim.bodies[0].pos.distance(sim.bodies[1].pos) > radius);
-    assert!(sim.resolve_collisions_and_escapes(0.02));
-    assert_eq!(sim.total_impacts, 1);
-    assert_eq!(sim.bodies.iter().filter(|b| b.alive).count(), 1);
+}
+
+#[test]
+fn cached_torques_follow_mass_and_membership_changes() {
+    let compare = |sim: &mut Simulation| {
+        let mut fresh = sim.clone();
+        fresh.torque_scratch.clear();
+        sim.apply_emergent_disk_torques(0.001, 0.00001, true);
+        fresh.apply_emergent_disk_torques(0.001, 0.00001, true);
+        for (a, b) in sim.bodies.iter().zip(&fresh.bodies) {
+            assert_eq!(a.vel, b.vel);
+        }
+    };
+    let mut sim = Simulation::new(SimConfig::default());
+    sim.bodies[0].gas_me = 1.;
+    sim.apply_emergent_disk_torques(0.001, 0.00001, true);
+    sim.bodies.swap_remove(0);
+    sim.bodies[1].gas_me += 0.5;
+    compare(&mut sim);
+    sim.stars[0].mass_solar *= 0.8;
+    compare(&mut sim);
+}
+
+#[test]
+fn fast_crossing_registers_one_impact_outside_both_endpoints() {
+    // The longer pass starts and ends outside the entire refinement range.
+    for offset in [0.003, 0.3] {
+        let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+        sim.bodies.truncate(2);
+        for (b, sign) in sim.bodies.iter_mut().zip([-1., 1.]) {
+            b.pos = DVec3::X * (1. + offset * sign);
+            b.vel = -DVec3::Z - DVec3::X * (2. * offset / 0.02 * sign);
+            b.acc = DVec3::ZERO;
+            b.iron_me = 0.3;
+            b.silicate_me = 0.7;
+            b.water_me = 0.;
+            b.gas_me = 0.;
+        }
+        sim.refresh_collision_radii();
+        let radius = sim.coll_rad_scratch.iter().sum::<f64>();
+        assert!(sim.bodies[0].pos.distance(sim.bodies[1].pos) > radius);
+        sim.verlet_substep(0.02, 0.);
+        assert!(sim.bodies[0].pos.distance(sim.bodies[1].pos) > radius);
+        assert!(sim.resolve_collisions_and_escapes(0.02));
+        assert_eq!(sim.total_impacts, 1);
+        assert_eq!(sim.bodies.iter().filter(|b| b.alive).count(), 1);
+    }
 }
 
 #[test]

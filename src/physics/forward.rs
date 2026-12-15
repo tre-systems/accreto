@@ -2,6 +2,15 @@
 //! See Rantala, Naab & Springel (2021), <https://arxiv.org/abs/2011.14984>.
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct Gradient {
+    pos: DVec3,
+    acc: DVec3,
+    mass: f64,
+    minor: bool,
+    value: DVec3,
+}
+
 impl Simulation {
     // The force gradient includes the motion of a single bound host. For more
     // stars or an active flyby use the full multi-star Verlet equations.
@@ -57,28 +66,33 @@ impl Simulation {
         let mut origin = DVec3::ZERO;
         for b in bodies {
             let g = Self::field_derivative(b.pos, b.acc, star_eps2);
-            origin += b.total_mass_solar() * g;
-            grad.push(-m * g);
+            let mass = b.total_mass_solar();
+            origin += mass * g;
+            grad.push(Gradient {
+                pos: b.pos,
+                acc: b.acc,
+                mass,
+                minor: n > 24 && b.is_minor(),
+                value: -m * g,
+            });
         }
         for g in grad.iter_mut() {
-            *g -= origin;
+            g.value -= origin;
         }
-        // Enumerate major-major pairs once and every major-minor pair.
-        for (i, a) in bodies.iter().enumerate() {
-            if n > 24 && a.is_minor() {
-                continue;
-            }
-            let mi = a.total_mass_solar();
-            let mut gi = grad[i];
-            for (j, b) in bodies.iter().enumerate() {
-                if j <= i && (n <= 24 || !b.is_minor()) {
+        // Use the sources from the midpoint solve. Preserve the order of
+        // major and minor contributions to each gradient.
+        for a in &self.gravity_sources {
+            let i = a.index;
+            let mut gi = grad[i].value;
+            for (j, b) in grad.iter_mut().enumerate() {
+                if j <= i && !b.minor {
                     continue;
                 }
                 let g = Self::field_derivative(b.pos - a.pos, b.acc - a.acc, eps2);
-                gi += b.total_mass_solar() * g;
-                grad[j] -= mi * g;
+                gi += b.mass * g;
+                b.value -= a.mass * g;
             }
-            grad[i] = gi;
+            grad[i].value = gi;
         }
     }
 
@@ -98,7 +112,7 @@ impl Simulation {
         self.force_gradient();
         let scale = h * h / 24.;
         for (b, g) in self.bodies.iter_mut().zip(&self.gradient) {
-            b.vel += (b.acc + *g * scale) * (h / 3.);
+            b.vel += (b.acc + g.value * scale) * (h / 3.);
         }
         if gas {
             self.apply_emergent_disk_torques(h, dt_myr, true);
@@ -109,7 +123,7 @@ impl Simulation {
             .zip(&self.gradient)
             .zip(&mut self.drift_scratch)
         {
-            b.vel += (b.acc + *g * scale) * (h / 3.);
+            b.vel += (b.acc + g.value * scale) * (h / 3.);
             let delta = b.vel * (0.5 * h);
             b.pos += delta;
             let d = drift.as_mut().unwrap();
@@ -148,7 +162,7 @@ mod tests {
             };
             let plus = displaced(1.);
             let minus = displaced(-1.);
-            for ((a, b), g) in plus.iter().zip(&minus).zip(&sim.gradient) {
+            for ((a, b), Gradient { value: g, .. }) in plus.iter().zip(&minus).zip(&sim.gradient) {
                 let fd = (a.acc - b.acc) / (2. * delta);
                 assert!(
                     fd.distance(*g) < 1e-5 * g.length().max(1.),

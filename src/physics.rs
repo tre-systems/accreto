@@ -593,14 +593,39 @@ pub struct Simulation {
     parts_left: usize,
     next_id: u32,
     event_counter: u64,
-    // Reusable scratch vectors (zero per-substep allocations!)
+    // Reusable work buffers.
     perturber_scratch: Vec<DiskPerturber>,
+    torque_scratch: Vec<migration::MassFactors>,
     drift_scratch: Vec<Option<Drift>>,
     coll_rad_scratch: Vec<f64>,
     phys_rad_scratch: Vec<f64>,
     stir_scratch: Vec<(usize, f64, f64, f64)>,
-    grav_indices_scratch: Vec<usize>,
-    gradient: Vec<DVec3>,
+    gravity_sources: Vec<GravitySource>,
+    gradient: Vec<forward::Gradient>,
+}
+
+// Keep the inner pair loop contiguous and independent of body histories.
+#[derive(Clone, Copy)]
+struct GravitySource {
+    index: usize,
+    mass: f64,
+    pos: DVec3,
+    acc: DVec3,
+}
+
+impl GravitySource {
+    #[inline]
+    fn accumulate(&mut self, others: &mut [Self], eps2: f64) {
+        let mut acc = self.acc;
+        for b in others {
+            let diff = b.pos - self.pos;
+            let r2 = diff.length_squared() + eps2;
+            let inv_r3 = 1.0 / (r2 * r2.sqrt());
+            acc += (b.mass * inv_r3) * diff;
+            b.acc -= (self.mass * inv_r3) * diff;
+        }
+        self.acc = acc;
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1381,12 +1406,13 @@ impl Simulation {
         if n_stars <= 1 {
             let m_star = self.host_mass_solar();
             let mut a_star_planets = DVec3::ZERO;
-            for b in &self.bodies {
+            for b in &mut self.bodies {
                 if !b.alive {
                     continue;
                 }
                 let r2 = b.pos.length_squared() + eps2;
                 let inv_r3 = 1.0 / (r2 * r2.sqrt());
+                b.acc = -(m_star * inv_r3) * b.pos;
                 a_star_planets += (b.total_mass_solar() * inv_r3) * b.pos;
             }
             let mut a_star = a_star_planets;
@@ -1412,9 +1438,7 @@ impl Simulation {
                     b.acc = DVec3::ZERO;
                     continue;
                 }
-                let r2 = b.pos.length_squared() + eps2;
-                let inv_r3 = 1.0 / (r2 * r2.sqrt());
-                b.acc = -(m_star * inv_r3) * b.pos - a_star;
+                b.acc -= a_star;
                 if flyby_active {
                     let df = flyby_pos - b.pos;
                     let df2 = df.length_squared() + eps2_fly;
@@ -1525,70 +1549,42 @@ impl Simulation {
         // Planetary surfaces can be smaller than the stellar softening
         // length. Preserve mutual focusing down to contact.
         let eps2 = self.pair_softening2();
-        // 5. Pairwise mutual planetary gravity:
-        // For N <= 24 (conservation tests / mature systems): exact all-pairs.
-        // For N > 24 (139-body early disk): partition gravitating embryos/planets (>= 0.012 M_earth or rogue)
-        // from negligible 0.001 M_earth belt test particles -> 5.3x fewer sqrt+div pairs with full macro accuracy!
-        if n <= 24 {
-            for i in 0..n {
-                if !self.bodies[i].alive {
+        // Small systems use all pairs. In larger disks only minor-minor
+        // interactions are omitted. Keep the two sums in body order.
+        let sources = &mut self.gravity_sources;
+        sources.clear();
+        for (index, b) in self.bodies.iter().enumerate() {
+            if b.alive && (n <= 24 || !b.is_minor()) {
+                sources.push(GravitySource {
+                    index,
+                    mass: b.total_mass_solar(),
+                    pos: b.pos,
+                    acc: b.acc,
+                });
+            }
+        }
+        for i in 0..sources.len() {
+            let (left, right) = sources.split_at_mut(i + 1);
+            left[i].accumulate(right, eps2);
+        }
+        if n > 24 {
+            for (index, b) in self.bodies.iter_mut().enumerate() {
+                if !b.alive || !b.is_minor() {
                     continue;
                 }
-                let pi = self.bodies[i].pos;
-                let mi = self.bodies[i].total_mass_solar();
-                for j in (i + 1)..n {
-                    if !self.bodies[j].alive {
-                        continue;
-                    }
-                    let diff = self.bodies[j].pos - pi;
-                    let r2 = diff.length_squared() + eps2;
-                    let inv_r3 = 1.0 / (r2 * r2.sqrt());
-                    let mj = self.bodies[j].total_mass_solar();
-                    self.bodies[i].acc += (mj * inv_r3) * diff;
-                    self.bodies[j].acc -= (mi * inv_r3) * diff;
-                }
+                // Minor bodies sum mutual forces before adding the stellar field.
+                let mut minor = GravitySource {
+                    index,
+                    mass: b.total_mass_solar(),
+                    pos: b.pos,
+                    acc: DVec3::ZERO,
+                };
+                minor.accumulate(sources, eps2);
+                b.acc += minor.acc;
             }
-        } else {
-            self.grav_indices_scratch.clear();
-            for (idx, b) in self.bodies.iter().enumerate() {
-                if b.alive && !b.is_minor() {
-                    self.grav_indices_scratch.push(idx);
-                }
-            }
-            let ng = self.grav_indices_scratch.len();
-            // 5a. Exact mutual gravity among all gravitating embryos, planets & rogues
-            for a in 0..ng {
-                let i = self.grav_indices_scratch[a];
-                let pi = self.bodies[i].pos;
-                let mi = self.bodies[i].total_mass_solar();
-                for b_idx in (a + 1)..ng {
-                    let j = self.grav_indices_scratch[b_idx];
-                    let diff = self.bodies[j].pos - pi;
-                    let r2 = diff.length_squared() + eps2;
-                    let inv_r3 = 1.0 / (r2 * r2.sqrt());
-                    let mj = self.bodies[j].total_mass_solar();
-                    self.bodies[i].acc += (mj * inv_r3) * diff;
-                    self.bodies[j].acc -= (mi * inv_r3) * diff;
-                }
-            }
-            // 5b. Exact planetary sculpting pull onto every minor belt planetesimal
-            for j in 0..n {
-                if !self.bodies[j].alive || !self.bodies[j].is_minor() {
-                    continue;
-                }
-                let pj = self.bodies[j].pos;
-                let mj = self.bodies[j].total_mass_solar();
-                let mut acc_j = DVec3::ZERO;
-                for &i in &self.grav_indices_scratch {
-                    let diff = self.bodies[i].pos - pj;
-                    let r2 = diff.length_squared() + eps2;
-                    let inv_r3 = 1.0 / (r2 * r2.sqrt());
-                    let mi = self.bodies[i].total_mass_solar();
-                    acc_j += (mi * inv_r3) * diff;
-                    self.bodies[i].acc -= (mj * inv_r3) * diff;
-                }
-                self.bodies[j].acc += acc_j;
-            }
+        }
+        for a in sources {
+            self.bodies[a.index].acc = a.acc;
         }
     }
 

@@ -289,11 +289,12 @@ impl Simulation {
             next_id: 1,
             event_counter: 0,
             perturber_scratch: Vec::with_capacity(32),
+            torque_scratch: Vec::with_capacity(MAX_GPU_BODIES),
             drift_scratch: Vec::with_capacity(MAX_GPU_BODIES),
             coll_rad_scratch: Vec::with_capacity(MAX_GPU_BODIES),
             phys_rad_scratch: Vec::with_capacity(MAX_GPU_BODIES),
             stir_scratch: Vec::with_capacity(64),
-            grav_indices_scratch: Vec::with_capacity(64),
+            gravity_sources: Vec::with_capacity(64),
             gradient: Vec::with_capacity(MAX_GPU_BODIES),
         };
         sim.seed_system();

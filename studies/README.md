@@ -49,6 +49,8 @@ node scripts/serve-static.mjs --dir target/replay --port 8794
 
 Open [census](http://127.0.0.1:8794/), [formation](http://127.0.0.1:8794/?growth), [surveys](http://127.0.0.1:8794/?frontiers) or [migration and dust](http://127.0.0.1:8794/?balance) in Firefox with WebGPU. The page compares SHA-256 fingerprints of [numeric measurements](https://accreto.tre.systems/census#data) packed as little-endian doubles in chart order.
 
+For a [100× playback benchmark](http://127.0.0.1:8794/?benchmark), keep the tab visible and use the same display and power settings across builds. Three fixed seeds run to matched ages in 3D and Analysis. The page measures orbital years per wall second relative to 1× (2.6 yr/s), frame rate and the 99th-percentile frame interval. It checks that both views produce identical fingerprints. The 960 × 540 canvas uses the app's frame loop and telemetry without the surrounding interface.
+
 ## Reproducing the planet census
 
 The pilot keeps bodies from 0.12 Earth masses for giant tests. The remaining phases include bound chart bodies from 0.015 Earth masses.

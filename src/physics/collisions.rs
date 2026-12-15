@@ -78,15 +78,20 @@ impl Simulation {
         let refine = !self.reference_dynamics;
         let fine = self.fine_orbits_active();
 
+        // The tidal disruption radius is common to all bodies at each star.
+        let mut disruption2 = [0.; 3];
+        for (i, s) in self.stars.iter().enumerate() {
+            let r = (0.014 * s.mass_solar.powf(0.45)).clamp(0.008, 0.022);
+            disruption2[i] = r * r;
+        }
+
         // 1. Starfall onto ANY bound star & hyperbolic ejections (exiting rogues leave cleanly!)
         for b in &mut self.bodies {
             if !b.alive {
                 continue;
             }
             let mut hit_star = false;
-            for s in &self.stars {
-                // Physical ~3 R_star Roche tidal disruption radius (preserves close-in Hot Jupiters & TRAPPIST-1b!)
-                let r_eat = (0.014 * s.mass_solar.powf(0.45)).clamp(0.008, 0.022);
+            for (s, &r_eat2) in self.stars.iter().zip(&disruption2) {
                 let d2 = (b.pos - s.pos).length_squared();
                 // A scattered body can plunge far inside the disk edge within
                 // one tick. Resolve motion about the actual star even there.
@@ -102,7 +107,7 @@ impl Simulation {
                     };
                     limit2 = limit2.min(bound);
                 }
-                if d2 < r_eat * r_eat {
+                if d2 < r_eat2 {
                     hit_star = true;
                     break;
                 }
@@ -151,12 +156,12 @@ impl Simulation {
             // Gravity already built a sorted index of possible partners for
             // a minor body. Reuse it instead of visiting every minor pair.
             let (partners, end) = if i_minor {
-                let start = self.grav_indices_scratch.partition_point(|&j| j <= i);
-                (&self.grav_indices_scratch[start..], i + 1)
+                let start = self.gravity_sources.partition_point(|a| a.index <= i);
+                (&self.gravity_sources[start..], i + 1)
             } else {
                 (&[][..], n)
             };
-            for j in partners.iter().copied().chain(i + 1..end) {
+            for j in partners.iter().map(|a| a.index).chain(i + 1..end) {
                 if !self.bodies[j].alive {
                     continue;
                 }

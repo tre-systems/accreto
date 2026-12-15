@@ -406,7 +406,7 @@ impl DiskGrid {
     }
 
     /// Single-`ln(r)` multi-field disk lookup (eliminates 7x redundant `f64::ln()` per body!).
-    #[inline]
+    #[inline(always)]
     pub fn sample_all(&self, r_au: f64) -> DiskSample {
         let u = self.bin_index_f(r_au);
         let i0 = (u.floor() as usize).min(GRID_BINS - 2);

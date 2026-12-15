@@ -22,10 +22,71 @@ async function fingerprint(s) {
   return Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('');
 }
 
+// Exercise the real frame deadline and WebGPU path at a fixed resolution.
+async function benchmark(app) {
+  log.textContent = '';
+  for (const [scenario, seed, age] of [
+    ['solar-analog', '20260101', 12.95],
+    ['trappist-resonant', '20260708', 1.85],
+    ['discovery', '210004884', 3.7],
+  ]) {
+    let expected;
+    for (const analysis of [false, true]) {
+      app.load_scenario_with_seed(scenario, seed);
+      app.set_speed(100);
+      if (app.speed() !== 100) throw Error('Playback rate was clamped');
+      app.pause_at(age);
+      app.set_paused(false);
+      const intervals = [];
+      const start = performance.now();
+      let previous = start, nextPoll = start;
+      while (!app.is_paused()) {
+        const now = await new Promise(requestAnimationFrame);
+        if (document.hidden || app.is_device_lost() || intervals.length >= 100000) {
+          throw Error('Benchmark interrupted');
+        }
+        const dt = now - previous;
+        previous = now;
+        app.frame(Math.max(0, dt) / 1000, analysis);
+        if (now >= nextPoll) {
+          JSON.parse(app.telemetry_json());
+          nextPoll = now + (analysis ? 66 : 150);
+        }
+        if (dt > 0) intervals.push(dt);
+      }
+      const seconds = (performance.now() - start) / 1000;
+      const s = JSON.parse(app.telemetry_json());
+      if (s.seed_str !== seed || Math.abs(s.age_myr - age) >= 0.001) {
+        throw Error('Wrong checkpoint for ' + scenario);
+      }
+      const hash = await fingerprint(s);
+      if (analysis && expected !== hash) throw Error('3D and Analysis disagree for ' + scenario);
+      expected = hash;
+      intervals.sort((a, b) => a - b);
+      const p99 = intervals[Math.floor(0.99 * intervals.length)];
+      const rate = s.orbital_years / (2.6 * seconds);
+      log.textContent += [
+        scenario, analysis ? 'Analysis' : '3D', seconds.toFixed(2) + ' s',
+        rate.toFixed(2) + '×', (intervals.length / seconds).toFixed(1) + ' fps',
+        'p99 ' + p99.toFixed(1) + ' ms', hash.slice(0, 16),
+      ].join(' · ') + '\n';
+    }
+  }
+  log.textContent += 'All benchmark pairs matched.';
+}
+
 async function check() {
   await init();
-  const app = await AccretoApp.create(document.querySelector('canvas'));
   const params = new URLSearchParams(location.search);
+  const canvas = document.querySelector('canvas');
+  const timed = params.has('benchmark');
+  if (timed) Object.assign(canvas, { width: 960, height: 540 });
+  const app = await AccretoApp.create(canvas);
+  if (timed) {
+    await benchmark(app);
+    app.free();
+    return;
+  }
   const frontiers = params.has('frontiers');
   const balance = params.has('balance');
   const growth = balance || frontiers || params.has('growth');

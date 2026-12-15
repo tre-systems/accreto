@@ -2,6 +2,36 @@
 
 use super::*;
 
+// Masses usually stay fixed for many gravity steps. Key both inputs exactly
+// so growth, mergers and changes in body order need no invalidation pass.
+#[derive(Clone, Copy, Default)]
+pub(super) struct MassFactors {
+    mass: f64,
+    host: f64,
+    damping: f64,
+    corotation: f64,
+    q_norm: f64,
+    sigma_scale: f64,
+}
+
+impl MassFactors {
+    fn new(mass: f64, host: f64) -> Self {
+        let m_coro = (1.15 * host.powf(0.85)).clamp(0.14, 1.35);
+        Self {
+            mass,
+            host,
+            damping: 0.32 + 0.25 * mass.clamp(0.05, 10.0).powf(0.45),
+            corotation: if mass < m_coro {
+                (mass / m_coro).powf(1.35)
+            } else {
+                1.0
+            },
+            q_norm: (mass / (4.5 * host.clamp(0.12, 1.5).powf(0.55))).min(3.5),
+            sigma_scale: 55.0 * host.clamp(0.10, 2.0).powf(0.45),
+        }
+    }
+}
+
 impl Simulation {
     /// Apply eccentricity and inclination damping and migration across the live gap profile.
     pub(super) fn apply_emergent_disk_torques(&mut self, dt_orb: f64, dt_myr: f64, midpoint: bool) {
@@ -14,9 +44,7 @@ impl Simulation {
             self.disk.r_in
         };
         let alpha_rel = (self.config.alpha_visc / 4.0e-4).clamp(0.4, 3.0);
-        // Stellar-mass-scaled Type I corotation threshold & low-mass onset (enables TRAPPIST-1 migration!)
         let m_mig_min = (0.25 * m_star.powf(0.85)).clamp(0.06, 0.28);
-        let m_coro = (1.15 * m_star.powf(0.85)).clamp(0.14, 1.35);
 
         // Instantaneous radial spacing drives the compact-system brake. No resonant angles are tracked.
         let mmr_outer_r = (0.65 * m_star.sqrt()).max(0.26);
@@ -41,7 +69,9 @@ impl Simulation {
             inner_radii[..n_inner_r].sort_by(|a, b| a.total_cmp(b));
         }
 
-        for b in &mut self.bodies {
+        self.torque_scratch
+            .resize(self.bodies.len(), MassFactors::default());
+        for (b, factors) in self.bodies.iter_mut().zip(&mut self.torque_scratch) {
             // Never apply nebular gas damping or migration to unbound hyperbolic rogues!
             if !b.alive || b.is_rogue || b.eccentricity >= 0.90 {
                 continue;
@@ -70,19 +100,19 @@ impl Simulation {
             let h_r = ds.h_over_r;
             let h = h_r * r_xz;
             let m_me = b.total_mass_me();
+            if factors.mass != m_me || factors.host != m_star {
+                *factors = MassFactors::new(m_me, m_star);
+            }
             let sigma_rel = (sigma_g / 63.7).clamp(0.0, 20.0);
-            let sigma_local_rel = (sigma_g * r_xz.powf(0.80) / 55.0).clamp(0.0, 20.0);
 
             // 1. Eccentricity & inclination damping (adiabatically bounded <= 0.045 * Omega_K * dt_orb!)
             let g_self = ds.gap;
             let v_r = b.vel.x * r_hat_x + b.vel.z * r_hat_z;
             let v_t = b.vel.x * t_hat_x + b.vel.z * t_hat_z;
 
-            let damp_rate_myr = self.damping_scale
-                * sigma_rel
-                * (0.32 + 0.25 * (m_me / 1.0).clamp(0.05, 10.0).powf(0.45))
-                * (0.35 + 0.65 * g_self)
-                / (h_r / 0.05);
+            let damp_rate_myr =
+                self.damping_scale * sigma_rel * factors.damping * (0.35 + 0.65 * g_self)
+                    / (h_r / 0.05);
             let decay = (damp_rate_myr * dt_myr).min(0.045 * omega_k * dt_orb);
             let damp_frac = (1.0 - (-decay).exp()).clamp(0.0, 0.12);
 
@@ -177,19 +207,13 @@ impl Simulation {
                 }
 
                 // Exact single-power 1/M_star Paardekooper Type I scaling (no double-counted 1/M_star^2!)
-                let sigma_star_rel = (sigma_g * r_xz.powf(0.80)
-                    / (55.0 * m_star.clamp(0.10, 2.0).powf(0.45)))
-                .clamp(0.0, 30.0);
-                let coro_damp = if m_me < m_coro {
-                    (m_me / m_coro).powf(1.35)
-                } else {
-                    1.0
-                };
-                let q_norm = (m_me / (4.5 * m_star.clamp(0.12, 1.5).powf(0.55))).min(3.5);
+                let scaled_sigma = sigma_g * r_xz.powf(0.80);
+                let sigma_local_rel = (scaled_sigma / 55.0).clamp(0.0, 20.0);
+                let sigma_star_rel = (scaled_sigma / factors.sigma_scale).clamp(0.0, 30.0);
                 let type_i = 0.72
                     * sigma_star_rel
-                    * q_norm
-                    * coro_damp
+                    * factors.q_norm
+                    * factors.corotation
                     * (0.05 / h_r).powi(2)
                     * (r_xz / 1.0).powf(-0.42);
 
