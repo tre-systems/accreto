@@ -6,6 +6,7 @@ const files = [
   'static/app.js',
   'static/analysis.js',
   'scripts/assemble-dist.mjs',
+  'scripts/census.mjs',
   'scripts/serve-static.mjs',
   'scripts/lint-js.mjs',
 ];

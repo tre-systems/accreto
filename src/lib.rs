@@ -44,6 +44,64 @@ use crate::units::{PlanetScaleMode, adaptive_zoom_scale};
 use glam::Vec2;
 use wasm_bindgen::prelude::*;
 
+fn seeded_config(scenario_id: &str, seed_str: &str) -> Result<SimConfig, JsValue> {
+    let scenario = ScenarioId::from_str_id(scenario_id)
+        .ok_or_else(|| AppError::Config(format!("Unknown scenario: {scenario_id}")))?;
+    let mut cfg = SimConfig::for_scenario(scenario);
+    if let Ok(seed) = seed_str.trim().parse::<u64>() {
+        if scenario == ScenarioId::Discovery {
+            cfg = population::discovery_draw(seed);
+        } else {
+            cfg.seed = seed;
+        }
+    }
+    Ok(cfg)
+}
+
+/// Run the browser build without allocating a GPU. The optional overrides
+/// correspond to disk mass and migration on a shared simulation link.
+#[wasm_bindgen]
+pub struct HeadlessSystem(Simulation);
+
+#[wasm_bindgen]
+impl HeadlessSystem {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        scenario: &str,
+        seed: &str,
+        disk: Option<f64>,
+        migration: Option<f64>,
+    ) -> Result<Self, JsValue> {
+        let mut cfg = seeded_config(scenario, seed)?;
+        if disk.is_some_and(|d| !d.is_finite()) || migration.is_some_and(|m| !m.is_finite()) {
+            return Err(
+                AppError::Config("Expected finite disk and migration settings".into()).into(),
+            );
+        }
+        if let Some(d) = disk {
+            cfg.disk_mass_mmsn = d.clamp(0.3, 3.);
+        }
+        if let Some(m) = migration {
+            cfg.migration_strength = m.clamp(0., 2.5);
+        }
+        Ok(Self(Simulation::new(cfg)))
+    }
+
+    pub fn config_json(&self) -> String {
+        serde_json::to_string(&self.0.config).unwrap()
+    }
+
+    pub fn run_to(&mut self, age: f64) -> Result<String, JsValue> {
+        if !age.is_finite() || age < self.0.age_myr - 1e-10 || age > 100. {
+            return Err(AppError::Config("Expected a later age up to 100 Myr".into()).into());
+        }
+        while self.0.age_myr + 1e-10 < age {
+            self.0.step_until(0.05, 10., age);
+        }
+        Ok(serde_json::to_string(&self.0.snapshot()).unwrap())
+    }
+}
+
 #[wasm_bindgen]
 pub struct AccretoApp {
     graphics: Graphics,
@@ -358,17 +416,7 @@ impl AccretoApp {
         scenario_id: &str,
         seed_str: &str,
     ) -> Result<String, JsValue> {
-        let scenario = ScenarioId::from_str_id(scenario_id)
-            .ok_or_else(|| AppError::Config(format!("Unknown scenario: {scenario_id}")))?;
-        let mut cfg = SimConfig::for_scenario(scenario);
-        if let Ok(seed) = seed_str.trim().parse::<u64>() {
-            if scenario == ScenarioId::Discovery {
-                cfg = population::discovery_system(seed, population::DISCOVERY_SCALE);
-            } else {
-                cfg.seed = seed;
-            }
-        }
-        self.draft = cfg;
+        self.draft = seeded_config(scenario_id, seed_str)?;
         Ok(self.apply_config_keep_seed())
     }
 
@@ -398,6 +446,13 @@ impl AccretoApp {
 
     pub fn matching_age(&self) -> bool {
         self.stop_age.is_some()
+    }
+
+    /// Stop a shared replay on the same complete step as a headless measurement.
+    pub fn pause_at(&mut self, age_myr: f64) {
+        if self.sim.age_myr < age_myr && age_myr <= 100. {
+            self.stop_age = Some(age_myr);
+        }
     }
 
     fn apply_default_scenario_view(&mut self) {
@@ -468,7 +523,7 @@ impl AccretoApp {
         let mut cfg = self.sim.config.clone();
         cfg.seed = cfg.seed.wrapping_add(137);
         if cfg.scenario == ScenarioId::Discovery {
-            cfg = population::discovery_system(cfg.seed, population::DISCOVERY_SCALE);
+            cfg = population::discovery_draw(cfg.seed);
         }
         self.sim.reset(cfg);
         self.draft = self.sim.config.clone();
@@ -773,6 +828,32 @@ mod tests {
         GpuGiantWake, GpuGravBody, GpuImpactBurst, GpuParticle, GpuPlanet, OverlaySegment,
         SceneUniforms, SimComputeUniforms,
     };
+
+    #[test]
+    fn headless_checkpoints_match_a_reseeded_frame_loop() {
+        for (scenario, seed) in [
+            ("discovery", "183000000"),
+            ("discovery", "183000002"),
+            ("solar-analog", "186000000"),
+        ] {
+            let mut run = super::HeadlessSystem::new(scenario, seed, None, None).unwrap();
+            let mut live = super::Simulation::new(Default::default());
+            live.reset(super::seeded_config(scenario, seed).unwrap());
+            for age in [0.037, 0.185] {
+                let result: serde_json::Value =
+                    serde_json::from_str(&run.run_to(age).unwrap()).unwrap();
+                while live.age_myr + 1e-10 < age {
+                    live.step_with_budget(1. / 60., 0.3, age, || true);
+                }
+                let expected: serde_json::Value =
+                    serde_json::from_str(&serde_json::to_string(&live.snapshot()).unwrap())
+                        .unwrap();
+                for key in ["age_myr", "orbital_years", "gas_fraction", "chart_bodies"] {
+                    assert_eq!(result[key], expected[key], "{scenario} {seed} {key}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn gpu_buffer_structs_have_valid_alignment() {

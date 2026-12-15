@@ -65,6 +65,7 @@
         <a href="#post-migration">After migration</a>
         <a href="#fogg-nelson">Fogg–Nelson</a>
         <a href="#migration-audit">Migration audit</a>
+        <a href="/census">Planet census ↗</a>
         <a href="#s07">07 Disk Dispersal</a>
         <a href="#s08">08 Impacts &amp; XUV</a>
         <a href="#s09">09 Multi-Star Systems</a>
@@ -2038,7 +2039,7 @@
         <h3 id="migration-audit">Does stronger migration change the population?</h3>
         <p>
           The audit draws 1,002 single-star disks with the
-          <a href="#calibration">Discovery priors</a> (seeds 150000000–150001001).
+          <a href="#calibration">reference inputs</a> (seeds 150000000–150001001).
           This comparison uses the <a href="#migration-trials">reference dynamics</a>,
           including enlarged collision radii and a fixed clock ratio.
           Each disk runs at three migration strengths with both radial and control
@@ -2115,6 +2116,10 @@
           <a href="https://github.com/tre-systems/accreto#reproducing-the-migration-experiments">Reproduce the experiments</a>.
         </p>
         <h3 id="benchmark">What the benchmark measures</h3>
+        <p>
+          See the <a href="/census">planet census</a> for the browser model, including
+          Solar System comparisons, Earth-sized planets and links to replay individual systems.
+        </p>
         <p>
           The survey calibration, occurrence and timestep tables below use the
           <a href="#migration-trials">reference dynamics</a> with tangential damping in the inner cavity.
@@ -2210,9 +2215,11 @@
           <a href="/?scenario=discovery&amp;seed=60000000">Open a Discovery seed ↗</a> or
           choose <strong>Draw a new disk</strong> in the simulator. About two thirds of draws
           use FGK-like hosts and one third use M dwarfs. The stellar, metallicity, lifetime
-          and viscosity distributions follow the benchmark above. Discovery multiplies
-          the disk mass draw by 0.85 with a lower bound of 0.30. Named presets keep their
-          individual disk masses.
+          and viscosity distributions follow the benchmark above. The reference draw
+          multiplies disk mass by 0.85 with a floor of 0.30. M dwarfs use that draw and
+          1× migration. FGK-like stars use the same draw times 0.45/0.85, again with
+          a floor of 0.30, and 0.5× migration. These are <a href="/census#trials">experimental
+          choices</a> for the two host groups. Named presets keep their own settings.
         </p>
         <p>
           The 0.85 multiplier and the assumed envelope opacity are model inputs. The <code>--calibrate</code> experiment
@@ -2230,9 +2237,9 @@
           121 of 719 stars have catalogued masses below 0.60&nbsp;M☉. Using that share
           matches a single mass split. The models still cover a narrower range in stellar mass.
         </p>
-        <h3 id="audit">Does Discovery reproduce the survey on fresh seeds?</h3>
+        <h3 id="audit">How does the reference population compare on fresh seeds?</h3>
         <p>
-          With the disk multiplier fixed at 0.85, 180 independent Discovery systems
+          With the disk multiplier fixed at 0.85, 180 independent reference systems
           (seeds 120000000–120000179) yield 1,096 planets at 45&nbsp;Myr.
           For the comparison below, only planets in the survey’s projected mass range
           count. Every host contributes, including stars with no giants.
@@ -2241,7 +2248,7 @@
           <table class="audit-table">
             <thead><tr><th>Planets per 100 stars</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
             <tbody>
-              <tr><td>Discovery · 120 FGK, 60 M</td><td>26.1 ± 4.5</td><td>3.7 ± 1.9</td></tr>
+              <tr><td>Reference · 120 FGK, 60 M</td><td>26.1 ± 4.5</td><td>3.7 ± 1.9</td></tr>
               <tr><td>Same stars, survey host weights</td><td>31.5 ± 5.4</td><td>4.7 ± 2.4</td></tr>
               <tr><td>Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
             </tbody>

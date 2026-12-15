@@ -20,6 +20,15 @@
 /physics.html
   Cache-Control: no-cache
 
+/census
+  Cache-Control: no-cache
+
+/census/
+  Cache-Control: no-cache
+
+/census.html
+  Cache-Control: no-cache
+
 /data/*
   Cache-Control: no-cache
 

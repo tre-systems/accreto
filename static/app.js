@@ -4200,6 +4200,8 @@ async function boot() {
             ? 'inner'
             : 'oblique';
         syncAutopilotUi();
+        const age = parseNum('age');
+        if (qSeed && age > 0 && age <= 100) app.pause_at(age);
         markTelemetryDirty();
       }
     } catch (err) {
@@ -4234,7 +4236,8 @@ async function boot() {
         setSliderText(clockSpeedSlider, clockSpeedReadout, formatted);
       }
     };
-    setSpeedUi(DEFAULT_SPEED);
+    let replayingLink = app.matching_age();
+    setSpeedUi(replayingLink ? SPEED_MAX : DEFAULT_SPEED);
 
     const drawDisk = () => {
       const seed = String(crypto.getRandomValues(new Uint32Array(1))[0]);
@@ -4661,7 +4664,7 @@ async function boot() {
     shareSeedBtn?.addEventListener('click', async () => {
       if (halted || !app) return;
       const u = new URL(window.location.href);
-      for (const k of ['arch', 'm', 'mb', 'sep', 'be', 'mc', 'osep', 'd', 'z', 'lt', 'mig', 'alpha']) {
+      for (const k of ['age', 'arch', 'm', 'mb', 'sep', 'be', 'mc', 'osep', 'd', 'z', 'lt', 'mig', 'alpha']) {
         u.searchParams.delete(k);
       }
       u.searchParams.set('scenario', scenarioSelect.value);
@@ -5330,6 +5333,12 @@ async function boot() {
           return;
         }
         app.frame(dtSec, analysis.active);
+        if (replayingLink && !app.matching_age()) {
+          replayingLink = false;
+          if (app.speed() === SPEED_MAX) setSpeedUi(DEFAULT_SPEED);
+          syncPlayPauseUi();
+          markTelemetryDirty();
+        }
         if (firstFrame) countLaunch();
         lab.afterFrame();
       } catch (err) {

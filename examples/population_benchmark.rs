@@ -7,7 +7,7 @@
 //!     cargo run --release --example population_benchmark
 
 use accreto::physics::{Body, BodyKind, Simulation};
-use accreto::population::{DISCOVERY_SCALE, discovery_system, sample_system};
+use accreto::population::{DISCOVERY_SCALE, discovery_draw, discovery_system, sample_system};
 use accreto::scenarios::{ScenarioId, SimConfig};
 use accreto::units::{EARTH_MASS_IN_SOLAR, EARTH_MASSES_PER_JUPITER, hill_radius_au};
 use rand::SeedableRng;
@@ -1030,8 +1030,14 @@ fn audit() {
     }
     let split = jobs.len();
     // Separate from both disk-factor selection and comparison samples.
+    let control = std::env::args().any(|a| a == "--control");
     for seed in 120_000_000..120_000_180 {
-        jobs.push((discovery_system(seed, DISCOVERY_SCALE), 45., 2.));
+        let cfg = if control {
+            discovery_system(seed, DISCOVERY_SCALE)
+        } else {
+            discovery_draw(seed)
+        };
+        jobs.push((cfg, 45., 2.));
     }
     let runs = run_parallel("Audit", jobs);
     let draws = &runs[split..];
@@ -1090,7 +1096,7 @@ fn main() {
                 .collect(),
         );
         report_projected_occurrence("Baseline", &baseline);
-        report_projected_occurrence("Discovery", &runs);
+        report_projected_occurrence("Reference draw", &runs);
         report_paired(&baseline, &runs);
         report_host_mix(&runs);
         return;

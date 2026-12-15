@@ -45,7 +45,7 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 - **Watch a core grow.** The [envelope cooling model](https://accreto.tre.systems/physics#s05) follows gas capture after solid growth stops. Runaway starts when gas and core masses match, provided the disk still supplies gas.
 - **Follow a seed.** Select a planet and open **Formation history** to scrub through mass, orbit, the snow line and composition. Milestones track direct disk gas capture, envelope crossover, the gas giant threshold and the last 32 direct encounters. The water estimate follows ice and vapour through transport, accretion and losses. Choose an impact to replay its approach geometry in the plot. The scene stays at the current age.
 - **Check a possible resonance.** At **Now**, the inspector screens nearby 2:1, 3:2 and 4:3 pairs for oscillating resonant angles over 48–96 outer orbits. These candidates are tentative. The compact spacing rule and Grand Tack torque diagnostic are separate.
-- **Check the model.** Open the epoch indicator for the mass budget and changes in mechanical energy and angular momentum. The [benchmark](https://accreto.tre.systems/physics#benchmark) compares projected giant counts with survey data and shows how timestep choices affect the results. Compact systems remain especially sensitive.
+- **Check the model.** Open the epoch indicator for the mass budget and changes in mechanical energy and angular momentum. The [planet census](https://accreto.tre.systems/census) compares Discovery with the Solar System and exoplanet surveys. The [reference experiments](https://accreto.tre.systems/physics#benchmark) explore sensitivity to the initial conditions and timestep.
 
 ## Architecture
 
@@ -68,6 +68,8 @@ npm test
 
 # Check all ten presets and 180 independent Discovery draws at 45 Myr
 cargo run --release --example population_benchmark -- --audit
+# Use the reference disk distribution and dynamics for the physics guide's audit
+cargo run --release --example population_benchmark -- --audit --control
 # Export one CSV row per Discovery draw with projected counts per 100 stars
 cargo run --release --example population_benchmark -- --audit --per-star > discovery.csv
 
@@ -101,6 +103,35 @@ uv run scripts/qa-firefox.py
 ```
 
 The [independent sample](https://accreto.tre.systems/physics#audit) tests a fixed disk prior. Projected counts include stars without giants. The sample has more giants at 2–8 AU and fewer at 8–32 AU than the California Legacy Survey. The [timestep checks](https://accreto.tre.systems/physics#convergence) report both signed and absolute differences between matching seeds. The browser check exercises a same-seed replay, narrow and landscape layouts, keyboard navigation, composition history, thermal balance, a rogue encounter, recovery from simulated device loss and article links. It accepts a site URL as its optional argument.
+
+### Reproducing the planet census
+
+The [study](https://accreto.tre.systems/census) uses the release WebAssembly in Node workers. Each job uses the same configuration loader and physical steps as the browser. A link such as [seed 183000031 at 5.55 Myr](https://accreto.tre.systems/?scenario=discovery&seed=183000031&age=5.55&view=analysis) runs at 10× and pauses at the first step reaching the specified age. Add `d` and `mig` for the exact disk and migration overrides of a control or trial. Share Seed copies initial conditions and omits the automatic pause.
+
+Run from the repository root with Python 3.11+ and Node 22+. The complete study is CPU intensive. The last argument of the runner limits parallel workers.
+
+```bash
+npm run build:wasm
+uv run python scripts/census_report.py --plan > target/census.json
+node scripts/census.mjs target/census.json 8 > target/census.ndjson
+uv run python scripts/census_report.py target/census.ndjson
+cmp census.csv static/data/census.csv
+cmp census-bodies.csv static/data/census-bodies.csv
+```
+
+Join the two tables on `row`. Each system record represents one run at one age and contains a browser link in `replay`. The pilot retains bodies from 0.12 Earth masses for the giant tests. The other phases include every bound chart body from 0.015 Earth masses. The `hz_size`, `hz_full`, `earth`, `dry` and `separated` columns are counts. Test for a positive count to measure host frequency. The `hot` and `jupiter` columns are projected host probabilities. The `cls2` and `cls8` values are expected projected planet counts. The study defines the other selection rules. The SHA-256 values cover the numeric measurements listed in the study, packed as little-endian doubles in chart order.
+
+To verify a sample in Firefox, serve a temporary directory with the test page, CSV and release files. Open `http://127.0.0.1:8794/` in Firefox with WebGPU enabled.
+
+```bash
+mkdir -p target/replay/pkg
+cp scripts/census-firefox.html target/replay/index.html
+cp pkg/accreto.js pkg/accreto_bg.wasm target/replay/pkg/
+cp static/data/census.csv target/replay/
+node scripts/serve-static.mjs --dir target/replay --port 8794
+```
+
+`uv run python scripts/catalogue.py` queries the NASA Exoplanet Archive and the California Legacy Survey stellar table and refreshes the six example systems. The live archive evolves. The study uses the 15 December 2026 snapshot. The Solar System reference combines JPL masses in 10²⁴ kg with the J2000 elements in Table 1, using the Earth–Moon barycentre for Earth.
 
 ### Reproducing the migration experiments
 

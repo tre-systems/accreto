@@ -92,7 +92,7 @@ indexHtml = replaceChecked(
 indexHtml = replaceChecked(indexHtml, 'src="./app.js"', `src="./${appName}"`, 'dist/index.html');
 writeFileSync(indexPath, indexHtml, 'utf8');
 
-// 3. Emit true hashed article.css for /physics and 404 companion pages
+// 3. Emit true hashed article.css for the science pages and 404.
 const physicsPath = join(outDir, 'physics.html');
 const notFoundPath = join(outDir, '404.html');
 const articleCssRawPath = join(outDir, 'article.css');
@@ -103,6 +103,7 @@ if (existsSync(articleCssRawPath)) {
   renameSync(articleCssRawPath, join(outDir, articleCssName));
   for (const [pagePath, label] of [
     [physicsPath, 'dist/physics.html'],
+    [join(outDir, 'census.html'), 'dist/census.html'],
     [notFoundPath, 'dist/404.html'],
   ]) {
     if (existsSync(pagePath)) {
@@ -129,6 +130,11 @@ const required = [
   '_headers',
   'index.html',
   'physics.html',
+  'census.html',
+  'data/census.csv',
+  'data/census-bodies.csv',
+  'data/solar-reference.csv',
+  'data/exoplanet-reference.csv',
   'data/fogg-nelson.csv',
   'data/giants.csv',
   'data/migration.csv',

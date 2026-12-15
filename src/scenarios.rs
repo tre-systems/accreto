@@ -176,9 +176,7 @@ pub struct SimConfig {
 impl SimConfig {
     pub fn for_scenario(scenario: ScenarioId) -> Self {
         match scenario {
-            ScenarioId::Discovery => {
-                crate::population::discovery_system(60_000_000, crate::population::DISCOVERY_SCALE)
-            }
+            ScenarioId::Discovery => crate::population::discovery_draw(60_000_000),
             ScenarioId::SolarAnalog => Self {
                 scenario,
                 star_architecture: StarArchitecture::Single,

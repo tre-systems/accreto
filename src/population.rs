@@ -3,8 +3,19 @@ use crate::scenarios::{ScenarioId, SimConfig};
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 use std::f64::consts::PI;
 
-/// Disk multiplier for the opt-in discovery population only.
+/// Reference draw used in the paired population and migration experiments.
 pub const DISCOVERY_SCALE: f64 = 0.85;
+
+/// Browser population. Only the FGK group enters the disk and torque fit.
+/// Rescale the bounded draw so the paired controls use exactly the same input.
+pub fn discovery_draw(seed: u64) -> SimConfig {
+    let mut cfg = discovery_system(seed, DISCOVERY_SCALE);
+    if cfg.star_mass_solar >= 0.60 {
+        cfg.disk_mass_mmsn = (cfg.disk_mass_mmsn * 0.45 / DISCOVERY_SCALE).max(0.30);
+        cfg.migration_strength = 0.5;
+    }
+    cfg
+}
 
 /// Box-Muller standard normal draw from StdRng.
 fn rand_normal(rng: &mut StdRng) -> f64 {
@@ -51,6 +62,21 @@ pub fn discovery_system(seed: u64, scale: f64) -> SimConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_draw_changes_only_the_two_fitted_fgk_inputs() {
+        for seed in 0..120 {
+            let mut reference = discovery_system(seed, DISCOVERY_SCALE);
+            if seed % 3 != 2 {
+                reference.disk_mass_mmsn = (reference.disk_mass_mmsn * 0.45 / 0.85).max(0.30);
+                reference.migration_strength = 0.5;
+            }
+            assert_eq!(
+                serde_json::to_string(&reference).unwrap(),
+                serde_json::to_string(&discovery_draw(seed)).unwrap()
+            );
+        }
+    }
 
     #[test]
     fn discovery_labels_do_not_change_the_integrated_system() {

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Accreto · Firefox census check</title>
+<style>body { background: #080c18; color: #e6edff; font: 16px/1.6 system-ui; padding: 2rem }</style>
+<h1>Accreto · Firefox census check</h1>
+<canvas width="320" height="180"></canvas>
+<pre>Starting WebGPU…</pre>
+<script type="module">
+import init, { AccretoApp } from './pkg/accreto.js';
+
+const log = document.querySelector('pre');
+async function fingerprint(s) {
+  const numbers = [s.age_myr, s.orbital_years, s.gas_fraction, s.hz_inner_au, s.hz_outer_au, s.total_impacts];
+  for (const b of s.chart_bodies) {
+    numbers.push(b.id, b.mass_me, b.radius_re, b.semi_major_axis_au, b.eccentricity,
+      b.water_pct, b.gas_pct, b.in_habitable_zone, b.orbit_within_hz);
+  }
+  const view = new DataView(new ArrayBuffer(numbers.length * 8));
+  numbers.forEach((n, i) => view.setFloat64(i * 8, n, true));
+  const digest = await crypto.subtle.digest('SHA-256', view.buffer);
+  return Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('');
+}
+
+async function check() {
+  await init();
+  const app = await AccretoApp.create(document.querySelector('canvas'));
+  const [header, ...lines] = (await (await fetch('census.csv')).text()).trim().split('\n');
+  const keys = header.split(',');
+  const rows = lines.map(line => Object.fromEntries(line.split(',').map((v, i) => [keys[i], v])));
+  log.textContent = '';
+  for (const [phase, seed, render] of [
+    ['holdout', '183000000', true], ['holdout', '183000002', false],
+    ['solar', '186000000', true], ['control', '183000000', false],
+  ]) {
+    const row = rows.find(r => r.phase === phase && r.seed === seed && +r.age === 5.55);
+    if (!row) throw Error('Missing ' + phase + ' ' + seed);
+    log.textContent += phase + ' ' + seed + ' · ' + (render ? '3D' : 'analysis');
+    app.load_scenario_with_seed(row.scenario, seed);
+    if (phase === 'control') {
+      app.set_disk_mass(+row.disk);
+      app.set_migration_strength(+row.migration);
+      app.apply_config_keep_seed();
+    }
+    app.pause_at(+row.age);
+    app.set_paused(false);
+    for (let frame = 0; !app.is_paused(); frame++) {
+      if (app.is_device_lost() || frame >= 100000) throw Error('Replay interrupted');
+      app.set_speed(frame < 60 ? 0.3 : 10);
+      app.frame([1/60, 1/120, 1/30][frame % 3], !render);
+      if (frame % (render ? 2 : 4) === 0) await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    const snapshot = JSON.parse(app.telemetry_json());
+    const hash = await fingerprint(snapshot);
+    if (hash !== row.sha256) throw Error('Fingerprint mismatch ' + hash + ' / ' + row.sha256);
+    log.textContent += ' · ' + snapshot.planet_count + ' planets · SHA-256 matched\n';
+  }
+  app.free();
+  log.textContent += 'All four replays passed.';
+}
+
+check().catch(error => { log.textContent += '\n' + error; });
+</script>
+</html>
