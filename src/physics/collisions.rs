@@ -634,7 +634,7 @@ impl Simulation {
                 // sample this moon before its first tidal evolution step.
                 let orbit_au = clamped_orb * r_host * EARTH_RADIUS_IN_AU;
                 target.moons.push(Moon {
-                    name_suffix: "I",
+                    name_suffix: "I".into(),
                     radius_re: m_rad,
                     orbit_rp: clamped_orb,
                     free_orbit_au: Some(orbit_au),

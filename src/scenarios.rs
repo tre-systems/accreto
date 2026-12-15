@@ -6,7 +6,18 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    bitcode::Encode,
+    bitcode::Decode,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum StarArchitecture {
     /// Single central host star.
@@ -58,7 +69,9 @@ impl StarArchitecture {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, bitcode::Encode, bitcode::Decode,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScenarioId {
     /// A reproducible single-star draw from the population experiment.
@@ -137,7 +150,18 @@ impl ScenarioId {
 }
 
 /// Controlled formation experiments. Standard preserves the reference census.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    bitcode::Encode,
+    bitcode::Decode,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum FormationModel {
     #[default]
@@ -183,7 +207,7 @@ impl FormationModel {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, bitcode::Encode, bitcode::Decode)]
 pub struct SimConfig {
     #[serde(default)]
     pub profile: FormationModel,

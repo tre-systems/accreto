@@ -137,14 +137,14 @@ impl FormationEpoch {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, bitcode::Encode, bitcode::Decode)]
 #[serde(rename_all = "kebab-case")]
 pub enum MoonOrigin {
     ImpactForged,
     CircumplanetaryDisk,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, bitcode::Encode, bitcode::Decode)]
 #[serde(rename_all = "kebab-case")]
 pub enum MoonComposition {
     Rocky,
@@ -153,9 +153,9 @@ pub enum MoonComposition {
     HazyTitan,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, bitcode::Encode, bitcode::Decode)]
 pub struct Moon {
-    pub name_suffix: &'static str,
+    pub name_suffix: String,
     pub radius_re: f64,
     pub orbit_rp: f64,
     pub period_days: f64,
@@ -181,7 +181,7 @@ pub struct BeltSnapshot {
 
 /// Signed displacement estimated from the applied tangential disk kicks.
 /// This circular-orbit approximation excludes scattering and post-gas changes.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, bitcode::Encode, bitcode::Decode)]
 pub struct MigrationHistory {
     inward_au: f64,
     peak_inward_au: f64,
@@ -201,7 +201,7 @@ impl MigrationHistory {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bitcode::Encode, bitcode::Decode)]
 pub struct Body {
     pub id: u32,
     pub pos: DVec3,
@@ -271,7 +271,7 @@ pub struct RingProfile {
 }
 
 /// Physical Leinhardt & Stewart (2012) giant-impact outcome regimes driving GPU plumes & debris.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
 pub enum ImpactRegime {
     /// Head-on / low-energy accretionary merger with compact splash & shock-jetting sheet.
     Accretion = 0,
@@ -307,7 +307,7 @@ pub struct ImpactSnapshot {
 }
 
 /// Co-orbiting astrophysical giant-impact plume & GPU ejecta burst specification.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bitcode::Encode, bitcode::Decode)]
 pub struct ImpactEvent {
     pub pos: DVec3,
     pub vel: DVec3,
@@ -386,7 +386,7 @@ pub struct PlanetSnapshot {
     pub z: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, bitcode::Encode, bitcode::Decode)]
 #[serde(rename_all = "kebab-case")]
 pub enum StarRole {
     Primary,
@@ -394,10 +394,9 @@ pub enum StarRole {
     OuterCompanion,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bitcode::Encode, bitcode::Decode)]
 pub struct StarBody {
     pub id: u32,
-    pub label: &'static str,
     pub role: StarRole,
     pub mass_solar: f64,
     pub pos: DVec3,
@@ -428,7 +427,7 @@ pub struct StarSnapshot {
     pub z: f64,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bitcode::Encode, bitcode::Decode)]
 pub struct FlybyStar {
     pub active: bool,
     pub mass_solar: f64,
@@ -534,7 +533,7 @@ pub(crate) struct OrbitGuide {
 
 /// Anchor the long gravity run to whole ticks. Accumulating millions of
 /// very short encounter steps otherwise shifts age-matched checkpoints.
-#[derive(Clone)]
+#[derive(Clone, bitcode::Encode, bitcode::Decode)]
 struct GasCutoff {
     age_myr: f64,
     orbital_years: f64,
@@ -543,6 +542,7 @@ struct GasCutoff {
     bodies: usize,
 }
 
+#[derive(bitcode::Encode, bitcode::Decode)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(Clone))]
 pub struct Simulation {
     pub config: SimConfig,
@@ -594,13 +594,19 @@ pub struct Simulation {
     next_id: u32,
     event_counter: u64,
     // Reusable work buffers.
+    #[bitcode(skip)]
     perturber_scratch: Vec<DiskPerturber>,
+    #[bitcode(skip)]
     torque_scratch: Vec<migration::MassFactors>,
+    #[bitcode(skip)]
     drift_scratch: Vec<Option<Drift>>,
     coll_rad_scratch: Vec<f64>,
     phys_rad_scratch: Vec<f64>,
+    #[bitcode(skip)]
     stir_scratch: Vec<(usize, f64, f64, f64)>,
+    #[bitcode(skip)]
     gravity_sources: Vec<GravitySource>,
+    #[bitcode(skip)]
     gradient: Vec<forward::Gradient>,
 }
 

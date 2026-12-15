@@ -34,7 +34,6 @@ impl Simulation {
         match config.star_architecture {
             StarArchitecture::Single => vec![StarBody {
                 id: 0,
-                label: "Star A",
                 role: StarRole::Primary,
                 mass_solar: m_a,
                 pos: DVec3::ZERO,
@@ -59,7 +58,6 @@ impl Simulation {
                 vec![
                     StarBody {
                         id: 0,
-                        label: "Star A",
                         role: StarRole::Primary,
                         mass_solar: m_a,
                         pos: -r_hat * (r_rel * fa),
@@ -70,7 +68,6 @@ impl Simulation {
                     },
                     StarBody {
                         id: 1,
-                        label: "Star B",
                         role: StarRole::InnerCompanion,
                         mass_solar: m_b,
                         pos: r_hat * (r_rel * fb),
@@ -94,7 +91,6 @@ impl Simulation {
                 vec![
                     StarBody {
                         id: 0,
-                        label: "Star A",
                         role: StarRole::Primary,
                         mass_solar: m_a,
                         pos: DVec3::ZERO,
@@ -105,7 +101,6 @@ impl Simulation {
                     },
                     StarBody {
                         id: 1,
-                        label: "Star B",
                         role: StarRole::OuterCompanion,
                         mass_solar: m_b,
                         pos: r_hat * r_rel,
@@ -142,7 +137,6 @@ impl Simulation {
                 vec![
                     StarBody {
                         id: 0,
-                        label: "Star A",
                         role: StarRole::Primary,
                         mass_solar: m_a,
                         pos: -r_hat_in * (r_rel * fa),
@@ -153,7 +147,6 @@ impl Simulation {
                     },
                     StarBody {
                         id: 1,
-                        label: "Star B",
                         role: StarRole::InnerCompanion,
                         mass_solar: m_b,
                         pos: r_hat_in * (r_rel * fb),
@@ -164,7 +157,6 @@ impl Simulation {
                     },
                     StarBody {
                         id: 2,
-                        label: "Star C",
                         role: StarRole::OuterCompanion,
                         mass_solar: m_c,
                         pos: r_hat_out * r_out,

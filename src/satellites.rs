@@ -128,7 +128,7 @@ mod tests {
         b.semi_major_axis_au = 1.;
         for orbit_rp in [1.9, 30., 150.] {
             b.moons.push(Moon {
-                name_suffix: "III",
+                name_suffix: "III".into(),
                 radius_re: 0.2,
                 orbit_rp,
                 seed: 0.,

@@ -46,6 +46,7 @@ function clientModule(file) {
   const imports = new Set();
   for (const [, path] of read(file).matchAll(/from ['"]\.\/([\w./-]+\.js)['"]/g)) imports.add(path);
   const changes = [...imports].map(path => ['./' + path, './' + clientModule(path)]);
+  if (file === 'playback.js') changes.push(['./orbit-worker.js', './' + clientModule('orbit-worker.js')]);
   if (file === 'app.js') changes.push(['./pkg/accreto_bg.wasm', './' + wasm]);
   const name = asset(file, changes);
   modules.set(file, name);
@@ -55,7 +56,7 @@ const app = clientModule('app.js');
 rewrite('index.html', [
   ['src="./app.js"', `src="./${app}"`],
   ['<link rel="stylesheet" href="./styles.css" />', [
-    ...[...modules.values()].reverse().map(path => `<link rel="modulepreload" href="./${path}" />`),
+    ...[...modules.values()].reverse().filter(path => path !== modules.get('orbit-worker.js')).map(path => `<link rel="modulepreload" href="./${path}" />`),
     `<link rel="preload" href="./${wasm}" as="fetch" crossorigin />`,
     `<link rel="stylesheet" href="./${asset('styles.css')}" />`,
   ].join('\n    ')],

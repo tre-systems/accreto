@@ -5,7 +5,7 @@ use crate::physics::{Body, Simulation};
 use glam::DVec3;
 use serde::Serialize;
 
-#[derive(Default, Debug, Clone, Copy, Serialize)]
+#[derive(Default, Debug, Clone, Copy, Serialize, bitcode::Encode, bitcode::Decode)]
 pub struct Transfers {
     pub injected_me: f64,
     pub disk_transport_me: f64,
@@ -17,7 +17,7 @@ pub struct Transfers {
     pub replaced_me: f64,
 }
 
-#[derive(Default, Debug, Clone, Copy, Serialize)]
+#[derive(Default, Debug, Clone, Copy, Serialize, bitcode::Encode, bitcode::Decode)]
 pub struct Budget {
     pub age_myr: f64,
     pub initial_me: f64,
@@ -31,7 +31,7 @@ pub struct Budget {
     pub angular_change: Option<f64>,
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, bitcode::Encode, bitcode::Decode)]
 pub(crate) struct Monitor {
     pub transfers: Transfers,
     pub latest: Budget,

@@ -1,5 +1,6 @@
 import { EPOCH_COLORS, formatAge, formatAuLabel, formatMass, formatMoonComp, formatSpeed, prefersReducedMotion, roundPercentagesTo100 } from './display.js';
 import { createAnalysis } from './analysis.js';
+import { createPlayback } from './playback.js';
 import { createSystemLineup } from './lineup.js';
 import {
   DEFAULT_SPEED, FOLLOW_MAX, REPLAY_SPEED, SPEED_MAX, createSpeedMeter, isCoarsePointer, isTouchDevice,
@@ -210,6 +211,7 @@ async function boot() {
     const initialSize = computeBackingSize();
     applyCanvasSize(initialSize.w, initialSize.h);
     app = await AccretoApp.create(canvas);
+    const frame = createPlayback(app, signal);
     if (compactGpu && typeof app.set_compact_gpu === 'function') {
       app.set_compact_gpu(true);
     }
@@ -1395,7 +1397,7 @@ async function boot() {
           );
           return;
         }
-        app.frame(dtSec, analysis.active);
+        frame(dtSec, analysis.active);
         if (replayingLink && !app.matching_age()) {
           replayingLink = false;
           if (app.speed() === REPLAY_SPEED) setSpeedUi(DEFAULT_SPEED);

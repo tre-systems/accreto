@@ -142,7 +142,7 @@ impl Simulation {
                 };
                 StarSnapshot {
                     id: s.id,
-                    label: s.label,
+                    label: ["Star A", "Star B", "Star C"][s.id as usize],
                     role: s.role,
                     mass_solar: s.mass_solar,
                     temp_k: star_effective_temp_k(s.mass_solar, self.age_myr),

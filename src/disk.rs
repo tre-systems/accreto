@@ -57,7 +57,7 @@ pub struct DiskBounds {
 
 /// A temporary reduction in gas transport. Only the forcing is prescribed.
 /// Gas, pressure and dust profiles emerge from the disk's existing solvers.
-#[derive(Clone)]
+#[derive(Clone, bitcode::Encode, bitcode::Decode)]
 struct TransportBand {
     gaussian: [f64; GRID_BINS],
     contrast: f64,
@@ -77,7 +77,7 @@ impl TransportBand {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, bitcode::Encode, bitcode::Decode)]
 pub struct DiskGrid {
     pub r_in: f64,
     pub r_out: f64,

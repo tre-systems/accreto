@@ -42,14 +42,15 @@ Build once with `npm run build:wasm`, then serve the replay page locally.
 ```bash
 mkdir -p target/replay/pkg
 cp scripts/census-firefox.html target/replay/index.html
+cp static/playback.js static/orbit-worker.js target/replay/
 cp pkg/accreto.js pkg/accreto_bg.wasm target/replay/pkg/
 cp static/data/census.csv static/data/growth.csv static/data/frontiers.csv static/data/balance.csv target/replay/
 node scripts/serve-static.mjs --dir target/replay --port 8794
 ```
 
-Open [census](http://127.0.0.1:8794/), [formation](http://127.0.0.1:8794/?growth), [surveys](http://127.0.0.1:8794/?frontiers) or [migration and dust](http://127.0.0.1:8794/?balance) in Firefox with WebGPU. The page compares SHA-256 fingerprints of [numeric measurements](https://accreto.tre.systems/census#data) packed as little-endian doubles in chart order.
+Open [census](http://127.0.0.1:8794/), [formation](http://127.0.0.1:8794/?growth), [surveys](http://127.0.0.1:8794/?frontiers) or [migration and dust](http://127.0.0.1:8794/?balance) in Firefox with WebGPU. The page compares SHA-256 fingerprints of [numeric measurements](https://accreto.tre.systems/census#data) packed as little-endian doubles in chart order. Append `&worker` to a study link or use [the worker census](http://127.0.0.1:8794/?worker) to require background integration during the replay.
 
-For a [100× playback benchmark](http://127.0.0.1:8794/?benchmark), keep the tab visible and use the same display and power settings across builds. Three fixed seeds run to matched ages in 3D and Analysis. The page measures orbital years per wall second relative to 1× (2.6 yr/s), frame rate and the 99th-percentile frame interval. It checks that both views produce identical fingerprints. The 960 × 540 canvas uses the app's frame loop and telemetry without the surrounding interface.
+For a [100× playback benchmark](http://127.0.0.1:8794/?benchmark), keep the tab visible and use the same display and power settings across builds. Three fixed seeds run to matched ages in 3D and Analysis. The page measures orbital years per wall second relative to 1× (2.6 yr/s), frame rate and the 99th-percentile frame interval. It checks that both views produce identical fingerprints. The 960 × 540 canvas uses the app's playback controller and telemetry without the surrounding interface. Compare [main-thread playback](http://127.0.0.1:8794/?benchmark&local) on the same display. The counts distinguish worker results, local steps and draws waiting for physics.
 
 ## Reproducing the planet census
 

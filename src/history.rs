@@ -5,7 +5,7 @@ use crate::resonance::Resonance;
 use crate::units::compute_orbital_elements;
 use serde::Serialize;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, bitcode::Encode, bitcode::Decode)]
 pub struct History {
     points: Vec<Point>,
     first_gas: bool,
@@ -16,7 +16,7 @@ pub struct History {
     omitted_impacts: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, bitcode::Encode, bitcode::Decode)]
 pub struct Point {
     pub age: f64,
     pub mass: f64,
@@ -27,12 +27,12 @@ pub struct Point {
     pub ice: f64,
     pub vapor: f64,
     pub snow: f64,
-    pub event: Option<&'static str>,
+    pub event: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encounter: Option<Encounter>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, bitcode::Encode, bitcode::Decode)]
 pub struct Encounter {
     pub other: u32,
     pub other_mass: f64,
@@ -69,7 +69,7 @@ impl Point {
             ice: b.ice_me,
             vapor: b.vapor_me,
             snow,
-            event,
+            event: event.map(str::to_owned),
             encounter: None,
         }
     }
@@ -223,8 +223,11 @@ mod tests {
         let track = sim.formation_track(sim.bodies[0].id).unwrap();
         assert_eq!(track.omitted_impacts, 8);
         assert_eq!(track.points.len(), 34);
-        assert_eq!(track.points[0].event, Some("Seed formed"));
-        assert_eq!(track.points[1].event, Some("Gas giant threshold"));
+        assert_eq!(track.points[0].event.as_deref(), Some("Seed formed"));
+        assert_eq!(
+            track.points[1].event.as_deref(),
+            Some("Gas giant threshold")
+        );
         assert_eq!(track.points[2].encounter.as_ref().unwrap().other, 1009);
     }
 
@@ -239,7 +242,12 @@ mod tests {
             b.gas_me = gas;
             b.record_growth(age, 2., captured);
         }
-        let events: Vec<_> = b.history.points.iter().filter_map(|p| p.event).collect();
+        let events: Vec<_> = b
+            .history
+            .points
+            .iter()
+            .filter_map(|p| p.event.as_deref())
+            .collect();
         assert_eq!(
             events,
             [
@@ -269,7 +277,7 @@ mod tests {
         let points = sim.formation_track(id).unwrap().points;
         assert!(points.len() <= 128);
         assert_eq!(points[0].mass, initial);
-        assert_eq!(points[1].event, Some("First disk gas captured"));
+        assert_eq!(points[1].event.as_deref(), Some("First disk gas captured"));
         assert!(points.windows(2).all(|p| p[0].age <= p[1].age));
         let rogue = sim.inject_rogue_planet();
         assert!(sim.formation_track(rogue).is_none());

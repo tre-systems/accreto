@@ -343,7 +343,7 @@ impl Simulation {
         const SUFFIXES: [&str; 4] = ["I", "II", "III", "IV"];
         moons.sort_by(|a, b| a.orbit_rp.total_cmp(&b.orbit_rp));
         for (i, m) in moons.iter_mut().enumerate() {
-            m.name_suffix = SUFFIXES[i.min(3)];
+            SUFFIXES[i.min(3)].clone_into(&mut m.name_suffix);
         }
     }
 
@@ -380,7 +380,7 @@ impl Simulation {
                 MoonComposition::Rocky
             };
             b.moons.push(Moon {
-                name_suffix: "I",
+                name_suffix: "I".into(),
                 radius_re: (cw_r * (0.82 + 0.36 * seed as f64)).clamp(0.11, 0.44),
                 orbit_rp,
                 free_orbit_au: None,

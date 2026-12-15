@@ -11,6 +11,7 @@ pub mod error;
 pub mod graphics;
 pub mod history;
 pub mod physics;
+mod playback;
 pub mod population;
 pub mod postprocess;
 pub mod renderer;
@@ -138,6 +139,7 @@ pub struct AccretoApp {
     paused: bool,
     reference: Option<(SimConfig, f64)>,
     stop_age: Option<f64>,
+    simulation_id: u32,
     surface_err_streak: u32,
 }
 
@@ -173,6 +175,7 @@ impl AccretoApp {
             paused: false,
             reference: None,
             stop_age: None,
+            simulation_id: 1,
             surface_err_streak: 0,
         })
     }
@@ -219,24 +222,27 @@ impl AccretoApp {
             let deadline = clock
                 .as_ref()
                 .map_or(f64::INFINITY, |c| c.now() + budget_ms);
-            let result = self.sim.step_with_budget(
+            self.sim.step_with_budget(
                 dt,
                 self.speed_mult,
                 self.stop_age.unwrap_or(f64::INFINITY),
                 || clock.as_ref().is_some_and(|c| c.now() >= deadline),
-            );
-            if self
-                .stop_age
-                .is_some_and(|age| self.sim.age_myr + 1e-10 >= age)
-            {
-                self.stop_age = None;
-                self.paused = true;
-            }
-            result
+            )
         } else {
             (0.0, 0.0)
         };
+        self.draw(dt, analysis, dt_orb_code, dt_myr);
+    }
 
+    fn draw(&mut self, dt: f64, analysis: bool, dt_orb_code: f64, dt_myr: f64) {
+        if !self.paused
+            && self
+                .stop_age
+                .is_some_and(|age| self.sim.age_myr + 1e-10 >= age)
+        {
+            self.stop_age = None;
+            self.paused = true;
+        }
         let eye_dist = self.camera.eye_position().length() as f64;
         let star_r_f64 = self
             .sim
@@ -529,6 +535,7 @@ impl AccretoApp {
     }
 
     pub fn inject_rogue_planet(&mut self) -> u32 {
+        self.invalidate_forecast();
         let id = self.sim.inject_rogue_planet();
         self.renderer.mark_dirty();
         let pull_dist =
@@ -542,6 +549,7 @@ impl AccretoApp {
     pub fn trigger_star_flyby(&mut self) -> bool {
         let launched = self.sim.trigger_star_flyby();
         if launched {
+            self.invalidate_forecast();
             self.renderer.mark_dirty();
             self.sim.selected_body_id = None;
             self.sim.selection_merger = None;
@@ -562,6 +570,7 @@ impl AccretoApp {
             cfg.profile = self.sim.config.profile;
         }
         self.sim.reset(cfg);
+        self.invalidate_forecast();
         self.draft = self.sim.config.clone();
         self.renderer.reseed_particles(
             &self.graphics.device,
@@ -576,6 +585,7 @@ impl AccretoApp {
         self.stop_age = None;
         let cfg = self.draft.clone();
         self.sim.reset(cfg);
+        self.invalidate_forecast();
         self.draft = self.sim.config.clone();
         self.renderer.reseed_particles(
             &self.graphics.device,

@@ -183,17 +183,20 @@
           substep. Curved paths and simultaneous encounters remain approximate.
         </p>
         <p>
-          Faster playback fits more steps into each frame. The timestep still depends
-          on the orbits and encounters. Both clocks slow together when the computer
-          cannot keep up. Above 1×, open the clock to see the measured speed.
-          Analysis leaves more time for calculations.
+          Faster playback runs more steps between frames. The orbits and encounters
+          determine the timestep. Both clocks slow together when the computer cannot
+          keep up. Above 1×, open the clock to see the measured speed.
         </p>
         <details>
           <summary>How fast can it run?</summary>
-          <p>Up to 10×, a frame allows 240 orbital steps and about 7&nbsp;ms of integration
-            in the 3D view or 10&nbsp;ms in Analysis. At a target of 100×, those limits rise
-            to 2,400 steps and 11 or 14&nbsp;ms. Accreto checks the time every eight steps.
-            At high speeds an inner planet can complete several orbits between frames.</p>
+          <p>At 10× and above, a background worker can calculate the next positions
+            while the browser draws the current frame. When you follow a planet or
+            the worker is unavailable, the same solver runs on the main thread.</p>
+          <p>Each update allows up to 240 orbital steps at 10× and 2,400 at 100×.
+            Accreto checks the time every eight steps. Close encounters and short
+            orbits need smaller steps, so the measured speed varies from system to
+            system. At high speeds an inner planet can complete several orbits
+            between frames.</p>
         </details>
         <p>
           <strong>Following a planet.</strong> A close-in planet can circle the star
