@@ -10,36 +10,20 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/article.css" />
     <style>
-      header.hero { padding-block:clamp(44px,6vw,72px) 34px }
-      header.hero h1, header.hero .lede { text-wrap:balance }
       .toc { max-width:52rem }
-      section[id] { scroll-margin-top:36px }
       .results { display:grid; grid-template-columns:repeat(3,1fr); gap:1rem; margin:2rem 0 }
       .results div { border-top:1px solid var(--border); padding-top:.75rem }
       .results strong { display:block; font-size:clamp(1.6rem,5vw,2.5rem); color:var(--cyan); font-variant-numeric:tabular-nums }
-      .results span, .fine { color:var(--ink-dim); font-size:.9rem }
       .results span { display:block; line-height:1.45 }
-      details { margin:1.2rem 0; border-left:2px solid var(--border); padding-left:1rem; font-size:.94rem }
-      summary { color:var(--cyan); cursor:pointer }
-      .audit-table { font-variant-numeric:tabular-nums }
-      .audit-table td:not(:first-child) { white-space:nowrap }
       #systems td:nth-child(2) { white-space:normal; min-width:14em }
       .audit-table .choice { background:rgba(110,231,183,.06); color:var(--green) }
       @media (max-width:540px) {
         .results { gap:.65rem }
         .results span { font-size:.8rem }
-        table.audit-table td, table.audit-table th { padding:9px 8px }
-      }
-      @media print {
-        nav, .toc { display:none }
-        header.hero { padding:20px }
-        header.hero h1 { -webkit-text-fill-color:currentColor }
-        body, * { color:black !important; background:white !important }
-        .table-wrap, figure { break-inside:avoid }
       }
     </style>
   </head>
-  <body>
+  <body class="study">
     <nav class="top">
       <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
       <span class="spacer"></span>
@@ -49,7 +33,7 @@
     <header class="hero">
       <p class="eyebrow">Planet census · 15 December 2026</p>
       <h1>Can Accreto make a Solar System?</h1>
-      <p class="lede">What grows around 504 stars in Discovery? We compare their planets with real systems and test the Solar System preset separately.</p>
+      <p class="lede">Only one of 504 Discovery systems meets our broad Solar System test. How often do individual planets resemble Earth?</p>
       <nav class="toc" aria-label="Study sections">
         <a href="#earth">Earth-like planets</a><a href="#solar">Solar analogues</a>
         <a href="#systems">Known systems</a><a href="#rates">Survey rates</a>
@@ -65,28 +49,21 @@
           <div><strong>24.4%</strong><span>meet our stricter Earth-like test</span></div>
           <div><strong>0.2%</strong><span>meet our Solar System pattern</span></div>
         </div>
-        <p>Accreto produces small inner planets and giants farther out, but rarely
-          in the arrangement we know at home. Of 168 stars
-          within 10% of the Sun’s mass, only one meets the broad Solar pattern.
-          No Discovery system matches all eight planets. The strongest agreement with surveys
-          is for giants at a few AU. Wider giants and compact groups of small planets are scarce.</p>
+        <p>The one match orbits a star within 10% of the Sun’s mass, one of 168 in
+          this sample. No system matches all eight planets. Giants at a few AU agree
+          best with surveys. Wider giants and compact groups of small planets are scarce.</p>
         <div class="note warn">
-          <span class="tag">Young systems</span>
-          <p>These are snapshots at 5.55 million years (Myr) of model age.
-          Accreto compresses orbital motion to make growth visible. The planets experience
-          only 78–135 orbital years by then. Just 51 of the 504 disks have passed the gas
-          torque cutoff, when the remaining gas fraction falls to 0.3% and gas-driven
-          migration stops. A planet can still merge or escape.
-          In <a href="#time">54 systems followed to 22.2 Myr</a>, the Earth-like
-          host count falls from 13 to six. A close match here cannot establish
-          stability over billions of years.</p>
+          <span class="tag">These systems are young</span>
+          <p>At 5.55 million years (Myr) of model age, only 78–135 orbital years
+          have elapsed. Just 51 disks have crossed the 0.3% gas cutoff for migration.
+          In <a href="#time">54 systems followed to 22.2 Myr</a>, the number of stars
+          with Earth-like candidates falls from 13 to six.</p>
         </div>
       </section>
       <section id="earth">
         <h2>How often does an Earth-like planet form?</h2>
-        <p>The answer depends on what we can measure. A transit tells us about a planet’s size.
-          Accreto also estimates its mass, gas and water inventory. Each row adds a requirement.
-          Each star counts once even if several planets qualify.</p>
+        <p>Start with size, which a transit can reveal, then add the model’s
+          orbital and composition tests. Each star counts once per row.</p>
         <div class="table-wrap">
           <table class="audit-table">
             <thead><tr><th>Selection at 5.55 Myr</th><th>Systems</th><th>Share</th><th>95% interval</th></tr></thead>
@@ -438,7 +415,7 @@
         <h2>Data &amp; methods</h2>
         <p><a href="/data/census.csv" download>System measurements ↓</a> ·
           <a href="/data/census-bodies.csv" download>Individual bodies ↓</a> ·
-          <a href="https://github.com/tre-systems/accreto#reproducing-the-planet-census">Reproduce the study</a></p>
+          <a href="https://github.com/tre-systems/accreto/blob/main/studies/README.md#reproducing-the-planet-census">Reproduce the study</a></p>
         <p>1,116 headless runs use 684 distinct seed numbers. The two tables contain
           1,375 snapshots and 17,078 body measurements. Repeated settings
           and later snapshots do not add independent systems. The main sample includes

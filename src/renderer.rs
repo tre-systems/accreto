@@ -1,19 +1,9 @@
-//! Multi-pass premultiplied HDR WebGPU renderer & fused-substep GPU compute orchestrator.
+//! WebGPU render passes in draw order.
 //!
-//! Pipeline order per frame:
-//! 1. Compute pass (`disk_compute.wgsl`): fused inner substeps (2..16) advancing 16k-131k particles
-//!    under central star + top-32 planet gravity, live DiskGrid eta(r) drag & vertical turbulence,
-//!    and injecting impact particles at the current frame's position.
-//! 2. Half-Res Volumetric Nebula Pass (`nebula_disk.wgsl`): 28–40 step Beer-Lambert flared disk with
-//!    Henyey-Greenstein forward scattering, edge-on dark dust lane, ALMA dark gaps, & HH jets.
-//! 3. Full-Res HDR Scene Pass:
-//!    a) Obsidian starfield backdrop (`backdrop.wgsl`)
-//!    b) Premultiplied upsample of half-res volumetric disk (`post.wgsl:fs_nebula_upsample`)
-//!    c) Additive Galacto diamond-core 3-vertex triangle particle swarm (`particles.wgsl`)
-//!    d) Optional 3D scientific overlays: tapered 225° orbital wakes, Snow Line, HZ, reticle (`overlays.wgsl`)
-//!    e) Premultiplied back-to-front sorted protostar, planets, embryo glints, PDS 70c sub-disks / rings,
-//!    and volumetric HDR giant-impact shockwave flashes (`planets.wgsl`)
-//! 4. Post-process (`postprocess.rs`): 3-level Karis progressive bloom + AgX filmic tonemap + IGN dither.
+//! The compute pass advances dust tracers and emits impact debris.
+//! The half-resolution nebula blends over the starfield. Particles,
+//! orbit guides and raycast bodies share the full-resolution HDR target.
+//! Post-processing applies bloom and tone mapping.
 
 use crate::camera::Camera;
 use crate::disk::GRID_BINS;
@@ -244,7 +234,7 @@ pub struct Renderer {
 
     post: PostProcess,
 
-    // Reusable scratch vectors (zero per-frame heap allocations!)
+    // Reused across frames.
     by_mass_scratch: Vec<usize>,
     orbit_indices_scratch: Vec<usize>,
     planet_scratch: Vec<(f32, GpuPlanet)>,
@@ -403,7 +393,7 @@ impl Renderer {
         // === 1. GPU COMPUTE PIPELINE ===
         let compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Disk Compute Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/disk_compute.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::DISK_COMPUTE.into()),
         });
         let compute_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Compute Layout"),
@@ -475,7 +465,7 @@ impl Renderer {
         // === 2. OBSIDIAN BACKDROP PIPELINE + ONE-SHOT PRE-BAKED MILKY WAY LUT ===
         let backdrop_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Backdrop Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/backdrop.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::BACKDROP.into()),
         });
         let scene_only_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Scene Only Layout"),
@@ -491,8 +481,7 @@ impl Renderer {
             }],
         });
 
-        // Pre-bake static Barnard-rifted Milky Way band ONCE at startup into a 512x256 Rgba16Float LUT
-        // (eliminates ~135M per-frame 3D value-noise hashes on high-DPI iPads!).
+        // Bake the static Milky Way once to keep noise sampling out of the frame loop.
         let mw_lut_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Milky Way Equirectangular LUT"),
             size: wgpu::Extent3d {
@@ -656,7 +645,7 @@ impl Renderer {
         // === 3. HALF-RES VOLUMETRIC NEBULA DISK PIPELINE (WRITES PREMULTIPLIED RGBA TO HALF-RES TARGET) ===
         let nebula_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Nebula Disk Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/nebula_disk.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::NEBULA_DISK.into()),
         });
         let nebula_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Nebula Layout"),
@@ -767,7 +756,7 @@ impl Renderer {
         // === 4. DIAMOND-CORE PARTICLE SWARM PIPELINE (3-VERTEX TRIANGLES, ADDITIVE) ===
         let particle_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Particles Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/particles.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::PARTICLES.into()),
         });
         let particle_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Particle Render Layout"),
@@ -829,7 +818,7 @@ impl Renderer {
         // === 5. OPTIONAL 3D SCIENTIFIC OVERLAYS PIPELINE ===
         let overlay_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Overlays Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/overlays.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::OVERLAYS.into()),
         });
         let overlay_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Overlay BG"),
@@ -880,7 +869,7 @@ impl Renderer {
         // === 6. PREMULTIPLIED ANALYTIC RAYCAST PROTOSTAR, PLANETS, GLINTS & SHOCKWAVES ===
         let planet_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Planets Raycast Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/planets.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::PLANETS.into()),
         });
         let planet_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Planets Layout"),
@@ -1008,7 +997,7 @@ impl Renderer {
         self.particle_count
     }
 
-    /// Reseed GPU particle swarm cleanly — reuses existing buffer via `queue.write_buffer` when count is unchanged!
+    /// Reseed dust in place when the particle count is unchanged.
     pub fn reseed_particles(
         &mut self,
         device: &wgpu::Device,
@@ -1073,20 +1062,18 @@ impl Renderer {
         paused: bool,
     ) {
         self.frame_index = self.frame_index.wrapping_add(1);
-        // 3D orbiting moons only appear when paused or in slow motion (<= 0.18x, full at <= 0.12x)
-        // so moons glide calmly instead of strobing across their orbits at normal/fast speeds!
+        // Fade moons at higher speeds to avoid strobing.
         let moon_vis = if paused {
             1.0_f32
         } else {
             ((0.18 - speed_mult) / 0.06).clamp(0.0, 1.0)
         };
         if !paused {
-            // Sync volumetric nebula shear & circumplanetary sub-disks directly to the orbital clock
-            // so gas filaments and planets co-rotate identically at 0.05x, 0.30x, and 10x!
+            // Drive gas shear from the orbital clock so it stays in phase with the planets.
             self.elapsed_sec += f64::from(dt_orb_code) / (2.6 * std::f64::consts::TAU);
         }
 
-        // 1. Gather top massive bodies for GPU gravity & hoisted spiral wakes (zero heap allocs!)
+        // Gravity and wakes share a mass ranking when GPU slots are limited.
         self.by_mass_scratch.clear();
         for (i, b) in sim.bodies.iter().enumerate() {
             if b.alive {
@@ -1112,7 +1099,7 @@ impl Renderer {
         let star_vis_rad_f64 = sim.star_visual_radius_for_mode(eye_dist, visual.scale_mode);
         let star_vis_rad = star_vis_rad_f64 as f32;
 
-        // Precompute giant azimuths & wake weights on CPU (hoists atan2 & log out of raymarch loop!)
+        // Compute azimuths and weights once per planet instead of at each ray step.
         let mut wakes = [GpuGiantWake::zeroed(); MAX_GIANT_WAKES];
         let mut wake_count = 0usize;
         for &idx in &self.by_mass_scratch {
@@ -1142,7 +1129,7 @@ impl Renderer {
             };
             wake_count += 1;
         }
-        // Add subtle outer-rim tidal spiral wake aligned with any bound outer companion star (WideBinary / Trinary)!
+        // Align the outer wake with the companion that truncates the disk.
         if wake_count < MAX_GIANT_WAKES
             && sim.disk.outer_trunc_au > 0.0
             && let Some(outer_s) = sim
@@ -1158,7 +1145,7 @@ impl Renderer {
             wake_count += 1;
         }
 
-        // Up to 4 simultaneous disjoint workgroup-aligned anisotropic ejecta bursts (zero warp divergence!)
+        // Assign each ejecta burst whole workgroups.
         let mut bursts = [GpuImpactBurst::zeroed(); MAX_IMPACT_BURSTS];
         let mut burst_count = 0usize;
         let max_quota = ((self.particle_count / 12) / WORKGROUP_SIZE).max(2) * WORKGROUP_SIZE;
@@ -1210,18 +1197,8 @@ impl Renderer {
         let host_mass = sim.host_mass_solar();
         let star_lum = sim.host_effective_luminosity() as f32;
         let is_cb = sim.config.star_architecture.is_circumbinary();
-        let r_sub_vis = if is_cb && sim.disk.inner_cavity_au > 0.0 {
-            (sim.disk.inner_cavity_au as f32 * 0.94).max(sim.disk.r_in as f32 * 1.15)
-        } else {
-            (sim.disk.r_silicate as f32 * 0.72).clamp(
-                (sim.disk.r_in as f32) * 1.65,
-                (sim.snow_line as f32 * 0.35)
-                    .max(0.045)
-                    .max(sim.disk.r_in as f32 * 1.65),
-            )
-        };
+        let r_sub_vis = dust_inner_edge(sim, is_cb);
 
-        // Skip redundant compute-buffer & disk-bin GPU uploads when paused and unchanged!
         let need_compute_upload = !paused || burst_count != 0 || self.compute_dirty;
         if need_compute_upload {
             let mut grav_bodies = [GpuGravBody::zeroed(); MAX_GRAV_BODIES];
@@ -1231,7 +1208,7 @@ impl Renderer {
                     break;
                 }
                 let b = &sim.bodies[idx];
-                // Filter negligible < 0.05 M_earth embryos out of 60k-particle compute loop (3-10x faster in Epochs I-II!)
+                // Small embryos still interact in the simulation. Only tracer gravity skips them.
                 if b.total_mass_me() < 0.05 && !b.is_rogue {
                     continue;
                 }
@@ -1239,7 +1216,7 @@ impl Renderer {
                 let r = pos.length().max(0.05);
                 let rh = hill_radius_au(r, b.total_mass_me(), host_mass) as f32;
                 let ref_r = b.visual_radius() as f32;
-                // Trojan-preserving capture & softening radii (strictly <= 0.20 * R_H, invariant to camera zoom!)
+                // Capture and softening use Hill scales with fixed AU floors, independent of zoom.
                 let r_cap = (rh * 0.18).min(ref_r * 0.45).max(0.005);
                 let soft = (rh * 0.25).max(0.014);
                 grav_bodies[grav_count] = GpuGravBody {
@@ -1253,7 +1230,7 @@ impl Renderer {
                 };
                 grav_count += 1;
             }
-            // Include an active Passing Star Flyby in GPU gravity so the 60k dust disk sweeps into real tidal arms!
+            // A flyby takes priority over the lightest body if the buffer is full.
             if sim.flyby_star.active {
                 let slot = if grav_count < MAX_GRAV_BODIES {
                     let s = grav_count;
@@ -1287,8 +1264,7 @@ impl Renderer {
             );
             queue.write_buffer(&self.giant_wake_buf, 0, bytemuck::cast_slice(&wakes));
 
-            // Stellar/cavity-aware fused GPU compute substeps: runs just 1-2 substeps at 0.30x (2x faster!)
-            // while still protecting ultra-close inner dust & binary cavities at 10x speed!
+            // Limit the tracer step using the orbital time at the inner edge.
             let dt_gpu_safe = (0.28 * (sim.disk.r_in as f32).powf(1.5)
                 / (host_mass as f32).max(0.1).sqrt())
             .clamp(0.024, 0.085);
@@ -1375,7 +1351,7 @@ impl Renderer {
             return;
         };
 
-        // 2. Scene uniforms (including up to 3 light-casting stars for true multi-star planet & ring shading!)
+        // Scene lighting
         let (right, up, forward) = camera.basis_vectors();
         let vp = camera.view_proj_matrix();
         let (width, height) = self.post.size();
@@ -1406,7 +1382,7 @@ impl Renderer {
             light_col_lum[n_lights] = [st_rgb[0], st_rgb[1], st_rgb[2], st_lum.max(0.002)];
             n_lights += 1;
         }
-        // If a passing field star flyby is active and a light slot is free, let it illuminate planets too!
+        // A flyby can fill a spare light slot.
         if sim.flyby_star.active && n_lights < 3 {
             light_radii[n_lights] = star_radius_au(sim.flyby_star.mass_solar, 100.) as f32;
             let fly_rgb = blackbody_rgb(sim.flyby_star.temp_k);
@@ -1505,7 +1481,7 @@ impl Renderer {
             ));
         }
 
-        // Passing Field Star Flyby (kind = 9.0, selected = 1.0 -> custom K-dwarf blackbody RGB!)
+        // Kind 9 uses the flyby star’s colour.
         if sim.flyby_star.active {
             let fp = Vec3::new(
                 sim.flyby_star.pos.x as f32,
@@ -1539,7 +1515,6 @@ impl Renderer {
             ));
         }
 
-        // Upload mass-prioritized alive bodies + their 3D orbiting moons + close-in XUV cometary tails!
         let mut moon_slots_used = 0usize;
         let mut tail_slots_used = 0usize;
         for &idx in self.by_mass_scratch.iter().take(MAX_GPU_BODIES) {
@@ -1619,7 +1594,7 @@ impl Renderer {
                 },
             ));
 
-            // 3D Keplerian Orbiting Moons (kind = 11.0) — rendered ONLY in slow motion (< 0.18x) or paused!
+            // Moons (kind 11)
             // CPU-culled when moons on distant non-selected planets project sub-pixel (< 0.00055 rad).
             let body_dist = (pos - eye).length().max(0.05);
             let moon_proj = (disp_rad * 0.24) / body_dist;
@@ -1672,7 +1647,7 @@ impl Renderer {
                                 ..Default::default()
                             },
                             pos_rad: [m_pos.x, m_pos.y, m_pos.z, m_rad],
-                            // Pass host planet center & display radius for exact analytic eclipse shadows!
+                            // The shader uses the host sphere to calculate eclipses.
                             comp: [pos.x, pos.y, pos.z, disp_rad],
                             thermal_spin: [comp_code, 0.0, theta, b.axial_tilt],
                             props: [11.0, moon.seed, moon_vis, selected],
@@ -1682,8 +1657,7 @@ impl Renderer {
                 }
             }
 
-            // Close-In XUV Atmospheric Photoevaporation Cometary Tail (kind = 12.0)!
-            // Sorted slightly in front of host planet so shader clips rays cleanly against planet front hemisphere!
+            // Sort the escaping atmosphere (kind 12) forward so the shader can clip it against the planet.
             if b.xuv_tail_strength > 0.12 && disp_rad >= 0.0018 && tail_slots_used < 12 {
                 let r_body = pos.length().max(0.03);
                 let anti_star = pos / r_body;
@@ -1707,7 +1681,7 @@ impl Renderer {
             }
         }
 
-        // Co-orbiting 3D volumetric blackbody giant-impact plumes (kind = 10.0, zero extra buffer bytes!)
+        // Impact plumes (kind 10) travel with the remnant.
         for ev in &sim.impact_events {
             let (pos, host) = impact_origin(sim, ev);
             let surface = host.map_or(0., |body| {
@@ -1758,7 +1732,7 @@ impl Renderer {
         }
 
         self.planet_scratch.sort_by(|a, b| b.0.total_cmp(&a.0));
-        // If slots ever exceed MAX_PLANET_SLOTS, drop the farthest entries so closest/selected worlds never vanish!
+        // If the buffer fills, keep the nearest entries.
         let skip = self.planet_scratch.len().saturating_sub(MAX_PLANET_SLOTS);
         for (_, gp) in self.planet_scratch.iter().skip(skip) {
             self.planet_upload.push(*gp);
@@ -1769,7 +1743,6 @@ impl Renderer {
             bytemuck::cast_slice(&self.planet_upload),
         );
 
-        // 4. Optional 3D overlays (only built if toggled ON or a planet is selected!)
         self.build_overlays(sim, camera, visual, moon_vis);
         let overlay_count = self.overlay_segments.len().min(MAX_OVERLAY_SEGMENTS);
         if overlay_count > 0 {
@@ -1780,7 +1753,7 @@ impl Renderer {
             );
         }
 
-        // (2) Half-Res Volumetric Nebula Pass (~4x fewer raymarched pixels!)
+        // Half-resolution nebula
         let render_nebula = visual.show_nebula && sim.gas_fraction > 0.004;
         if render_nebula {
             let mut npass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1828,7 +1801,7 @@ impl Renderer {
             rpass.set_bind_group(0, &self.backdrop_bg, &[]);
             rpass.draw(0..3, 0..1);
 
-            // (b) Premultiplied half-res volumetric disk composite (dark edge-on dust lane occludes stars!)
+            // Premultiplied dust obscures the stars behind it.
             if render_nebula {
                 self.post.composite_nebula(&mut rpass);
             }
@@ -1923,9 +1896,8 @@ impl Renderer {
             }
         }
 
-        // 3. Tapered 225° trailing Keplerian orbital wakes (elegant direction cue, zero CAD clutter!)
+        // Taper the trailing arc to show the direction of motion.
         if visual.show_orbits {
-            // Draw delicate warm-gold ellipses for multi-star binary / trinary stellar orbits!
             if sim.stars.len() > 1 {
                 let s_segs = 256;
                 for st in &sim.stars {
@@ -2075,7 +2047,7 @@ impl Renderer {
             let half_view = camera.distance * (camera.fov_y * 0.5).tan() * camera.aspect.min(1.);
             let locator = ((half_view / r_ret - 1.65) / 2.).clamp(0., 1.);
             let col = Vec4::new(0.48, 0.88, 1.18, 0.82 * locator);
-            let arc_half = 0.25_f32; // ~29° delicate corner arcs so planetary rings breathe cleanly!
+            let arc_half = 0.25_f32; // Leave space for rings.
             let arc_segs = 16;
             for q in 0..4 {
                 let mid = (q as f32 + 0.5) * std::f32::consts::FRAC_PI_2;
@@ -2100,7 +2072,7 @@ impl Renderer {
                 );
             }
 
-            // Faint gossamer 3D orbital hairlines for the selected planet's emergent moons (only in slow-mo / paused!)
+            // Show moon orbits only for the selected host.
             if visual.show_orbits && moon_vis > 0.01 && !b.moons.is_empty() {
                 let r_orb_body = center.length().max(0.05);
                 let rh = hill_radius_au(
@@ -2257,16 +2229,9 @@ fn make_particle_bg(
     })
 }
 
-/// Seed the initial protoplanetary dust, pebble, and icy-grain GPU swarm scaled to the active DiskGrid!
-fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
-    let mut rng = StdRng::seed_from_u64(sim.config.seed ^ 0xA55E_7711_u64);
-    let m_star = sim.host_mass_solar() as f32;
-    let r_snow = sim.snow_line as f32;
-    let l_star = sim.host_effective_luminosity() as f32;
-    let mut out = Vec::with_capacity(count as usize);
-
-    let is_cb = sim.config.star_architecture.is_circumbinary();
-    let r_sub_vis = if is_cb && sim.disk.inner_cavity_au > 0.0 {
+// Particle seeding, sublimation and shading use the same inner edge.
+fn dust_inner_edge(sim: &Simulation, is_cb: bool) -> f32 {
+    if is_cb && sim.disk.inner_cavity_au > 0.0 {
         (sim.disk.inner_cavity_au as f32 * 0.94).max(sim.disk.r_in as f32 * 1.15)
     } else {
         (sim.disk.r_silicate as f32 * 0.72).clamp(
@@ -2275,7 +2240,18 @@ fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
                 .max(0.045)
                 .max(sim.disk.r_in as f32 * 1.65),
         )
-    };
+    }
+}
+
+fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
+    let mut rng = StdRng::seed_from_u64(sim.config.seed ^ 0xA55E_7711_u64);
+    let m_star = sim.host_mass_solar() as f32;
+    let r_snow = sim.snow_line as f32;
+    let l_star = sim.host_effective_luminosity() as f32;
+    let mut out = Vec::with_capacity(count as usize);
+
+    let is_cb = sim.config.star_architecture.is_circumbinary();
+    let r_sub_vis = dust_inner_edge(sim, is_cb);
     let mut r_min = if is_cb && sim.disk.inner_cavity_au > 0.0 {
         (sim.disk.inner_cavity_au as f32 * 1.06).max(r_sub_vis)
     } else {
@@ -2295,9 +2271,8 @@ fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
 
     let num_wg = (count / WORKGROUP_SIZE).max(1);
     for i in 0..count {
-        // Radially coherent 64-thread workgroups with golden-ratio workgroup permutation:
-        // - Every 32-thread Apple GPU SIMD-group shares a tight radial slice (eliminates 6x RK4 stalls!)
-        // - Multi-workgroup giant-impact ejecta slices still sample all disk radii evenly (zero ring holes!)
+        // Keep nearby radii in one workgroup. Golden-ratio spacing distributes
+        // consecutive groups across the disk when an impact replaces their dust.
         let wg_idx = i / WORKGROUP_SIZE;
         let lane = i % WORKGROUP_SIZE;
         let u_wg = ((wg_idx as f32 + 0.5) * 0.618_034).fract();
@@ -2322,7 +2297,7 @@ fn seed_disk_particles(sim: &Simulation, count: u32) -> Vec<GpuParticle> {
         let v_k = (m_star / r).sqrt();
         let ecc_jit = (rng.random::<f32>() - 0.5) * 0.03;
         let pos = [r * angle.cos(), y, r * angle.sin()];
-        // Right-handed +Y prograde velocity!
+        // Prograde about +Y.
         let vel = [
             v_k * angle.sin() * (1.0 + ecc_jit),
             (rng.random::<f32>() - 0.5) * v_k * 0.012,

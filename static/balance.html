@@ -10,14 +10,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/article.css" />
     <style>
-      header.hero { padding-block:clamp(44px,6vw,72px) 34px }
-      header.hero h1, header.hero .lede { text-wrap:balance }
-      section[id] { scroll-margin-top:36px }
-      .fine, figcaption { color:var(--ink-dim); font-size:.9rem }
-      .audit-table, #compare { font-variant-numeric:tabular-nums }
-      .audit-table td:not(:first-child) { white-space:nowrap }
-      details { margin:1.2rem 0; border-left:2px solid var(--border); padding-left:1rem; font-size:.94rem }
-      summary { color:var(--cyan); cursor:pointer }
+      #compare { font-variant-numeric:tabular-nums }
       #compare { margin:1.5rem 0 2rem; font-size:.91rem }
       #metric { font:inherit; color:var(--head); border:1px solid var(--border); border-radius:8px; padding:0 10px; height:44px; width:100%; background:#0c1326 }
       #keys { display:flex; align-items:center; gap:1em; flex-wrap:wrap; margin:1.1em 0 .65em; font-size:.88em }
@@ -33,12 +26,11 @@
         #bars > div { grid-template-columns:7em 1fr; gap:.6em; font-size:.92em; line-height:1.25 }
         #scale { width:100% }
         #keys { row-gap:.35em }
-        table.audit-table td, table.audit-table th { padding:9px 8px }
       }
     </style>
     <script type="module" src="/balance.js"></script>
   </head>
-  <body>
+  <body class="study">
     <nav class="top">
       <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
       <span class="spacer"></span>
@@ -48,7 +40,7 @@
     <header class="hero">
       <p class="eyebrow">Migration and dust · 15 December 2026</p>
       <h1>Where do the giants grow?</h1>
-      <p class="lede">A ring of gas can slow the inward drift of pebbles. A distant planet gains building material, but what reaches the planets closer to the star?</p>
+      <p class="lede">A ring of gas can slow drifting pebbles. How much material stays in the outer disk, and how much reaches the inner planets?</p>
       <nav class="toc" aria-label="Study sections">
         <a href="#validation">Compare disks</a><a href="#physics">Migration</a>
         <a href="#tracking">Track giants</a><a href="#precision">Fine steps</a>
@@ -57,17 +49,17 @@
     </header>
     <main>
       <section id="validation">
-        <h2>One disk, two reservoirs</h2>
+        <h2>Where the pebbles collect</h2>
         <p>Follow <strong>seed 230000076</strong> to 5.55 million years (Myr).
           In <a href="/?scenario=discovery&amp;seed=230000076&amp;age=5.55&amp;view=analysis">Standard</a>,
           two giants orbit at 3.09 and 7.11 AU. With
           <a href="/?scenario=discovery&amp;seed=230000076&amp;age=5.55&amp;view=analysis&amp;model=moderate">moderate rings and giant inertia</a>,
           one orbits at 3.35 AU and another at 11.58 AU. The star and starting
           disk are identical. One AU is the mean Earth–Sun distance.</p>
-        <p>Across 120 fresh disks, the moderate model has a median of <strong>14.53 Earth masses</strong>
-          of pebbles at 8–32 AU at 1.85 Myr, up from 4.57 in Standard. The median
-          at 2–8 AU falls from 10.02 to 5.90. These are separate inventories of
-          drifting solids. They exclude mass already in planets.</p>
+        <p>At 1.85 Myr, moderate rings with inertia raise the median pebble mass
+          at 8–32 AU from 4.57 to <strong>14.53 Earth masses</strong> across 120 fresh disks.
+          At 2–8 AU it falls from 10.02 to 5.90. Both measurements exclude solids
+          already in planets.</p>
         <figure id="compare" hidden>
           <select id="metric" aria-label="Compare the same 120 disks">
             <option value="pebbles">Pebble mass · 1.85 Myr</option>
@@ -80,11 +72,10 @@
           <figcaption>Each row uses the same 120 stars. A star can count in both bars.
             Corotation uses moderate rings and inertia at the indicated migration strength.</figcaption>
         </figure>
-        <h3>How many stars have each kind of planet?</h3>
-        <p>Strong rings give the most distant giants. Only one of the 120 stars then
-          hosts a giant at 2–8 AU. Moderate rings with inertia preserve more of that
-          middle population, but just four stars host distant giants. The uncertainty
-          on four detections is large. The 95% Wilson interval is 1.3–8.3%,
+        <h3>Which stars host giants?</h3>
+        <p>Strong rings give 16 stars a giant at 8–32 AU and only one a giant at
+          2–8 AU. Moderate rings with inertia retain more of the middle population.
+          Just four stars then host distant giants. The 95% Wilson interval is 1.3–8.3%,
           compared with 0–3.1% for zero in Standard.</p>
         <div class="table-wrap">
           <table class="audit-table" id="hosts">
@@ -406,7 +397,7 @@
           <a href="/census#data">numeric fingerprints</a> exactly at varying frame
           intervals and speeds. The largest sampled mass discrepancy is below
           2 × 10⁻¹⁰ Earth masses. See the
-          <a href="https://github.com/tre-systems/accreto#reproducing-the-migration-and-dust-study">reproduction instructions</a>.</p>
+          <a href="https://github.com/tre-systems/accreto/blob/main/studies/README.md#reproducing-the-migration-and-dust-study">reproduction instructions</a>.</p>
       </section>
     </main>
     <footer><a href="/">Open Accreto</a> · <a href="/frontiers">Population study</a> · <a href="/stability">Orbit tests</a></footer>

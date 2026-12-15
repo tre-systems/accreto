@@ -1,23 +1,4 @@
-// 3D scientific observatory overlays (orbits ON by default; snow line & habitable zone opt-in):
-// tapered 225° orbital wakes, water snow line ring, habitable zone boundaries, and selected reticle.
-
-struct SceneUniforms {
-    view_proj: mat4x4<f32>,
-    viewport: vec4<f32>, // size in pixels, half-frustum tangents
-    camera_pos: vec4<f32>,
-    eye_from_focus: vec4<f32>,
-    camera_right: vec4<f32>,
-    camera_up: vec4<f32>,
-    camera_forward: vec4<f32>,
-    time_and_disk: vec4<f32>,
-    star_color_rad: vec4<f32>,
-    star_and_hz: vec4<f32>,
-    flags: vec4<f32>,
-    star_pos_rad: array<vec4<f32>, 3>,
-    star_col_lum: array<vec4<f32>, 3>,
-};
-
-@group(0) @binding(0) var<uniform> scene: SceneUniforms;
+// Orbit trails, snow line, habitable zone and selection marker.
 
 struct VertexIn {
     @location(0) start: vec3<f32>,

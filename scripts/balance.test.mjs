@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { table, checkFingerprint } from './study-data.mjs';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,15 +6,6 @@ import assert from 'node:assert/strict';
 const article = readFileSync('static/balance.html', 'utf8');
 const read = file => readFileSync('static/data/' + file, 'utf8');
 const states = name => JSON.parse(read(name + '.json'));
-function table(name) {
-  const [line, ...rows] = read(name + '.csv').trim().split('\n');
-  const keys = line.split(',');
-  return rows.map(row => {
-    const fields = row.split(',');
-    assert.equal(fields.length, keys.length);
-    return Object.fromEntries(fields.map((v, i) => [keys[i], v && Number.isFinite(+v) ? +v : v]));
-  });
-}
 
 const systems = table('balance');
 const bodies = Map.groupBy(table('balance-bodies'), b => b.row);
@@ -54,14 +45,7 @@ test('paired formation series and post-gas controls reproduce the browser catalo
       assert.equal(planets.filter(p => p.mass_me >= .12).length, r.n);
       assert.equal(planets.filter(wide).length, r.wide);
       assert.equal(planets.filter(p => giant(p) && p.axis_au >= 2 && p.axis_au < 8).length, r.mid);
-      const data = [r.actual, r.years, r.gas, r.hz_in, r.hz_out, r.impacts];
-      for (const b of planets) {
-        data.push(b.id, b.mass_me, b.radius_re, b.axis_au, b.eccentricity, b.water_pct, b.gas_pct, b.hz, b.whole_hz);
-      }
-      assert.ok(data.every(Number.isFinite));
-      const bytes = Buffer.alloc(data.length * 8);
-      data.forEach((x, i) => bytes.writeDoubleLE(x, i * 8));
-      assert.equal(createHash('sha256').update(bytes).digest('hex'), r.sha256);
+      checkFingerprint(r, planets);
     }
   }
   assert.equal(urls.size, systems.length);

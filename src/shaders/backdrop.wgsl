@@ -1,29 +1,5 @@
-// Deep obsidian space backdrop matching Galacto's velvet-black cosmos,
-// whispered Barnard-rifted Milky Way (guarded by band early-out), and sphere-projected spectral starfield.
+// Project the starfield and sample the precomputed Milky Way.
 
-struct SceneUniforms {
-    view_proj: mat4x4<f32>,
-    viewport: vec4<f32>, // size in pixels, half-frustum tangents
-    camera_pos: vec4<f32>,
-    eye_from_focus: vec4<f32>,
-    camera_right: vec4<f32>,
-    camera_up: vec4<f32>,
-    camera_forward: vec4<f32>,
-    // x = time_sec, y = age_myr, z = gas_fraction, w = snow_line_au
-    time_and_disk: vec4<f32>,
-    // xyz = star linear RGB, w = star_visual_radius
-    star_color_rad: vec4<f32>,
-    // x = star_luminosity, y = star_flare, z = hz_inner, w = hz_outer
-    star_and_hz: vec4<f32>,
-    // x = show_nebula, y = r_in_au, z = r_out_au, w = giant_wake_count
-    flags: vec4<f32>,
-    // Up to 3 active stars (xyz = pos AU, w = visual radius; 0 if inactive)
-    star_pos_rad: array<vec4<f32>, 3>,
-    // Matching linear RGB + effective luminosity (xyz = RGB, w = lum; 0 if inactive)
-    star_col_lum: array<vec4<f32>, 3>,
-};
-
-@group(0) @binding(0) var<uniform> scene: SceneUniforms;
 @group(0) @binding(1) var mw_lut: texture_2d<f32>;
 @group(0) @binding(2) var mw_samp: sampler;
 
@@ -46,37 +22,10 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
     return out;
 }
 
-fn hash31(p: vec3<f32>) -> f32 {
-    var q = fract(p * 0.1031);
-    q += dot(q, q.yzx + 33.33);
-    return fract((q.x + q.y) * q.z);
-}
-
 fn hash23(p: vec2<f32>) -> vec3<f32> {
     var q = fract(vec3<f32>(p.xyx) * vec3<f32>(0.1031, 0.1030, 0.0973));
     q += dot(q, q.yxz + 33.33);
     return fract((q.xxy + q.yxx) * q.zyx);
-}
-
-fn value_noise(p: vec3<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-
-    let n000 = hash31(i + vec3<f32>(0.0, 0.0, 0.0));
-    let n100 = hash31(i + vec3<f32>(1.0, 0.0, 0.0));
-    let n010 = hash31(i + vec3<f32>(0.0, 1.0, 0.0));
-    let n110 = hash31(i + vec3<f32>(1.0, 1.0, 0.0));
-    let n001 = hash31(i + vec3<f32>(0.0, 0.0, 1.0));
-    let n101 = hash31(i + vec3<f32>(1.0, 0.0, 1.0));
-    let n011 = hash31(i + vec3<f32>(0.0, 1.0, 1.0));
-    let n111 = hash31(i + vec3<f32>(1.0, 1.0, 1.0));
-
-    return mix(
-        mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
-        mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
-        u.z,
-    );
 }
 
 fn fbm(p_in: vec3<f32>) -> f32 {
@@ -84,7 +33,7 @@ fn fbm(p_in: vec3<f32>) -> f32 {
     var sum = 0.0;
     var amp = 0.5;
     for (var i = 0; i < 4; i = i + 1) {
-        sum += amp * value_noise(p);
+        sum += amp * noise3(p);
         p = p * 2.03 + vec3<f32>(11.7, 5.3, 19.1);
         amp *= 0.5;
     }

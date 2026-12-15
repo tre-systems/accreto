@@ -1,25 +1,4 @@
-// Galacto-grade HDR particle swarm & Planckian blackbody giant-impact ejecta renderer:
-// - 3-vertex circumscribed triangle billboards (50% fewer vertex invocations than quads!)
-// - Frustum & behind-camera vertex culling + screen-stabilized minimum pixel radius
-// - True Planckian blackbody color ramp for rocky magma vs icy steam giant-impact debris
-// - Velocity-aligned micro-streaking for incandescent ballistic impact sparks
-// - Analytic edge-on midplane dust-lane extinction so JWST/HH 30 dark lanes cut crisply through the swarm!
-
-struct SceneUniforms {
-    view_proj: mat4x4<f32>,
-    viewport: vec4<f32>, // size in pixels, half-frustum tangents
-    camera_pos: vec4<f32>,
-    eye_from_focus: vec4<f32>,
-    camera_right: vec4<f32>,
-    camera_up: vec4<f32>,
-    camera_forward: vec4<f32>,
-    time_and_disk: vec4<f32>,
-    star_color_rad: vec4<f32>,
-    star_and_hz: vec4<f32>,
-    flags: vec4<f32>,
-    star_pos_rad: array<vec4<f32>, 3>,
-    star_col_lum: array<vec4<f32>, 3>,
-};
+// Draw dust and ejecta as triangle billboards. Hot debris streaks along its projected velocity.
 
 struct Particle {
     pos_temp: vec4<f32>,
@@ -27,7 +6,6 @@ struct Particle {
     props: vec4<f32>,
 };
 
-@group(0) @binding(0) var<uniform> scene: SceneUniforms;
 @group(0) @binding(1) var<storage, read> particles: array<Particle>;
 
 struct VsOut {

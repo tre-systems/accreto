@@ -1,24 +1,13 @@
-import { createHash } from 'node:crypto';
+import { table, checkFingerprint } from './study-data.mjs';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-// Both census tables contain only numbers, enum names and hashes.
-function load(name) {
-  const [header, ...rows] = readFileSync(`static/data/${name}.csv`, 'utf8').trim().split('\n');
-  const keys = header.split(',');
-  return rows.map(row => {
-    const values = row.split(',');
-    assert.equal(values.length, keys.length);
-    return Object.fromEntries(keys.map((k, i) =>
-      [k, ['scenario', 'phase', 'sha256', 'kind', 'planet', 'replay'].includes(k) ? values[i] : Number(values[i])]));
-  });
-}
-const systems = load('census');
-const bodies = Map.groupBy(load('census-bodies'), b => b.row);
+const systems = table('census');
+const bodies = Map.groupBy(table('census-bodies'), b => b.row);
 
 test('Solar analogues require distinct planets and include sub-threshold Mercury and Mars', () => {
-  const reference = load('solar-reference').map(p => ({ ...p, mass_me: p.mass_1e24kg / 5.97217 }));
+  const reference = table('solar-reference').map(p => ({ ...p, mass_me: p.mass_1e24kg / 5.97217 }));
   assert.equal(reference.length, 8);
   const matches = planets => {
     // Work in from Neptune, independently of the Python counter starting at Mercury.
@@ -81,19 +70,13 @@ test('every published census fingerprint and Earth-like host can be recovered fr
       b.id !== other.id && other.mass_me >= .12 &&
       Math.abs(b.axis_au - other.axis_au) <= b.axis_au * b.eccentricity + other.axis_au * other.eccentricity));
     assert.equal(separated.length, s.separated);
-    const values = [s.actual, s.years, s.gas, s.hz_in, s.hz_out, s.impacts];
     for (const b of p) {
       if (b.whole_hz) {
         assert.ok(b.hz && b.axis_au * (1 - b.eccentricity) >= s.hz_in &&
           b.axis_au * (1 + b.eccentricity) <= s.hz_out);
       }
-      values.push(b.id, b.mass_me, b.radius_re, b.axis_au, b.eccentricity,
-        b.water_pct, b.gas_pct, b.hz, b.whole_hz);
     }
-    assert.ok(values.every(Number.isFinite));
-    const bytes = Buffer.alloc(values.length * 8);
-    values.forEach((v, i) => bytes.writeDoubleLE(v, i * 8));
-    assert.equal(createHash('sha256').update(bytes).digest('hex'), s.sha256);
+    checkFingerprint(s, p);
   }
 });
 

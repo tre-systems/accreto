@@ -10,14 +10,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/article.css" />
     <style>
-      header.hero { padding-block:clamp(44px,6vw,72px) 34px }
-      header.hero h1, header.hero .lede { text-wrap:balance }
-      section[id] { scroll-margin-top:36px }
-      .fine, figcaption { color:var(--ink-dim); font-size:.9rem }
-      table.audit-table, #survey { font-variant-numeric:tabular-nums }
-      .audit-table td:not(:first-child) { white-space:nowrap }
-      details { margin:1.2rem 0; border-left:2px solid var(--border); padding-left:1rem; font-size:.94rem }
-      summary { color:var(--cyan); cursor:pointer }
+      #survey { font-variant-numeric:tabular-nums }
       #survey { margin:1.5rem 0; font-size:.9rem }
       #survey[hidden] { display:none }
       #survey .controls { display:flex; flex-wrap:wrap; gap:1em; margin-bottom:1.6em }
@@ -32,13 +25,12 @@
       #survey-bars span:last-child { text-align:right; color:var(--head) }
       #survey-result { color:var(--head); font-weight:500; margin:1em 0 .4em }
       @media (max-width:540px) {
-        table.audit-table td, table.audit-table th { padding:9px 8px }
         #survey-bars > div { gap:.6em }
       }
     </style>
     <script type="module" src="/frontiers.js"></script>
   </head>
-  <body>
+  <body class="study">
     <nav class="top">
       <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
       <span class="spacer"></span>
@@ -48,7 +40,7 @@
     <header class="hero">
       <p class="eyebrow">Population study · 15 December 2026</p>
       <h1>Which planets would we see?</h1>
-      <p class="lede">Dust rings help giants grow far from a star. Gas can carry smaller planets inward. How often do these worlds form, and which ones could we find?</p>
+      <p class="lede">A planet close to its star can transit many times while a distant giant completes a fraction of one orbit. How does that bias the count?</p>
       <nav class="toc" aria-label="Study sections">
         <a href="#signals">Try a survey</a><a href="#physics">Disk physics</a>
         <a href="#validation">Fresh disks</a><a href="#survival">Survival</a>
@@ -57,10 +49,9 @@
     </header>
     <main>
       <section id="signals">
-        <h2>Look through a survey</h2>
-        <p>A small planet can cross its star many times while a distant giant completes
-          a fraction of one orbit. Switch between counting every planet, looking for dips
-          in starlight and measuring the star’s motion along our line of sight.</p>
+        <h2>Compare observing methods</h2>
+        <p>Count every planet, then look for dips in starlight or the star’s
+          motion along our line of sight. Keep the model fixed to see what each method misses.</p>
         <figure id="survey" hidden>
           <div class="controls">
             <label>Model and star group
@@ -94,7 +85,7 @@
           per 100 stars</strong>. With Corotation traps it would detect 10.7, despite
           there being fewer planets overall. More planets sit close enough to cross
           their stars frequently.</p>
-        <p class="fine">These are young systems. At 5.55 Myr the FGK median eccentricity
+        <p class="fine">At 5.55 Myr the FGK median eccentricity
           is 0.008 in Standard and 0.018 with Corotation traps. The median outer-to-inner
           period ratio of adjacent counted planets is about 1.37 in both. The medians
           pool planets or pairs, giving greater weight to crowded systems.</p>
@@ -377,7 +368,7 @@
           playback. The 120 overlapping Standard
           snapshots at 1.85 Myr also agree exactly between builds. The largest sampled
           mass-budget discrepancy is below 2 × 10<sup>−10</sup> Earth masses. See the
-          <a href="https://github.com/tre-systems/accreto#reproducing-the-population-study">reproduction instructions</a>.</p>
+          <a href="https://github.com/tre-systems/accreto/blob/main/studies/README.md#reproducing-the-population-study">reproduction instructions</a>.</p>
       </section>
     </main>
     <footer><a href="/">Open Accreto</a> · <a href="/census">Planet census</a> · <a href="/physics">Physics guide</a></footer>

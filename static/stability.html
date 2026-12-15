@@ -9,22 +9,8 @@
     <meta name="theme-color" content="#05070d" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/article.css" />
-    <style>
-      header.hero { padding-block:clamp(44px,6vw,72px) 34px }
-      header.hero h1, header.hero .lede { text-wrap:balance }
-      section[id] { scroll-margin-top:36px }
-      table.audit-table { font-variant-numeric:tabular-nums }
-      .audit-table td:not(:first-child) { white-space:nowrap }
-      .fine { color:var(--ink-dim); font-size:.9rem }
-      details { margin:1.2rem 0; border-left:2px solid var(--border); padding-left:1rem; font-size:.94rem }
-      summary { color:var(--cyan); cursor:pointer }
-      .complete { color:var(--cyan) }
-      @media (max-width:540px) {
-        table.audit-table td, table.audit-table th { padding:9px 8px }
-      }
-    </style>
   </head>
-  <body>
+  <body class="study">
     <nav class="top">
       <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
       <span class="spacer"></span>
@@ -34,7 +20,7 @@
     <header class="hero">
       <p class="eyebrow">Orbital stability · 15 December 2026</p>
       <h1>Do the planets stay together?</h1>
-      <p class="lede">Gas can guide young planets onto neighbouring orbits. What happens when gravity takes over?</p>
+      <p class="lede">All 13 planets in one test system stay bound for 10,000 years. During that time, at least one orbit more than doubles in size.</p>
       <nav class="toc" aria-label="Study sections">
         <a href="#handoff">First 26 years</a><a href="#planets">10,000 years</a>
         <a href="#matched">One disk</a><a href="#giants">One million years</a><a href="#data">Methods</a>
@@ -42,19 +28,16 @@
     </header>
     <main>
       <section>
-        <h2>Two ways to tell time</h2>
-        <p>The <a href="/growth#time">formation experiments</a> compress disk evolution.
-          Even 55.5 million years of model age can represent fewer than 3,000 years of
-          planetary motion. Here we take the planets from the browser’s solver and follow them
-          independently with <a href="https://arxiv.org/abs/1110.4876">REBOUND</a>.
-          Every year after this handover is a year of orbital motion.</p>
-        <p><strong>A system can keep every planet and still change shape.</strong>
-          In seed 183000397 the 13 counted planets remain bound after 10,000 years
-          in all three calculations. At least one orbit more than doubles in
-          size each time. The calculations disagree on how far it shifts.</p>
-        <p class="fine">The main tests use seven selected cases from six seeds. A separate comparison varies the formation model on one other seed. They show how
-          outcomes change with the assumptions. They cannot establish a survival rate
-          for the full population.</p>
+        <h2>How much time passes?</h2>
+        <p>In the <a href="/growth#time">formation experiments</a>, 55.5 million years
+          of growth can span fewer than 3,000 orbital years. We export the planets at
+          gas cutoff and follow their orbits with <a href="https://arxiv.org/abs/1110.4876">REBOUND</a>.
+          From here on, every year measures planetary motion.</p>
+        <p>All three calculations for seed 183000397 agree on the planet count and
+          the expansion of an orbit. They disagree on how far the planet moves.</p>
+        <p class="fine">Seven selected cases come from six seeds. A separate comparison
+          varies the formation model on another seed. This sample cannot establish
+          a population survival rate.</p>
       </section>
       <section id="handoff">
         <h2>Do the calculations agree at first?</h2>
@@ -238,7 +221,8 @@
             timestep and leaves the fixed step count blank. Interrupted runs omit the energy and
             orbital measurements. See the
             <a href="https://github.com/tre-systems/accreto/blob/main/scripts/stability.py">integration script</a>
-            and <a href="https://github.com/tre-systems/accreto/blob/main/scripts/stability.mjs">state exporter</a>.</p>
+            and <a href="https://github.com/tre-systems/accreto/blob/main/scripts/stability.mjs">state exporter</a>.
+            <a href="https://github.com/tre-systems/accreto/blob/main/studies/README.md#reproducing-the-independent-orbit-tests">Reproduce the tests</a>.</p>
         </details>
       </section>
     </main>

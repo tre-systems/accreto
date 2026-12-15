@@ -1,10 +1,5 @@
-//! HDR scene target (`Rg11b10ufloat` when supported, else `Rgba16Float`) + half-res premultiplied
-//! `Rgba16Float` nebula target + streamlined 5-pass Karis/tent bloom pyramid (1/2 -> 1/4 -> 1/8)
-//! + AgX filmic tonemapping composite.
-//!
-//! Each pyramid level holds its own dedicated 16-byte uniform buffer (eliminating WebGPU
-//! `queue.write_buffer` intra-frame overwrite hazards!) and explicitly `.destroy()`s old
-//! `wgpu::Texture`s on resize to avoid VRAM spikes.
+//! HDR scene, half-resolution nebula, three bloom levels and AgX tone mapping.
+//! Separate uniform buffers keep writes to one level from affecting the others.
 
 use bytemuck::{Pod, Zeroable};
 
@@ -83,7 +78,7 @@ impl PostProcess {
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Accreto Post Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/post.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::POST.into()),
         });
 
         let single_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

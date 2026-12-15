@@ -1,31 +1,4 @@
-// Premultiplied-alpha analytic 3D raycast renderer for:
-// - Central protostar (granulated photosphere + pure-additive corona + 4-point diffraction glints)
-// - Distance-LOD luminous starlit pebble glints for distant embryos (eliminates black peppercorns!)
-// - Antialiased, tangent-bumped 3D worlds (Magma, Rocky, Ocean with clouds, Super-Earth, Sub-Neptune, Ice/Gas Giants)
-// - Epoch-aware giant rings: warm spiral ALMA PDS 70c circumplanetary sub-disks -> cold backlit Cassini rings
-// - Volumetric additive HDR giant-impact shockwave flash rings (kind == 10)
-
-struct SceneUniforms {
-    view_proj: mat4x4<f32>,
-    viewport: vec4<f32>, // size in pixels, half-frustum tangents
-    camera_pos: vec4<f32>,
-    eye_from_focus: vec4<f32>,
-    camera_right: vec4<f32>,
-    camera_up: vec4<f32>,
-    camera_forward: vec4<f32>,
-    // x = time_sec, y = age_myr, z = gas_fraction, w = snow_line_au
-    time_and_disk: vec4<f32>,
-    // xyz = star linear RGB, w = star_visual_radius
-    star_color_rad: vec4<f32>,
-    // x = star_luminosity, y = star_flare, z = hz_inner, w = hz_outer
-    star_and_hz: vec4<f32>,
-    // x = show_nebula, y = r_in_au, z = r_out_au, w = giant_wake_count
-    flags: vec4<f32>,
-    // Up to 3 active stars (xyz = pos AU, w = physical radius; 0 if inactive)
-    star_pos_rad: array<vec4<f32>, 3>,
-    // Matching linear RGB + effective luminosity (xyz = RGB, w = lum; 0 if inactive)
-    star_col_lum: array<vec4<f32>, 3>,
-};
+// Raycast stars, planets, moons, rings and impact plumes.
 
 struct GpuPlanet {
     // xyz = world pos (AU), w = visual_radius (AU)
@@ -46,7 +19,6 @@ struct GpuPlanet {
     satellites: array<vec4<f32>, 4>,
 };
 
-@group(0) @binding(0) var<uniform> scene: SceneUniforms;
 @group(0) @binding(1) var<storage, read> planets: array<GpuPlanet>;
 
 @group(1) @binding(0) var disk_light: texture_2d<f32>;
@@ -203,33 +175,7 @@ fn vs_main(
     return out;
 }
 
-fn hash31(p: vec3<f32>) -> f32 {
-    var q = fract(p * 0.1031);
-    q += dot(q, q.yzx + 33.33);
-    return fract((q.x + q.y) * q.z);
-}
-
-fn noise3(p: vec3<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-    let n000 = hash31(i + vec3<f32>(0.0, 0.0, 0.0));
-    let n100 = hash31(i + vec3<f32>(1.0, 0.0, 0.0));
-    let n010 = hash31(i + vec3<f32>(0.0, 1.0, 0.0));
-    let n110 = hash31(i + vec3<f32>(1.0, 1.0, 0.0));
-    let n001 = hash31(i + vec3<f32>(0.0, 0.0, 1.0));
-    let n101 = hash31(i + vec3<f32>(1.0, 0.0, 1.0));
-    let n011 = hash31(i + vec3<f32>(0.0, 1.0, 1.0));
-    let n111 = hash31(i + vec3<f32>(1.0, 1.0, 1.0));
-    return mix(
-        mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
-        mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
-        u.z,
-    );
-}
-
-// Exact orthonormal Pythagorean 3x3 rotation matrix (det = +1) applied between FBM/ridged octaves:
-// completely eliminates cubic-lattice grid alignment on close-up mountains, canyons, continents & clouds!
+// Rotate between octaves to break up grid alignment.
 const OCT_ROT: mat3x3<f32> = mat3x3<f32>(
     vec3<f32>(0.00, -0.80, -0.60),
     vec3<f32>(0.80,  0.36, -0.48),

@@ -1,5 +1,6 @@
 // Accreto — Browser bootstrap, pointer-reveal minimalist HUD, and WebGPU/WASM wiring.
 import { bodyColor, createAnalysis, formationLabel } from './analysis.js';
+import { parameters, starCount, linkSettings, shareSettings } from './settings.js';
 import init, { AccretoApp } from './pkg/accreto.js';
 
 // Only an opt-out preference persists; no identifiers or simulation values.
@@ -66,6 +67,10 @@ const EPOCH_COLORS = {
   'mature-system': '#6ee7b7',
 };
 
+const CAMERA_ARROWS = {
+  ArrowLeft: [-28, 0], ArrowRight: [28, 0], ArrowUp: [0, -22], ArrowDown: [0, 22],
+};
+const CAMERA_ZOOM = { '+': -140, '=': -140, '-': 140, '_': 140 };
 const VIEW_LABELS = {
   oblique: 'Oblique Disk',
   top: 'Top-Down',
@@ -76,37 +81,37 @@ const VIEW_LABELS = {
 
 const INFO = {
   'scenario-select':
-    'Initial protoplanetary disk and host star parameters. Every scenario runs the exact same emergent physics — switching it reseeds the nebula.',
+    'Choose the stars and starting disk. Changing the preset restarts the simulation.',
   'speed-slider':
-    'Target speed on a logarithmic scale, 0.00001× to 10×. Both clocks can slow during demanding encounters. Slow below 0.18× or pause to see moons.',
+    'Speed ranges from 0.00001× to 10× on a logarithmic scale. Close encounters can slow both clocks. Pause or go below 0.18× to see moons.',
   'autopilot-toggle':
-    'The camera circles at a steady angle while the simulation runs. Pause to hold the view, or drag, pinch or scroll to take control.',
+    'The camera circles the system during playback. Pause to hold the view, or drag, pinch or scroll to take control.',
   'view-select':
-    'Smooth camera viewpoints across the disk, inner terrestrial zone, edge-on dust lane, and outer ice giants.',
+    'Look across the disk, turn it edge-on or move in for a closer look.',
   'star-arch-select':
-    'Stellar hierarchy topology: Single Star, Close Circumbinary Pair (P-type disk with Artymowicz–Lubow inner cavity), Wide Binary (S-type disk tidally truncated by Star B), or Hierarchical Trinary (tight inner pair + wide Star C). Click Apply (Same Seed) to rebuild.',
+    'A close pair clears a central cavity. A distant companion limits the disk’s outer edge. A triple has both. Choose Apply (Same Seed) to restart.',
   'star-mass-slider':
-    'Primary protostar (Star A) mass (0.10–2.00 M☉). Higher mass increases luminosity, pushing the water snow line and Kopparapu habitable zone outward.',
+    'A more massive star shines brighter, moving the water snow line and the reference habitable zone outward.',
   'comp-mass-slider':
-    'Secondary star (Star B) mass (0.10–1.50 M☉). Adds combined luminosity in close binaries and strengthens outer tidal truncation in wide binaries.',
+    'A close companion adds light to the shared disk. A distant companion can strip material from its outer edge.',
   'binary-sep-slider':
-    'Binary semi-major axis: 0.15–0.65 AU sets the inner pair and circumbinary cavity width (P-type); 10–36 AU sets Star B’s orbit and outer disk truncation (S-type).',
+    'The binary’s semi-major axis helps set the size of the central cavity in a close pair or the disk’s outer edge in a wide pair.',
   'binary-ecc-slider':
-    'Higher eccentricity can widen the unstable zone. The maximum is 0.38 for close binaries, 0.40 for wide binaries and 0.35 for triples.',
+    'Higher eccentricity makes the stars’ separation vary more and can widen the region of unstable orbits.',
   'outer-mass-slider':
-    'Outer third star (Star C) mass (0.10–1.20 M☉) patrolling the perimeter of a hierarchical trinary system.',
+    'A more massive third star exerts a stronger gravitational pull on the outer disk.',
   'outer-sep-slider':
-    'Outer third star (Star C) semi-major axis (16–40 AU). The minimum separation is a spacing rule. The outer star can truncate the disk.',
+    'Set the size of Star C’s orbit. The minimum depends on the inner pair’s separation and cannot guarantee stability.',
   'disk-mass-slider':
-    'Initial protoplanetary gas and solid disk budget relative to the Minimum Mass Solar Nebula (0.3–3.0× MMSN). Click Apply (Same Seed) to restart with the new nebula.',
+    'Set the starting supply of gas and solids. One unit is the minimum mass solar nebula, a reference disk for our Solar System.',
   'metallicity-slider':
-    'Heavy-element abundance Z/Z☉ (0.25–3.0×). Higher metallicity multiplies the pebble supply, driving faster core growth and gas-giant formation.',
+    'Set the abundance of heavy elements relative to the Sun. More solids can help cores grow before the gas clears.',
   'lifetime-slider':
-    'Gas-disk viscous and photoevaporative lifetime (1.5–10.0 Myr). Shorter lifetimes starve gas giants before runaway capture begins.',
+    'A shorter disk lifetime gives growing cores less time to capture gas. One Myr is a million years.',
   'migration-slider':
     'Disk torque strength (0–2.5×). Gas can push planets inward or outward. Compare the same seed with migration set to zero.',
   'particles-slider':
-    'Number of GPU-simulated dust and planetesimal tracer particles (20k–100k). Applied on release so dragging stays smooth.',
+    'More dust tracers show finer detail and use more GPU time. Release the slider to apply. Planet growth is unchanged.',
 };
 
 const SOLAR_SYSTEM_REF = [
@@ -123,7 +128,7 @@ const SOLAR_SYSTEM_REF = [
 const isCoarsePointer = () =>
   window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
 
-// Reliably detects iPads/tablets even when a Magic Keyboard/trackpad flips `(pointer: coarse)` off!
+// An iPad with a trackpad can report a fine pointer.
 const isTouchDevice = () =>
   (window.matchMedia && window.matchMedia('(any-pointer: coarse)').matches) ||
   (navigator.maxTouchPoints || 0) > 1;
@@ -172,8 +177,7 @@ function formatSpeed(spd) {
 }
 
 function formatAge(myr) {
-  if (myr < 10) return `${myr.toFixed(2)} Myr`;
-  return `${myr.toFixed(1)} Myr`;
+  return `${myr.toFixed(myr < 10 ? 2 : 1)} Myr`;
 }
 
 function formatMass(me, mj) {
@@ -184,7 +188,6 @@ function formatMass(me, mj) {
 }
 
 function formatAuShort(au) {
-  if (au < 0.1) return `${au.toFixed(2)}`;
   if (au < 1.0) return `${au.toFixed(2)}`;
   if (au < 10.0) return `${au.toFixed(1)}`;
   return `${Math.round(au)}`;
@@ -242,12 +245,35 @@ function hash01(seed) {
   return s - Math.floor(s);
 }
 
-/**
- * Interactive Bottom Log-Scale Solar System Lineup Renderer.
- * Renders the host stellar limb, cosmic backdrop, Habitable Zone, Snow Line,
- * Asteroid/Kuiper belts, photorealistic day/night-lit planets with bands/rings/lava/clouds,
- * illustrative moons, and smoothed semi-major axes in AU.
- */
+// Keep the most massive bodies in orbital order. The portrait can show
+// smaller embryos when no planet has reached the counting threshold.
+function lineupBodies(bodies, limit, minMass = 0.12) {
+  const selected = bodies.filter(b => b.mass_me >= minMass);
+  if (selected.length <= limit && minMass === 0.12) return selected;
+  return selected.sort((a, b) => b.mass_me - a.mass_me).slice(0, limit)
+    .sort((a, b) => a.semi_major_axis_au - b.semi_major_axis_au);
+}
+
+// Reserve space for rings, then sweep back from the right edge. Keep trueX
+// for the tick mark even when the icon moves to clear a neighbour.
+function packLineup(items, left, width, gap) {
+  const diameter = items.reduce((sum, item) => sum + 2 * item.span, 0);
+  const fit = Math.min(1, (width - gap * (items.length - 1)) / Math.max(1, diameter));
+  let edge = left;
+  for (const item of items) {
+    item.r *= fit;
+    item.span *= fit;
+    item.x = Math.max(edge + item.span, item.trueX);
+    edge = item.x + item.span + gap;
+  }
+  edge = left + width;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    item.x = Math.min(edge - item.span, item.x);
+    edge = item.x - item.span - gap;
+  }
+}
+
 function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   const ctx = canvasEl.getContext('2d');
   let hitTargets = []; // planets + belts for hover & click
@@ -350,142 +376,50 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     1, 1.5, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100,
   ];
 
-  // Clean scenario/star-mass anchor bounds with discrete expand-only rungs:
-  // eliminates the empty dead zone next to the star while keeping the logarithmic ruler
-  // rock-steady (zero jitter or illusory planet motion from continuous auto-zooming!).
+  // Expand the axis in fixed steps so migrating planets do not move the ruler.
+  const normalAxis = { inner: [0.16, 0.08, 0.035, 0.015], outer: [36, 65, 110] };
   const lineupAxisProfile = (tel) => {
-    const mStar = tel.host_mass_solar || tel.star_mass_solar || 1.0;
-    const scenario = tel.scenario || '';
-    const arch = tel.star_architecture || 'single';
-    if (arch === 'close-binary' || scenario === 'circumbinary') {
-      return {
-        initMin: 0.4,
-        initMax: 36.0,
-        innerRungs: [0.4, 0.2, 0.08],
-        outerRungs: [36.0, 65.0, 110.0],
-      };
-    }
-    if (arch === 'trinary' || scenario === 'hierarchical-trinary') {
-      return {
-        initMin: 0.36,
-        initMax: 36.0,
-        innerRungs: [0.36, 0.18, 0.08],
-        outerRungs: [36.0, 65.0, 110.0],
-      };
-    }
-    if (arch === 'wide-binary' || scenario === 'wide-binary') {
-      return {
-        initMin: 0.16,
-        initMax: 36.0,
-        innerRungs: [0.16, 0.08, 0.035],
-        outerRungs: [36.0, 65.0, 110.0],
-      };
-    }
-    if (mStar < 0.2) {
-      return {
-        initMin: 0.018,
-        initMax: 4.0,
-        innerRungs: [0.018, 0.01],
-        outerRungs: [4.0, 10.0, 20.0],
-      };
-    }
-    if (mStar < 0.6) {
-      return {
-        initMin: 0.04,
-        initMax: 12.0,
-        innerRungs: [0.04, 0.02, 0.012],
-        outerRungs: [12.0, 24.0, 48.0],
-      };
-    }
-    if (scenario === 'hot-jupiter') {
-      return {
-        initMin: 0.035,
-        initMax: 36.0,
-        innerRungs: [0.035, 0.015],
-        outerRungs: [36.0, 65.0, 110.0],
-      };
-    }
-    if (scenario === 'metal-poor-rocky') {
-      return {
-        initMin: 0.16,
-        initMax: 12.0,
-        innerRungs: [0.16, 0.08, 0.035, 0.015],
-        outerRungs: [12.0, 36.0, 65.0, 110.0],
-      };
-    }
-    return {
-      initMin: 0.16,
-      initMax: 36.0,
-      innerRungs: [0.16, 0.08, 0.035, 0.015],
-      outerRungs: [36.0, 65.0, 110.0],
-    };
+    const mass = tel.host_mass_solar || tel.star_mass_solar || 1;
+    const { scenario, star_architecture: arch } = tel;
+    const { inner, outer } = normalAxis;
+    if (arch === 'close-binary' || scenario === 'circumbinary') return { inner: [0.4, 0.2, 0.08], outer };
+    if (arch === 'trinary' || scenario === 'hierarchical-trinary') return { inner: [0.36, 0.18, 0.08], outer };
+    if (arch === 'wide-binary' || scenario === 'wide-binary') return { inner: [0.16, 0.08, 0.035], outer };
+    if (mass < 0.2) return { inner: [0.018, 0.01], outer: [4, 10, 20] };
+    if (mass < 0.6) return { inner: [0.04, 0.02, 0.012], outer: [12, 24, 48] };
+    if (scenario === 'hot-jupiter') return { inner: [0.035, 0.015], outer };
+    if (scenario === 'metal-poor-rocky') return { inner, outer: [12, ...outer] };
+    return normalAxis;
   };
 
-  // Evaluate locked bounds for a telemetry snapshot (strictly expand-only from baseMin/baseMax
-  // when a bound major planet genuinely migrates or scatters near an axis boundary).
   const evaluateRungBounds = (tel, baseMin, baseMax, includeSolarRef) => {
-    const prof = lineupAxisProfile(tel);
-    let aMin = baseMin ?? prof.initMin;
-    let aMax = baseMax ?? prof.initMax;
-
+    const { inner, outer } = lineupAxisProfile(tel);
+    let aMin = baseMin ?? inner[0];
+    let aMax = baseMax ?? outer[0];
     if (includeSolarRef) {
-      for (const r of prof.innerRungs) {
-        if (r <= 0.25 && r < aMin) {
-          aMin = r;
-          break;
-        }
-      }
-      if (aMax < 36.0) {
-        aMax = prof.outerRungs.find((r) => r >= 36.0) || 36.0;
-      }
+      aMin = inner.find(r => r <= 0.25 && r < aMin) ?? aMin;
+      if (aMax < 36) aMax = outer.find(r => r >= 36) ?? 36;
     }
 
-    const allChart = tel.chart_bodies || [];
     let minMajor = Infinity;
     let maxMajor = 0;
-    for (const b of allChart) {
-      if (b.mass_me < 0.12) continue;
+    for (const b of tel.chart_bodies || []) {
       const a = b.semi_major_axis_au;
-      if (a > 0 && Number.isFinite(a)) {
-        if (a < minMajor) minMajor = a;
-        if (a > maxMajor) maxMajor = a;
-      }
+      if (b.mass_me < 0.12 || a <= 0 || !Number.isFinite(a)) continue;
+      minMajor = Math.min(minMajor, a);
+      maxMajor = Math.max(maxMajor, a);
+    }
+    for (const star of tel.stars || []) {
+      if (star.role === 'outer-companion') maxMajor = Math.max(maxMajor, star.orbit_au || star.dist_au || 0);
     }
 
-    // Ensure any wide bound companion star (Star B / Star C) fits cleanly inside the right rim
-    for (const st of tel.stars || []) {
-      if (st.role === 'outer-companion') {
-        const sa = st.orbit_au || st.dist_au || 0;
-        if (sa > maxMajor) maxMajor = sa;
-      }
-    }
-
-    // One-way inward expansion only if a major planet actually crosses close to the left rim
+    // Leave a margin before the next expansion. Never shrink a locked range.
     if (minMajor < aMin * 1.15) {
-      const target = minMajor * 0.68;
-      let nextMin = prof.innerRungs[prof.innerRungs.length - 1];
-      for (const r of prof.innerRungs) {
-        if (r <= target) {
-          nextMin = r;
-          break;
-        }
-      }
-      if (nextMin < aMin) aMin = nextMin;
+      aMin = Math.min(aMin, inner.find(r => r <= minMajor * 0.68) ?? inner.at(-1));
     }
-
-    // One-way outward expansion only if a bound major planet actually crosses near the right rim
     if (maxMajor > aMax * 0.9) {
-      const target = maxMajor * 1.28;
-      let nextMax = prof.outerRungs[prof.outerRungs.length - 1];
-      for (const r of prof.outerRungs) {
-        if (r >= target) {
-          nextMax = r;
-          break;
-        }
-      }
-      if (nextMax > aMax) aMax = nextMax;
+      aMax = Math.max(aMax, outer.find(r => r >= maxMajor * 1.28) ?? outer.at(-1));
     }
-
     return { aMin, aMax };
   };
 
@@ -512,7 +446,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     return chosen.map((c) => c.tk);
   };
 
-  // Cached CSS metrics via ResizeObserver (avoids layout thrashing inside draw() / pointermove!)
+  // Cache dimensions outside draw and pointer handlers.
   let cachedW = Math.max(260, Math.round(window.innerWidth - 28));
   let cachedH = 92;
   let cachedLeft = 14;
@@ -570,7 +504,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       bc.fill();
     }
 
-    // Glowing Host Stellar Limb on Far Left Edge (single sun OR paired circumbinary twin suns!)
+    // Host star
     const starR = H * (compPal ? 0.80 : 0.92);
     const starCx = -starR * 0.78 + (compact ? 11 : 17);
     const starCy = compPal ? cy + H * 0.12 : cy;
@@ -591,7 +525,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     bc.arc(starCx, starCy, starR, 0, Math.PI * 2);
     bc.fill();
 
-    // Paired inner circumbinary companion orb tucked neatly along the upper-right corona!
+    // Inner companion
     if (compPal) {
       const cR = Math.max(compact ? 7 : 9, Math.min(compact ? 12 : 16, H * (0.12 + 0.08 * compRatio)));
       const cX = compact ? 22 : 30;
@@ -780,7 +714,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     const wDesert = smoothstep01(295, 355, eqTempK);
     const hotGiant = smoothstep01(720, 1320, tempK);
 
-    // Smooth ring fade-in & crossfade between CPD sub-disk and icy Saturnian rings (zero hard pop!)
+    // Crossfade the circumplanetary disk and icy rings.
     const icyRingOp = r >= 7.5 ? smoothstep01(0.04, 0.24, b.has_rings || 0) : 0;
     const debrisOp = icyRingOp <= 0.02 && r >= 6.0 ? smoothstep01(0.04, 0.20, b.synestia_strength || 0) : 0;
     const ringOp = Math.max(icyRingOp, debrisOp);
@@ -814,7 +748,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     c.arc(x, y, r, 0, Math.PI * 2);
     c.clip();
 
-    // 1. Continuous C1 layered planet surface (mirrors planets.wgsl!)
+    // Surface layers mirror planets.wgsl.
     const drawRockyBase = (alpha) => {
       if (alpha <= 0.01) return;
       c.save();
@@ -1131,7 +1065,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         c.ellipse(ovX, ovY, r * 0.22, r * 0.12, -0.06, 0, Math.PI * 2);
         c.fill();
       }
-      // Smooth Hot Jupiter alkali/thermal overlay (zero snap at 820 K!)
+      // Blend thermal emission across the hot Jupiter threshold.
       if (hotGiant > 0.02) {
         c.globalAlpha = alpha * hotGiant;
         const gh = c.createLinearGradient(x, y - r, x, y + r);
@@ -1147,7 +1081,6 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       c.restore();
     };
 
-    // Composite from solid core upward so every evolutionary transition glides seamlessly!
     if (wSolid > 0.01) {
       drawRockyBase(1.0);
       if (wOcean > 0.01) drawOceanLayer(wOcean);
@@ -1158,7 +1091,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     if (wIceGiant > 0.01) drawIceGiantLayer(wSolid + wSubNep > 0.01 ? wIceGiant / Math.max(1 - wGasGiant, 1e-4) : 1.0);
     if (wGasGiant > 0.01) drawGasGiantLayer(wGasGiant);
 
-    // 2. Ring shadow across globe (Saturn effect!)
+    // Ring shadow
     if (hasRings) {
       c.save();
       c.translate(x, y);
@@ -1184,7 +1117,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     c.fillStyle = shadow;
     c.fillRect(x - r, y - r, r * 2, r * 2);
 
-    // 4. Sunlit left Fresnel atmospheric rim glow (continuous across physical weights!)
+    // Sunlit atmospheric rim
     const coolRimW = Math.min(1, wOcean + wIceGiant + wSubNep + smoothstep01(1.2, 3.2, massMe) * wSolid * 0.6);
     const warmRimW = Math.min(1, wGasGiant + wVenus * wSolid);
     const rimAlpha = air * Math.max(0, (0.28 + 0.24 * coolRimW + 0.10 * warmRimW) * (1 - wMercury * wSolid));
@@ -1334,7 +1267,6 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     tx = Math.max(halfW + 10, Math.min(window.innerWidth - halfW - 10, tx));
     let bottomPx = Math.max(90, window.innerHeight - cachedTop + 9);
 
-    // Dodge open #inspector-card or #chart-card if tooltip would collide horizontally!
     const inspEl = document.getElementById('inspector-card');
     const chartEl = document.getElementById('chart-card');
     for (const card of [inspEl, chartEl]) {
@@ -1421,7 +1353,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       smoothLogMin = tLogMin;
       smoothLogMax = tLogMax;
     } else {
-      // Smoothly transition only during a rare discrete rung expansion, then lock exact!
+      // Interpolate only while the axis expands.
       const ease = -Math.expm1(-dt / 0.32);
       if (Math.abs(tLogMin - smoothLogMin) > 0.001) {
         moving = true;
@@ -1535,7 +1467,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       ctx.restore();
     }
 
-    // 2.5. Early-Epoch Protoplanetary Gas & Pebble Nebula Band (respects binary cavity & outer truncation!)
+    // Clip the gas band to the cavity and outer disk edge.
     const gasFrac = Math.max(0, Math.min(1, tel.gas_fraction || 0));
     if (gasFrac > 0.02) {
       const nebAlpha = Math.pow(gasFrac, 0.72);
@@ -1696,14 +1628,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       ctx.fillText(lbl, tx, axisY + 3);
     }
 
-    // 5. Compute Major Planets FIRST with true ring-aware 2-pass monotonic non-overlap sweep
-    let majors = (tel.chart_bodies || []).filter((b) => b.mass_me >= 0.12);
-    if (majors.length > 16) {
-      majors = majors
-        .toSorted((a, b) => b.mass_me - a.mass_me)
-        .slice(0, 16)
-        .toSorted((a, b) => a.semi_major_axis_au - b.semi_major_axis_au);
-    }
+    const majors = lineupBodies(tel.chart_bodies || [], 16);
 
     // Preserve the previous order inside a narrow crossing tolerance.
     const trackFor = b => tracks.get(b.id);
@@ -1727,52 +1652,10 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       rPx = Math.max(4.7, Math.min(19.2, rPx)) * scale;
       const hasRings =
         ((b.has_rings || 0) > 0.16 && rPx >= 8.5) || ((b.synestia_strength || 0) > 0.12 && rPx >= 6.5);
-      // True outer-ring half-extent (~1.95*r) so tilted Saturn/PDS 70c rings never collide with neighbors!
-      const span = hasRings ? rPx * 1.95 : rPx;
-      const trueX = toX(b.semi_major_axis_au);
-      return {
-        body: b,
-        r: rPx,
-        span,
-        trueX,
-        x: Math.max(padL + span, Math.min(W - padR - span, trueX)),
-        y: cy,
-      };
+      return { body: b, r: rPx, span: hasRings ? rPx * 1.95 : rPx,
+        trueX: toX(b.semi_major_axis_au), y: cy };
     });
-
-    // Keep both edges inside the ruler on phones. Compress the glyphs
-    // together only once their total width would exceed the available plot.
-    const minGapBase = compact ? 3 : 6;
-    const diameter = items.reduce((total, item) => total + 2 * item.span, 0);
-    const fit = Math.min(1, (plotW - minGapBase * (items.length - 1)) / Math.max(1, diameter));
-    if (fit < 1) {
-      for (const item of items) {
-        item.r *= fit;
-        item.span *= fit;
-        item.x = Math.max(padL + item.span, Math.min(W - padR - item.span, item.trueX));
-      }
-    }
-    // Pass 1: forward left-to-right monotonic sweep
-    for (let i = 1; i < items.length; i++) {
-      const prev = items[i - 1];
-      const cur = items[i];
-      const minX = prev.x + prev.span + cur.span + minGapBase;
-      if (cur.x < minX) cur.x = minX;
-    }
-    // Pass 2: backward right-to-left clamp pass anchored cleanly within viewport
-    if (items.length > 0) {
-      const last = items[items.length - 1];
-      const maxLast = W - padR - last.span;
-      if (last.x > maxLast) {
-        last.x = maxLast;
-        for (let i = items.length - 2; i >= 0; i--) {
-          const cur = items[i];
-          const next = items[i + 1];
-          const maxX = next.x - next.span - cur.span - minGapBase;
-          if (cur.x > maxX) cur.x = Math.max(padL + cur.span, maxX);
-        }
-      }
-    }
+    packLineup(items, padL, plotW, compact ? 3 : 6);
 
     // Collisions, new rings and axis changes can move a whole cluster.
     // Interpolate AFTER packing, using the same coordinates for input.
@@ -1788,7 +1671,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       item.x = padL + plotW * track.x;
     }
 
-    // Reserve top label slots above moons on major planets so Solar Ref & impact tags never collide with moons!
+    // Reserve space above moons before placing comparison and impact labels.
     for (const item of items) {
       if (item.body.moons && item.body.moons.length > 0) {
         occupiedTopLabels.push({ x: item.x, hw: Math.max(12, item.r + 6) });
@@ -1831,7 +1714,6 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     }
 
     // 5.8. Emerging Condensing Protoplanets (0.020 <= mass_me < 0.12):
-    // Cull embryos occluded behind major planets & fade halo cleanly to 0 at 0.12 M_earth!
     planetTargets = [];
     const protos = (tel.chart_bodies || [])
       .filter((b) => b.mass_me >= 0.02 && b.mass_me < 0.12)
@@ -1940,7 +1822,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       hitTargets.push(target);
     }
 
-    // Draw AU labels with highlighted (selected/hovered) worlds prioritized FIRST so neighbors yield cleanly!
+    // Place selected and hovered labels first.
     const labelOrder = [...items].sort((a, b) => {
       const pa =
         tel.selected_id === a.body.id || (hoveredTarget?.type === 'planet' && hoveredTarget.body.id === a.body.id)
@@ -2036,7 +1918,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       });
     }
 
-    // Keep planetTargets strictly sorted left-to-right for intuitive ArrowLeft / ArrowRight navigation!
+    // Keyboard navigation follows screen order.
     planetTargets.sort((a, b) => a.x - b.x);
 
     // 7. Compact impact markers follow the survivor across the lineup.
@@ -2064,7 +1946,6 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
 
-        // Soft expanding incandescent plasma bloom (capped strictly inside canvas height!)
         const maxFxR = Math.max(12, H * 0.44);
         const bloomR = Math.min(maxFxR, (10 + age * 22 * Math.sqrt(inten)) * scale);
         const glow = ctx.createRadialGradient(ix, iy, 0.5, ix, iy, bloomR);
@@ -2098,7 +1979,6 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
           ctx.fill();
         }
 
-        // Crisp micro-tag announcing the collision regime above the shockwave (collision-checked against top labels!)
         if (age < 0.78 && !compact) {
           const tagText = imp.regime === 'Accretion Impact' ? 'Impact' : imp.regime;
           const tagX = Math.max(padL + 24, Math.min(W - padR - 24, ix));
@@ -2167,7 +2047,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
   };
 
   const hitTest = (mx, my) => {
-    // Prioritize major planets over tiny condensing protoplanets, companion stars, and belts!
+    // Prefer large planets when hit regions overlap.
     let bestMajor = null;
     let bestMajorD2 = Infinity;
     let bestProto = null;
@@ -2385,7 +2265,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       c.fillText('H₂O SNOW LINE', sx, sRowY);
     }
 
-    // Early-Epoch Protoplanetary Gas & Pebble Nebula Band on Poster too!
+    // Gas band
     const gasFrac = Math.max(0, Math.min(1, tel.gas_fraction || 0));
     if (gasFrac > 0.04) {
       const nebAlpha = Math.pow(gasFrac, 0.72);
@@ -2446,7 +2326,7 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       }
     }
 
-    // Glowing Host Star Limb (single sun OR paired circumbinary twin suns!)
+    // Host star
     const starR = pCompPal ? 205 : 235;
     const starCx = -starR * 0.68 + 26;
     const starCy = pCompPal ? cy + 36 : cy;
@@ -2538,20 +2418,9 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       c.restore();
     }
 
-    // Planets at poster scale (or emerging protoplanets in early epochs!)
-    let majors = (tel.chart_bodies || []).filter((b) => b.mass_me >= 0.12);
-    if (majors.length === 0) {
-      majors = (tel.chart_bodies || [])
-        .filter((b) => b.mass_me >= 0.02)
-        .toSorted((a, b) => b.mass_me - a.mass_me)
-        .slice(0, 12)
-        .toSorted((a, b) => a.semi_major_axis_au - b.semi_major_axis_au);
-    } else if (majors.length > 14) {
-      majors = majors
-        .toSorted((a, b) => b.mass_me - a.mass_me)
-        .slice(0, 14)
-        .toSorted((a, b) => a.semi_major_axis_au - b.semi_major_axis_au);
-    }
+    const bodies = tel.chart_bodies || [];
+    let majors = lineupBodies(bodies, 14);
+    if (!majors.length) majors = lineupBodies(bodies, 12, 0.02);
     const items = majors.map((b) => {
       const re = Math.max(0.35, b.radius_re || 0.7);
       const rBase =
@@ -2563,35 +2432,12 @@ function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
       const rPx = Math.max(9, Math.min(46, rBase * 2.3));
       const hasRings =
         ((b.has_rings || 0) > 0.22 && rPx >= 18) || ((b.synestia_strength || 0) > 0.12 && rPx >= 14);
-      const span = hasRings ? rPx * 1.95 : rPx;
-      const trueX = toX(b.semi_major_axis_au);
-      return {
-        body: b,
-        r: rPx,
-        span,
-        trueX,
-        x: Math.max(padL + span, Math.min(W - padR - span, trueX)),
-        y: cy,
-      };
+      return { body: b, r: rPx, span: hasRings ? rPx * 1.95 : rPx,
+        trueX: toX(b.semi_major_axis_au), y: cy };
     });
-    // 2-pass monotonic overlap sweep for poster
-    for (let i = 1; i < items.length; i++) {
-      const minX = items[i - 1].x + items[i - 1].span + items[i].span + 16;
-      if (items[i].x < minX) items[i].x = minX;
-    }
-    if (items.length > 0) {
-      const last = items[items.length - 1];
-      const maxLast = W - padR - last.span;
-      if (last.x > maxLast) {
-        last.x = maxLast;
-        for (let i = items.length - 2; i >= 0; i--) {
-          const maxX = items[i + 1].x - items[i + 1].span - items[i].span - 16;
-          if (items[i].x > maxX) items[i].x = Math.max(padL + items[i].span, maxX);
-        }
-      }
-    }
+    packLineup(items, padL, plotW, 16);
 
-    // 3-tier staggered caption lanes so dense TRAPPIST-1 / compact chains NEVER collide on the PNG!
+    // Stagger the labels below crowded planets.
     const tierY = [328, 366, 404];
     const tierRight = [-Infinity, -Infinity, -Infinity];
     for (const item of items) {
@@ -2886,7 +2732,7 @@ function setupControlPanel(onOpenStateChange) {
     requestAnimationFrame(() => scheduleHide());
   });
 
-  // Global wake listeners (2px pointermove jitter guard prevents phantom wakeups!)
+  // Ignore small pointer movements so the controls stay hidden.
   let lastWakeX = -999;
   let lastWakeY = -999;
   window.addEventListener(
@@ -2974,7 +2820,6 @@ function setupInfoButtons(panelCtrl) {
     const bodyEl = document.getElementById('controls-body');
     let left;
     let top;
-    // On desktop, float cleanly to the right of the panel so neighboring sliders remain unobstructed!
     if (window.innerWidth >= 680 && bodyEl) {
       const pr = bodyEl.getBoundingClientRect();
       if (pr.right + 10 + pw <= window.innerWidth - 8) {
@@ -3887,38 +3732,13 @@ async function boot() {
 
     const starArchSelect = document.getElementById('star-arch-select');
     const starMassLabel = document.getElementById('star-mass-label');
-    const starMassSlider = document.getElementById('star-mass-slider');
-    const starMassReadout = document.getElementById('star-mass-readout');
-    const compMassRow = document.getElementById('comp-mass-row');
-    const compMassSlider = document.getElementById('comp-mass-slider');
-    const compMassReadout = document.getElementById('comp-mass-readout');
-    const binarySepRow = document.getElementById('binary-sep-row');
     const binarySepLabel = document.getElementById('binary-sep-label');
-    const binarySepSlider = document.getElementById('binary-sep-slider');
-    const binarySepReadout = document.getElementById('binary-sep-readout');
-    const binaryEccRow = document.getElementById('binary-ecc-row');
-    const binaryEccSlider = document.getElementById('binary-ecc-slider');
-    const binaryEccReadout = document.getElementById('binary-ecc-readout');
-    const outerMassRow = document.getElementById('outer-mass-row');
-    const outerMassSlider = document.getElementById('outer-mass-slider');
-    const outerMassReadout = document.getElementById('outer-mass-readout');
-    const outerSepRow = document.getElementById('outer-sep-row');
-    const outerSepSlider = document.getElementById('outer-sep-slider');
-    const outerSepReadout = document.getElementById('outer-sep-readout');
-    const diskMassSlider = document.getElementById('disk-mass-slider');
-    const diskMassReadout = document.getElementById('disk-mass-readout');
-    const metallicitySlider = document.getElementById('metallicity-slider');
-    const metallicityReadout = document.getElementById('metallicity-readout');
-    const lifetimeSlider = document.getElementById('lifetime-slider');
-    const lifetimeReadout = document.getElementById('lifetime-readout');
-    const migrationSlider = document.getElementById('migration-slider');
     const formationModel = document.getElementById('formation-model');
     const lateOrbits = document.getElementById('late-orbits');
     const formationStudy = document.getElementById('formation-study');
     const syncStudy = () => {
       formationStudy.href = formationModel.selectedOptions[0]?.parentElement.dataset.study || '/frontiers';
     };
-    const migrationReadout = document.getElementById('migration-readout');
     const particlesSlider = document.getElementById('particles-slider');
     const particlesReadout = document.getElementById('particles-readout');
 
@@ -4027,87 +3847,55 @@ async function boot() {
       if (slider) slider.setAttribute('aria-valuetext', text);
     };
 
+    const sliders = Object.entries(parameters).filter(([, p]) => p.id).map(([key, p]) => ({
+      ...p, key,
+      slider: document.getElementById(p.id + '-slider'),
+      readout: document.getElementById(p.id + '-readout'),
+    }));
+    const control = key => sliders.find(p => p.key === key);
+    const showValue = ({ key, slider, readout, unit = '' }, value) => {
+      const wide = key === 'sep' && starArchSelect.value === 'wide-binary';
+      const text = value.toFixed(wide || key === 'lt' ? 1 : 2);
+      slider.value = text;
+      setSliderText(slider, readout, text + unit);
+    };
+
     const syncOuterOrbit = (inner, outer) => {
-      const min = Math.max(16, 28 * inner);
-      outerSepSlider.min = min.toFixed(2);
-      outerSepSlider.value = Math.max(min, outer).toFixed(2);
-      setSliderText(outerSepSlider, outerSepReadout, `${Number(outerSepSlider.value).toFixed(2)} AU`);
+      const orbit = control('osep');
+      orbit.slider.min = Math.max(16, 28 * inner).toFixed(2);
+      orbit.slider.value = outer;
+      showValue(orbit, orbit.slider.valueAsNumber);
     };
 
-    const syncMultiStarControls = (cfg) => {
-      const arch = cfg.star_architecture || 'single';
-      const isMulti = arch !== 'single';
-      const isWide = arch === 'wide-binary';
-      const isTrinary = arch === 'trinary';
-      if (starArchSelect) starArchSelect.value = arch;
-      if (starMassLabel) starMassLabel.textContent = isMulti ? 'Star A Mass' : 'Star Mass';
-      if (compMassRow) compMassRow.hidden = !isMulti;
-      if (binarySepRow) binarySepRow.hidden = !isMulti;
-      if (binaryEccRow) binaryEccRow.hidden = !isMulti;
-      if (outerMassRow) outerMassRow.hidden = !isTrinary;
-      if (outerSepRow) outerSepRow.hidden = !isTrinary;
-
-      if (isMulti && compMassSlider) {
-        const mb = cfg.companion_mass_solar || 0.45;
-        compMassSlider.value = mb.toFixed(2);
-        setSliderText(compMassSlider, compMassReadout, `${mb.toFixed(2)} M☉`);
+    const syncMultiStarControls = cfg => {
+      const arch = cfg.star_architecture;
+      const stars = starCount(arch);
+      const wide = arch === 'wide-binary';
+      starArchSelect.value = arch;
+      starMassLabel.textContent = stars > 1 ? 'Star A Mass' : 'Star Mass';
+      binarySepLabel.textContent = wide ? 'Star B Orbit' : 'Binary Sep';
+      Object.assign(control('sep').slider, wide
+        ? { min: '10', max: '36', step: '0.5' }
+        : { min: '0.15', max: '0.65', step: '0.01' });
+      control('be').slider.max = wide ? '0.40' : stars === 3 ? '0.35' : '0.38';
+      for (const p of sliders) {
+        if (!p.stars) continue;
+        document.getElementById(p.id + '-row').hidden = stars < p.stars;
+        if (stars >= p.stars) showValue(p, cfg[p.field]);
       }
-      if (isMulti && binarySepSlider) {
-        if (isWide) {
-          binarySepSlider.min = '10.0';
-          binarySepSlider.max = '36.0';
-          binarySepSlider.step = '0.5';
-          if (binarySepLabel) binarySepLabel.textContent = 'Star B Orbit';
-          const sep = cfg.binary_sep_au || 24.0;
-          binarySepSlider.value = sep.toFixed(1);
-          setSliderText(binarySepSlider, binarySepReadout, `${sep.toFixed(1)} AU`);
-        } else {
-          binarySepSlider.min = '0.15';
-          binarySepSlider.max = '0.65';
-          binarySepSlider.step = '0.01';
-          if (binarySepLabel) binarySepLabel.textContent = 'Binary Sep';
-          const sep = cfg.binary_sep_au || 0.36;
-          binarySepSlider.value = sep.toFixed(2);
-          setSliderText(binarySepSlider, binarySepReadout, `${sep.toFixed(2)} AU`);
-        }
-      }
-      if (isMulti && binaryEccSlider) {
-        const ecc = cfg.binary_ecc ?? 0.1;
-        binaryEccSlider.max = isWide ? '0.40' : isTrinary ? '0.35' : '0.38';
-        binaryEccSlider.value = ecc.toFixed(2);
-        setSliderText(binaryEccSlider, binaryEccReadout, ecc.toFixed(2));
-      }
-      if (isTrinary && outerMassSlider) {
-        const mc = cfg.outer_star_mass_solar || 0.62;
-        outerMassSlider.value = mc.toFixed(2);
-        setSliderText(outerMassSlider, outerMassReadout, `${mc.toFixed(2)} M☉`);
-      }
-      if (isTrinary && outerSepSlider) {
-        syncOuterOrbit(cfg.binary_sep_au, cfg.outer_star_sep_au);
-      }
+      if (stars === 3) syncOuterOrbit(cfg.binary_sep_au, cfg.outer_star_sep_au);
     };
 
-    const syncConfigSliders = (cfgJson) => {
-      try {
-        const cfg = JSON.parse(cfgJson);
-        syncMultiStarControls(cfg);
-        formationModel.value = cfg.profile;
-        syncStudy();
-        lateOrbits.value = cfg.fine_orbits ? 'fine' : 'normal';
-        starMassSlider.value = cfg.star_mass_solar.toFixed(2);
-        setSliderText(starMassSlider, starMassReadout, `${cfg.star_mass_solar.toFixed(2)} M☉`);
-        diskMassSlider.value = cfg.disk_mass_mmsn.toFixed(2);
-        setSliderText(diskMassSlider, diskMassReadout, `${cfg.disk_mass_mmsn.toFixed(2)}×`);
-        metallicitySlider.value = cfg.metallicity.toFixed(2);
-        setSliderText(metallicitySlider, metallicityReadout, `${cfg.metallicity.toFixed(2)} Z☉`);
-        lifetimeSlider.value = cfg.disk_lifetime_myr.toFixed(1);
-        setSliderText(lifetimeSlider, lifetimeReadout, `${cfg.disk_lifetime_myr.toFixed(1)} Myr`);
-        migrationSlider.value = cfg.migration_strength.toFixed(2);
-        setSliderText(migrationSlider, migrationReadout, `${cfg.migration_strength.toFixed(2)}×`);
-        setPhysicsDirty(false);
-      } catch {
-        // ignore parse error
+    const syncConfigSliders = cfgJson => {
+      const cfg = JSON.parse(cfgJson);
+      syncMultiStarControls(cfg);
+      formationModel.value = cfg.profile;
+      syncStudy();
+      lateOrbits.value = cfg.fine_orbits ? 'fine' : 'normal';
+      for (const p of sliders) {
+        if (!p.stars) showValue(p, cfg[p.field]);
       }
+      setPhysicsDirty(false);
     };
 
     const syncPlayPauseUi = () => {
@@ -4115,15 +3903,10 @@ async function boot() {
       const paused = app.is_paused();
       const icon = paused ? '▶' : '⏸';
       const label = paused ? 'Resume simulation' : 'Pause simulation';
-      playPauseBtn.textContent = icon;
-      playPauseBtn.setAttribute('aria-pressed', String(paused));
-      playPauseBtn.setAttribute('aria-label', label);
-      analysisPlay.textContent = icon;
-      analysisPlay.setAttribute('aria-label', label);
-      if (clockPlayBtn) {
-        clockPlayBtn.textContent = icon;
-        clockPlayBtn.setAttribute('aria-pressed', String(paused));
-        clockPlayBtn.setAttribute('aria-label', label);
+      for (const button of [playPauseBtn, analysisPlay, clockPlayBtn]) {
+        button.textContent = icon;
+        button.setAttribute('aria-label', label);
+        if (button !== analysisPlay) button.setAttribute('aria-pressed', String(paused));
       }
     };
 
@@ -4146,78 +3929,28 @@ async function boot() {
     captureScenarioBase(initCfgJson);
     syncConfigSliders(initCfgJson);
 
-    // Apply shareable URL seed/scenario + optional physics query parameters (?scenario=grand-tack&seed=20260606&m=0.80&d=1.40&z=1.50&lt=6.0&mig=1.20)
+    const initialView = scenario =>
+      ['compact-super-earths', 'trappist-resonant'].includes(scenario) ? 'inner' : 'oblique';
+
+    // Apply the seed before overrides so sharing can omit unchanged defaults.
     try {
       const params = new URLSearchParams(window.location.search);
       const qScenario = params.get('scenario');
       const qSeed = params.get('seed');
-      const parseNum = (k) => {
-        const raw = params.get(k);
-        if (raw === null || raw === '') return null;
-        const v = Number(raw);
-        return Number.isFinite(v) ? v : null;
-      };
-      const qArch = params.get('arch');
-      const qM = parseNum('m');
-      const qMb = parseNum('mb');
-      const qSep = parseNum('sep');
-      const qBe = parseNum('be');
-      const qMc = parseNum('mc');
-      const qOsep = parseNum('osep');
-      const qD = parseNum('d');
-      const qZ = parseNum('z');
-      const qLt = parseNum('lt');
-      const qMig = parseNum('mig');
-      const model = params.get('model');
-      const hasModel = [...formationModel.options].some(option => option.value === model);
-      const qAlpha = parseNum('alpha');
-      const fineOrbits = params.get('fine') === '1';
-      const hasCustomPhysics =
-        hasModel || fineOrbits ||
-        qArch !== null ||
-        qM !== null ||
-        qMb !== null ||
-        qSep !== null ||
-        qBe !== null ||
-        qMc !== null ||
-        qOsep !== null ||
-        qD !== null ||
-        qZ !== null ||
-        qLt !== null ||
-        qAlpha !== null ||
-        qMig !== null;
-
-      if (qScenario || qSeed || hasCustomPhysics) {
+      const changes = linkSettings(params, [...formationModel.options]);
+      if (qScenario || qSeed || changes.length) {
         const targetSc = qScenario || scenarioSelect.value;
         let cfgJson = app.load_scenario_with_seed(targetSc, qSeed || '');
-        if (qScenario && [...scenarioSelect.options].some((o) => o.value === qScenario)) {
-          scenarioSelect.value = qScenario;
-        }
+        scenarioSelect.value = targetSc;
         captureScenarioBase(cfgJson);
-        if (hasCustomPhysics) {
-          if (qArch !== null) app.set_star_architecture(qArch);
-          if (qM !== null) app.set_star_mass(qM);
-          if (qMb !== null) app.set_companion_mass(qMb);
-          if (qSep !== null) app.set_binary_sep(qSep);
-          if (qBe !== null) app.set_binary_ecc(qBe);
-          if (qMc !== null) app.set_outer_star_mass(qMc);
-          if (qOsep !== null) app.set_outer_star_sep(qOsep);
-          if (qD !== null) app.set_disk_mass(qD);
-          if (qZ !== null) app.set_metallicity(qZ);
-          if (qLt !== null) app.set_disk_lifetime(qLt);
-          if (hasModel) app.set_formation_model(model);
-          if (fineOrbits) app.set_fine_orbits(true);
-          if (qMig !== null) app.set_migration_strength(qMig);
-          if (qAlpha !== null) app.set_viscosity(qAlpha);
+        if (changes.length) {
+          for (const [method, value] of changes) app[method](value);
           cfgJson = app.apply_config_keep_seed();
         }
         syncConfigSliders(cfgJson);
-        viewSelect.value =
-          targetSc === 'compact-super-earths' || targetSc === 'trappist-resonant'
-            ? 'inner'
-            : 'oblique';
+        viewSelect.value = initialView(targetSc);
         syncAutopilotUi();
-        const age = parseNum('age');
+        const age = Number(params.get('age'));
         if (qSeed && age > 0 && age <= 100) app.pause_at(age);
         markTelemetryDirty();
       }
@@ -4230,7 +3963,6 @@ async function boot() {
     particlesSlider.value = String(liveCount);
     setSliderText(particlesSlider, particlesReadout, `${Math.round(liveCount / 1000)}k`);
 
-    // Sync initial speed sliders (drawer + top-right clock pill) & Rust engine to 0.30x default!
     const syncClockSpeedTrack = (rawVal) => {
       if (!clockSpeedSlider) return;
       clockSpeedSlider.style.setProperty('--attr-min', clockSpeedSlider.min || '0');
@@ -4283,7 +4015,7 @@ async function boot() {
         // in subsequent links until another preset establishes a fresh baseline.
         scenarioBaseCfg = {};
         syncConfigSliders(config);
-        viewSelect.value = ['compact-super-earths', 'trappist-resonant'].includes(scenario) ? 'inner' : 'oblique';
+        viewSelect.value = initialView(scenario);
         syncAutopilotUi();
       },
     }, signal);
@@ -4301,11 +4033,7 @@ async function boot() {
         lab.reset();
         captureScenarioBase(cfgJson);
         syncConfigSliders(cfgJson);
-        viewSelect.value =
-          scenarioSelect.value === 'compact-super-earths' ||
-          scenarioSelect.value === 'trappist-resonant'
-            ? 'inner'
-            : 'oblique';
+        viewSelect.value = initialView(scenarioSelect.value);
         syncAutopilotUi();
         panelCtrl.collapse();
         markTelemetryDirty();
@@ -4404,11 +4132,7 @@ async function boot() {
     const resetScenarioView = () => {
       restoreFollowSpeed();
       app.reset_view();
-      viewSelect.value =
-        scenarioSelect.value === 'compact-super-earths' ||
-        scenarioSelect.value === 'trappist-resonant'
-          ? 'inner'
-          : 'oblique';
+      viewSelect.value = initialView(scenarioSelect.value);
       syncAutopilotUi();
       markTelemetryDirty();
       toast(`View reset: ${VIEW_LABELS[viewSelect.value] || viewSelect.value}`);
@@ -4417,80 +4141,22 @@ async function boot() {
     viewSelect.addEventListener('change', () => applyViewPreset(viewSelect.value));
 
     // Nebula & Star sliders + Multi-Star Architecture controls
-    starArchSelect?.addEventListener('change', () => {
-      const cfgJson = app.set_star_architecture(starArchSelect.value);
-      try {
-        syncMultiStarControls(JSON.parse(cfgJson));
-      } catch {
-        // ignore parse error
-      }
+    starArchSelect.addEventListener('change', () => {
+      syncMultiStarControls(JSON.parse(app.set_star_architecture(starArchSelect.value)));
       setPhysicsDirty(true);
     });
 
-    starMassSlider.addEventListener('input', () => {
-      const v = parseFloat(starMassSlider.value);
-      app.set_star_mass(v);
-      setSliderText(starMassSlider, starMassReadout, `${v.toFixed(2)} M☉`);
-      setPhysicsDirty(true);
-    });
-
-    compMassSlider?.addEventListener('input', () => {
-      const v = parseFloat(compMassSlider.value);
-      app.set_companion_mass(v);
-      setSliderText(compMassSlider, compMassReadout, `${v.toFixed(2)} M☉`);
-      setPhysicsDirty(true);
-    });
-
-    binarySepSlider?.addEventListener('input', () => {
-      const v = parseFloat(binarySepSlider.value);
-      app.set_binary_sep(v);
-      if (starArchSelect.value === 'trinary') syncOuterOrbit(v, Number(outerSepSlider.value));
-      const isWide = starArchSelect?.value === 'wide-binary';
-      setSliderText(binarySepSlider, binarySepReadout, `${v.toFixed(isWide ? 1 : 2)} AU`);
-      setPhysicsDirty(true);
-    });
-
-    binaryEccSlider?.addEventListener('input', () => {
-      const v = parseFloat(binaryEccSlider.value);
-      app.set_binary_ecc(v);
-      setSliderText(binaryEccSlider, binaryEccReadout, v.toFixed(2));
-      setPhysicsDirty(true);
-    });
-
-    outerMassSlider?.addEventListener('input', () => {
-      const v = parseFloat(outerMassSlider.value);
-      app.set_outer_star_mass(v);
-      setSliderText(outerMassSlider, outerMassReadout, `${v.toFixed(2)} M☉`);
-      setPhysicsDirty(true);
-    });
-
-    outerSepSlider?.addEventListener('input', () => {
-      const v = parseFloat(outerSepSlider.value);
-      app.set_outer_star_sep(v);
-      setSliderText(outerSepSlider, outerSepReadout, `${v.toFixed(2)} AU`);
-      setPhysicsDirty(true);
-    });
-
-    diskMassSlider.addEventListener('input', () => {
-      const v = parseFloat(diskMassSlider.value);
-      app.set_disk_mass(v);
-      setSliderText(diskMassSlider, diskMassReadout, `${v.toFixed(2)}×`);
-      setPhysicsDirty(true);
-    });
-
-    metallicitySlider.addEventListener('input', () => {
-      const v = parseFloat(metallicitySlider.value);
-      app.set_metallicity(v);
-      setSliderText(metallicitySlider, metallicityReadout, `${v.toFixed(2)} Z☉`);
-      setPhysicsDirty(true);
-    });
-
-    lifetimeSlider.addEventListener('input', () => {
-      const v = parseFloat(lifetimeSlider.value);
-      app.set_disk_lifetime(v);
-      setPhysicsDirty(true);
-      setSliderText(lifetimeSlider, lifetimeReadout, `${v.toFixed(1)} Myr`);
-    });
+    for (const p of sliders) {
+      p.slider.addEventListener('input', () => {
+        const value = p.slider.valueAsNumber;
+        app[p.set](value);
+        if (p.key === 'sep' && starArchSelect.value === 'trinary') {
+          syncOuterOrbit(value, control('osep').slider.valueAsNumber);
+        }
+        showValue(p, value);
+        setPhysicsDirty(true);
+      }, { signal });
+    }
 
     lateOrbits.addEventListener('change', () => {
       app.set_fine_orbits(lateOrbits.value === 'fine');
@@ -4501,13 +4167,6 @@ async function boot() {
       app.set_formation_model(formationModel.value);
       syncStudy();
       setPhysicsDirty(true);
-    });
-
-    migrationSlider.addEventListener('input', () => {
-      const v = parseFloat(migrationSlider.value);
-      app.set_migration_strength(v);
-      setPhysicsDirty(true);
-      setSliderText(migrationSlider, migrationReadout, `${v.toFixed(2)}×`);
     });
 
     particlesSlider.addEventListener('input', () => {
@@ -4615,7 +4274,7 @@ async function boot() {
       toast(solarRefOn ? 'Solar System reference shown' : 'Solar System reference hidden');
     });
 
-    // Interactive Cosmic Sandbox Events (auto-unpause, camera pull-out, live encounter pill!)
+    // Encounters
     let activeRogueId = 0;
     encounterFollowBtn?.addEventListener('click', () => {
       if (activeRogueId > 0) {
@@ -4692,44 +4351,10 @@ async function boot() {
     shareSeedBtn?.addEventListener('click', async () => {
       if (halted || !app) return;
       const u = new URL(window.location.href);
-      for (const k of ['age', 'model', 'fine', 'arch', 'm', 'mb', 'sep', 'be', 'mc', 'osep', 'd', 'z', 'lt', 'mig', 'alpha']) {
-        u.searchParams.delete(k);
-      }
       u.searchParams.set('scenario', scenarioSelect.value);
       u.searchParams.set('seed', app.current_seed());
-      try {
-        const cur = JSON.parse(app.config_json());
-        const base = scenarioBaseCfg || cur;
-        if (cur.profile !== 'standard') u.searchParams.set('model', cur.profile);
-        if (cur.fine_orbits) u.searchParams.set('fine', '1');
-        // Preserve exact values, including companion masses derived from a primary.
-        // Rounding to the slider readout can change a replay of the same seed.
-        const params = {
-          arch: 'star_architecture',
-          m: 'star_mass_solar',
-          d: 'disk_mass_mmsn',
-          z: 'metallicity',
-          lt: 'disk_lifetime_myr',
-          mig: 'migration_strength',
-          alpha: 'alpha_visc',
-        };
-        if (cur.star_architecture !== 'single') {
-          params.mb = 'companion_mass_solar';
-          params.sep = 'binary_sep_au';
-          params.be = 'binary_ecc';
-        }
-        if (cur.star_architecture === 'trinary') {
-          params.mc = 'outer_star_mass_solar';
-          params.osep = 'outer_star_sep_au';
-        }
-        for (const [key, field] of Object.entries(params)) {
-          if (cur.scenario === 'discovery' || cur[field] !== base[field]) {
-            u.searchParams.set(key, String(cur[field]));
-          }
-        }
-      } catch {
-        // fallback to scenario + seed only
-      }
+      const current = JSON.parse(app.config_json());
+      shareSettings(u.searchParams, current, scenarioBaseCfg || current);
       const ok = await copyTextSafe(u.toString());
       toast(ok ? `Seed link copied (${app.current_seed()})` : 'Copy failed — check permissions');
     });
@@ -4919,7 +4544,7 @@ async function boot() {
 
         if (isTextControl || shortcutsPopover?.matches(':popover-open') || infoCtrl.isOpen()) return;
 
-        // Never hijack Space when a button, summary, or link is focused!
+        // Keep native Space handling for focused controls.
         if (e.code === 'Space') {
           if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') return;
           e.preventDefault();
@@ -4933,39 +4558,12 @@ async function boot() {
         // Global camera arrow & +/- navigation whenever no interactive list/lineup is focused
         const isLineupFocused = activeEl?.id === 'lineup-canvas';
         if (!isLineupFocused && !panelCtrl.isOpen()) {
-          if (e.key === 'ArrowLeft') {
+          const direction = CAMERA_ARROWS[e.key];
+          const zoom = CAMERA_ZOOM[e.key];
+          if (direction || zoom) {
             e.preventDefault();
-            app.orbit_camera(-28, 0);
-            syncAutopilotUi();
-            return;
-          }
-          if (e.key === 'ArrowRight') {
-            e.preventDefault();
-            app.orbit_camera(28, 0);
-            syncAutopilotUi();
-            return;
-          }
-          if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            app.orbit_camera(0, -22);
-            syncAutopilotUi();
-            return;
-          }
-          if (e.key === 'ArrowDown') {
-            e.preventDefault();
-            app.orbit_camera(0, 22);
-            syncAutopilotUi();
-            return;
-          }
-          if (e.key === '+' || e.key === '=') {
-            e.preventDefault();
-            app.zoom_camera(-140);
-            syncAutopilotUi();
-            return;
-          }
-          if (e.key === '-' || e.key === '_') {
-            e.preventDefault();
-            app.zoom_camera(140);
+            if (direction) app.orbit_camera(...direction);
+            else app.zoom_camera(zoom);
             syncAutopilotUi();
             return;
           }
@@ -5026,7 +4624,6 @@ async function boot() {
       { signal },
     );
 
-    // Telemetry updater — runs ONLY when at least one HUD consumer is visible!
     const pulseDot = document.getElementById('pulse-dot');
     const pulseEpoch = document.getElementById('pulse-epoch');
     const pulseAge = document.getElementById('pulse-age');

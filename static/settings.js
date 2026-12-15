@@ -1,0 +1,45 @@
+// Share the same parameter names across seed links, the draft and the controls.
+// Order matters. The inner binary sets the minimum separation of the outer star.
+export const parameters = {
+  m:    { field: 'star_mass_solar', id: 'star-mass', unit: ' M☉', set: 'set_star_mass' },
+  mb:   { field: 'companion_mass_solar', id: 'comp-mass', unit: ' M☉', set: 'set_companion_mass', stars: 2 },
+  sep:  { field: 'binary_sep_au', id: 'binary-sep', unit: ' AU', set: 'set_binary_sep', stars: 2 },
+  be:   { field: 'binary_ecc', id: 'binary-ecc', set: 'set_binary_ecc', stars: 2 },
+  mc:   { field: 'outer_star_mass_solar', id: 'outer-mass', unit: ' M☉', set: 'set_outer_star_mass', stars: 3 },
+  osep: { field: 'outer_star_sep_au', id: 'outer-sep', unit: ' AU', set: 'set_outer_star_sep', stars: 3 },
+  d:    { field: 'disk_mass_mmsn', id: 'disk-mass', unit: '×', set: 'set_disk_mass' },
+  z:    { field: 'metallicity', id: 'metallicity', unit: ' Z☉', set: 'set_metallicity' },
+  lt:   { field: 'disk_lifetime_myr', id: 'lifetime', unit: ' Myr', set: 'set_disk_lifetime' },
+  mig:  { field: 'migration_strength', id: 'migration', unit: '×', set: 'set_migration_strength' },
+  alpha: { field: 'alpha_visc', set: 'set_viscosity' },
+};
+
+export function starCount(arch) {
+  return arch === 'single' ? 1 : arch === 'trinary' ? 3 : 2;
+}
+
+export function linkSettings(params, models) {
+  const changes = [];
+  if (params.has('arch')) changes.push(['set_star_architecture', params.get('arch')]);
+  for (const [key, { set }] of Object.entries(parameters)) {
+    const value = params.get(key);
+    if (value && Number.isFinite(Number(value))) changes.push([set, Number(value)]);
+  }
+  const model = params.get('model');
+  if (models.some(option => option.value === model)) changes.push(['set_formation_model', model]);
+  if (params.get('fine') === '1') changes.push(['set_fine_orbits', true]);
+  return changes;
+}
+
+// Keep full precision even when the slider rounds the value for display.
+export function shareSettings(params, current, base) {
+  for (const key of ['age', 'model', 'fine', 'arch', ...Object.keys(parameters)]) params.delete(key);
+  if (current.profile !== 'standard') params.set('model', current.profile);
+  if (current.fine_orbits) params.set('fine', '1');
+  const stars = starCount(current.star_architecture);
+  const include = field => current.scenario === 'discovery' || current[field] !== base[field];
+  if (include('star_architecture')) params.set('arch', current.star_architecture);
+  for (const [key, { field, stars: min = 1 }] of Object.entries(parameters)) {
+    if (stars >= min && include(field)) params.set(key, current[field]);
+  }
+}

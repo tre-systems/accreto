@@ -1,19 +1,10 @@
-import { createHash } from 'node:crypto';
+import { table, checkFingerprint } from './study-data.mjs';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { observing, referencePeriods } from '../static/analysis.js';
 
 const read = name => readFileSync('static/' + name, 'utf8');
-function table(name) {
-  const [header, ...lines] = read('data/' + name + '.csv').trim().split('\n');
-  const keys = header.split(',');
-  return lines.map(line => {
-    const fields = line.split(',');
-    assert.equal(fields.length, keys.length);
-    return Object.fromEntries(fields.map((v, i) => [keys[i], v && Number.isFinite(+v) ? +v : v]));
-  });
-}
 
 const systems = table('frontiers');
 const planets = Map.groupBy(table('frontiers-bodies'), b => b.row);
@@ -106,19 +97,14 @@ test('all fingerprints, body counts and interior fractions reproduce', () => {
     const components = inventory.get(s.row) || [];
     const hasInventory = ['holdout', 'compare'].includes(s.phase);
     assert.equal(components.length, hasInventory ? bodies.length : 0);
-    const data = [s.actual, s.years, s.gas, s.hz_in, s.hz_out, s.impacts];
     for (const [j, b] of bodies.entries()) {
-      data.push(b.id, b.mass_me, b.radius_re, b.axis_au, b.eccentricity, b.water_pct, b.gas_pct, b.hz, b.whole_hz);
       if (!hasInventory) continue;
       const c = components[j];
       assert.equal(c.id, b.id);
       near(100, c.iron_pct + c.silicate_pct + b.water_pct + b.gas_pct, 1e-6);
       assert.ok(c.xuv_me >= 0 && c.temperature_k > 0);
     }
-    assert.ok(data.every(Number.isFinite));
-    const bytes = Buffer.alloc(data.length * 8);
-    data.forEach((v, j) => bytes.writeDoubleLE(v, j * 8));
-    assert.equal(createHash('sha256').update(bytes).digest('hex'), s.sha256);
+    checkFingerprint(s, bodies);
     assert.equal(bodies.filter(b => b.mass_me >= .12).length, s.n);
     assert.equal(bodies.filter(wide).length, s.wide);
     const close = bodies.filter(p => p.radius_re >= 1 && p.radius_re <= 4.5 &&

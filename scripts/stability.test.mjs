@@ -1,3 +1,4 @@
+import { table } from './study-data.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -6,16 +7,6 @@ const read = name => readFileSync('static/' + name, 'utf8');
 const records = JSON.parse(read('data/stability-states.json'));
 const key = s => s.seed + '/' + s.profile;
 const states = new Map(records.map(r => [key(r.cutoff), r.cutoff]));
-
-function table(name) {
-  const [head, ...lines] = read('data/' + name + '.csv').trim().split('\n');
-  const keys = head.split(',');
-  return lines.map(line => {
-    const fields = line.split(',');
-    assert.equal(fields.length, keys.length);
-    return Object.fromEntries(fields.map((v, i) => [keys[i], v && Number.isFinite(+v) ? +v : v]));
-  });
-}
 
 function period(state, p) {
   const mass = state.star_solar + state.earth_solar * p.mass_me;

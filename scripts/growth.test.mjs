@@ -1,19 +1,10 @@
-import { createHash } from 'node:crypto';
+import { table, checkFingerprint } from './study-data.mjs';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { closestSpacing } from '../static/analysis.js';
 
 const read = file => readFileSync('static/' + file, 'utf8');
-function table(name) {
-  const [head, ...rows] = read('data/' + name + '.csv').trim().split('\n');
-  const keys = head.split(',');
-  return rows.map(row => {
-    const fields = row.split(',');
-    assert.equal(fields.length, keys.length);
-    return Object.fromEntries(fields.map((v, i) => [keys[i], v && Number.isFinite(+v) ? +v : v]));
-  });
-}
 const systems = table('growth');
 const bodies = Map.groupBy(table('growth-bodies'), b => b.row);
 const planets = s => bodies.get(s.row) || [];
@@ -34,15 +25,7 @@ test('each formation snapshot agrees with the published bodies and Analysis spac
   for (const [i, s] of systems.entries()) {
     assert.equal(s.row, i + 1);
     const list = planets(s);
-    const values = [s.actual, s.years, s.gas, s.hz_in, s.hz_out, s.impacts];
-    for (const b of list) {
-      values.push(b.id, b.mass_me, b.radius_re, b.axis_au, b.eccentricity,
-        b.water_pct, b.gas_pct, b.hz, b.whole_hz);
-    }
-    assert.ok(values.every(Number.isFinite));
-    const bytes = Buffer.alloc(values.length * 8);
-    values.forEach((n, i) => bytes.writeDoubleLE(n, i * 8));
-    assert.equal(createHash('sha256').update(bytes).digest('hex'), s.sha256);
+    checkFingerprint(s, list);
     const period = b => 365.25 * Math.sqrt(b.axis_au ** 3 / (s.star + 3.0034896e-6 * b.mass_me));
     const close = list.filter(b => period(b) < 50 && b.radius_re >= 1 && b.radius_re <= 4.5);
     assert.equal(close.length, s.close);

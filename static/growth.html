@@ -10,14 +10,6 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/article.css" />
     <style>
-      header.hero { padding-block:clamp(44px,6vw,72px) 34px }
-      header.hero h1, header.hero .lede { text-wrap:balance }
-      section[id] { scroll-margin-top:36px }
-      .fine, figcaption { color:var(--ink-dim); font-size:.9rem }
-      table.audit-table { font-variant-numeric:tabular-nums }
-      .audit-table td:not(:first-child) { white-space:nowrap }
-      details { margin:1.2rem 0; border-left:2px solid var(--border); padding-left:1rem; font-size:.94rem }
-      summary { color:var(--cyan); cursor:pointer }
       #tracks { margin:1.5rem 0; font-size:.88rem; font-variant-numeric:tabular-nums }
       #tracks[hidden] { display:none }
       .track-row, .track-scale { display:grid; grid-template-columns:7em 1fr 5.5em; gap:.75em; align-items:center; min-height:2.5em }
@@ -33,12 +25,11 @@
       #track-label { color:var(--cyan); text-align:right }
       @media (max-width:540px) {
         #tracks { font-size:.75rem }
-        table.audit-table td, table.audit-table th { padding:9px 8px }
       }
     </style>
     <script type="module" src="/growth.js"></script>
   </head>
-  <body>
+  <body class="study">
     <nav class="top">
       <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
       <span class="spacer"></span>
@@ -48,39 +39,33 @@
     <header class="hero">
       <p class="eyebrow">Formation experiments · 15 December 2026</p>
       <h1>Which planets last?</h1>
-      <p class="lede">Accreto rarely builds tight groups of small planets or giants far from their stars. Do they fail to form, or do they disappear?</p>
+      <p class="lede">Compact groups and distant giants are rare in Standard. Do they fail to form, or do they disappear?</p>
       <nav class="toc" aria-label="Study sections">
         <a href="#compact">Compact planets</a><a href="#wide">Distant giants</a>
-        <a href="/frontiers">Population study ↗</a><a href="/stability">Orbit tests ↗</a>
         <a href="#time">Stability</a><a href="#data">Data &amp; methods</a>
       </nav>
     </header>
     <main>
       <section>
-        <h2>What the experiments show</h2>
-        <p><strong>Small planets reach tight orbits when they migrate faster.</strong>
-          Seven of 48 new disks form close pairs under the unbraked migration model.
-          One of the 48 hosts an Earth-like candidate at that age. Standard produces
-          no pairs and 13 such hosts.</p>
-        <p><strong>A pressure ring helps giants grow farther out.</strong> Among the same
-          336 F, G and K type stars (FGK), 20 host a distant giant with a ring, up from
-          five with a smooth background disk. Four of the five standard giants are
-          beyond 8 AU at a model age of 55.5 million years (Myr).</p>
-        <p><strong>The clock matters.</strong> Even that long run covers fewer than
-          3,000 years of orbital motion in our 18 comparison systems. Planets still collide.
-          We keep Standard as the default and make the experiments available under
-          <strong>Model</strong> in Nebula &amp; Star.</p>
-        <p>Each replay runs the same WebAssembly as the headless study. It plays at
-          10× and pauses at the requested snapshot. A long replay can take several
-          minutes. Switch to the orrery to see the same bodies in 3D.</p>
+        <h2>Two ways to change where planets grow</h2>
+        <p>Faster inward migration produces close pairs in seven of 48 fresh disks.
+          Only one hosts an Earth-like candidate. Standard produces no close pairs
+          and 13 such hosts.</p>
+        <p>Farther out, a pressure ring raises the distant-giant count from five to
+          20 hosts among the same 336 F, G and K stars (FGK). Four of the five
+          Standard giants still orbit beyond 8 AU at 55.5 million years (Myr).</p>
+        <p>That much growth spans fewer than 3,000 orbital years in the 18 comparison
+          systems. See the <a href="/stability">independent orbit tests</a> for longer
+          integrations and the <a href="/frontiers">survey study</a> for detectability.</p>
+        <p class="fine">Choose a model in <strong>Nebula &amp; Star</strong>.
+          Replays run at 10× and pause at the target age. Long runs can take minutes.</p>
       </section>
       <section id="compact">
         <h2>Can small planets get close enough?</h2>
         <p>The <a href="/census#systems">first census</a> finds no planet of 1–4.5 Earth radii
           on a period below 50 days around 336 FGK stars. Kepler-11 alone has five.
           We use this size and period window to count close planets, pairs and larger groups.
-          A pair here means at least two qualifying bodies around the same star. It says
-          nothing about resonance.</p>
+          A pair requires two or more qualifying planets around one star, regardless of resonance.</p>
         <h3>Move the starting material</h3>
         <p>We vary the starting locations and masses of the ten inner embryos on the
           same 16 FGK seeds. All embryos draw solids and water from their local disk.
@@ -348,7 +333,7 @@
           <p>The fresh comparison uses the FGK draws from seeds 189000000–189000071.
             The other experiments reuse seeds from the first census. For each browser
             run, open its replay link or follow the
-            <a href="https://github.com/tre-systems/accreto#reproducing-the-formation-experiments">reproduction instructions</a>.
+            <a href="https://github.com/tre-systems/accreto/blob/main/studies/README.md#reproducing-the-formation-experiments">reproduction instructions</a>.
             The <a href="/census#data">same numeric fingerprint</a> covers the clocks,
             disk gas fraction, habitable zone, impact count and chart body measurements.
             Four study replays in Firefox match their headless fingerprints at 5.55 Myr

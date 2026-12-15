@@ -6,7 +6,7 @@
     <title>Accreto — The Physics of Solar System Formation</title>
     <meta
       name="description"
-      content="Technical reference for Accreto: multi-star and planetary N-body gravity, 1D viscous gas and pebble disks, snow lines, pebble accretion, core-accretion gas capture, migration, binary/trinary hierarchies, giant impacts, and explicit model approximations."
+      content="How Accreto models gravity, planet growth and migration. Compare the equations with the experiments and learn how to read the orbits."
     />
     <link rel="canonical" href="https://accreto.tre.systems/physics" />
     <meta property="og:title" content="Accreto — The Physics of Solar System Formation" />
@@ -41,93 +41,51 @@
         Accreto
       </a>
       <span class="spacer"></span>
-      <a href="/">Open the simulator</a>
+      <a href="/census">Research</a>
       <a href="https://github.com/tre-systems/accreto" target="_blank" rel="noopener noreferrer">Source</a>
     </nav>
 
     <header class="hero">
-      <p class="eyebrow">Technical Reference</p>
-      <h1>The physics of solar system formation</h1>
-      <p class="lede">
-        Why do some planetary systems grow gas giants while others stay small and rocky?
-        Watch what happens when the supply of solid material changes. This guide explains
-        how Accreto calculates orbits, how it estimates growth and where the pictures take
-        artistic licence.
-      </p>
+      <p class="eyebrow">Physics guide</p>
+      <h1>How planets form in Accreto</h1>
+      <p class="lede">A rocky core has a limited time to capture gas. What determines whether it becomes a giant before the disk clears?</p>
       <nav class="toc" aria-label="Article sections">
-        <a href="#s01">01 Gravity</a>
-        <a href="#s02">02 Integrator &amp; Clocks</a>
-        <a href="#s03">03 Disk &amp; Snow Lines</a>
-        <a href="#s04">04 Pebble Drift &amp; Traps</a>
-        <a href="#s05">05 Gas Accretion</a>
-        <a href="#s06">06 Migration</a>
+        <a href="#s01">Gravity</a><a href="#s02">Two clocks</a>
+        <a href="#s03">Snow lines</a><a href="#s04">Pebble drift</a>
+        <a href="#s05">Gas capture</a><a href="#s06">Migration</a>
         <a href="#analysis">Analysis</a>
-        <a href="#post-migration">After migration</a>
-        <a href="#fogg-nelson">Fogg–Nelson</a>
-        <a href="#migration-audit">Migration audit</a>
-        <a href="/census">Planet census ↗</a>
-        <a href="/growth">Formation experiments ↗</a>
-        <a href="/frontiers">Survey simulator ↗</a>
-        <a href="/stability">Independent orbit tests ↗</a>
-        <a href="#s07">07 Disk Dispersal</a>
-        <a href="#s08">08 Impacts &amp; XUV</a>
-        <a href="#s09">09 Multi-Star Systems</a>
-        <a href="#s10">10 CPU + GPU</a>
-        <a href="#s11">11 Real vs. Simplified</a>
-        <a href="#s12">12 References</a>
+        <a href="#s07">Disk dispersal</a><a href="#s08">Impacts &amp; moons</a>
+        <a href="#s09">Multiple stars</a><a href="#s10">Reading the view</a>
+        <a href="#s11">Tests &amp; limits</a><a href="#s12">References</a>
       </nav>
     </header>
 
     <main>
-      <!-- 01 -->
       <div class="note key" id="experiment">
-        <span class="tag">Try it · Can a core grow before the gas runs out?</span>
-        <p>
-          Open two solar disks with the same seed and different initial supplies of solids.
-          The <a href="/?scenario=solar-analog&amp;seed=20260101&amp;z=0.50" target="_blank" rel="noopener">half solar metallicity run ↗</a>
-          and <a href="/?scenario=solar-analog&amp;seed=20260101&amp;z=1.50" target="_blank" rel="noopener">1.5 times solar metallicity run ↗</a>
-          use identical settings for the star, gas disk and migration.
-        </p>
-        <p>
-          Predict which disk grows a giant first. In the half-solar run, pause near
-          5&nbsp;Myr and open <strong>Compare</strong> in the controls. Pin the system, choose
-          1.5 × solar and select <strong>Run to age</strong>. The replay keeps the seed and
-          other starting inputs fixed. It pauses on the first orbital step to reach the
-          pinned age, within about 620 disk years. Manually triggered encounters are omitted.
-        </p>
-        <p>
-          Compare the planet masses and giant counts. In <strong>Discover</strong>, follow the
-          most massive planet and open <strong>Formation history</strong> to look for its
-          first gas capture. Try <strong>Repeat original</strong> as a control. Change the
-          seed and try again to see whether the pattern holds.
-        </p>
-        <p>
-          One Myr is a million years. One AU is roughly the distance from Earth to the Sun.
-          M⊕ and R⊕ measure mass and radius relative to Earth. On the mass plot, one grid
-          interval means a factor of ten along either axis.
-        </p>
+        <span class="tag">Try it · Change the supply of solids</span>
+        <p>Start at <a href="/?scenario=solar-analog&amp;seed=20260101&amp;z=0.50" target="_blank" rel="noopener">half solar metallicity ↗</a>.
+          Pause near 5 million years (Myr). In <strong>Compare</strong>, pin the system,
+          choose 1.5× solar and select <strong>Run to age</strong>. The seed, star and gas
+          disk stay fixed. You can also <a href="/?scenario=solar-analog&amp;seed=20260101&amp;z=1.50" target="_blank" rel="noopener">open the second disk ↗</a>.</p>
+        <p>Which disk grows a giant first? Follow the most massive planet in
+          <strong>Discover</strong> and check <strong>Formation history</strong> for gas
+          capture. Use <strong>Repeat original</strong> as a control. Replays omit manual encounters.</p>
+        <p>One AU is the mean Earth–Sun distance. M⊕ and R⊕ are Earth’s mass and radius.
+          Each grid interval on the mass plot spans a factor of ten.</p>
       </div>
       <section id="s01">
-        <h2><span class="num">01</span>Newtonian gravity and stellar reflex</h2>
+        <h2><span class="num">01</span>Gravity and the moving star</h2>
         <p>
-          All planetary bodies (from sub-Lunar &lt;&nbsp;0.011&nbsp;<var>M</var><sub>⊕</sub>
-          planetesimals to multi-Jupiter gas giants, plus optional rogue-planet intruders and
-          passing field stars) evolve under double-precision (<code>f64</code>) Newtonian gravity.
-          Major bodies and passing stars interact via direct all-pairs summation. Once the body
-          count exceeds <var>N</var>&nbsp;=&nbsp;24, small belt planetesimals below
-          0.012&nbsp;<var>M</var><sub>⊕</sub> still feel the central star, all major bodies
-          (&ge;&nbsp;0.012&nbsp;<var>M</var><sub>⊕</sub>), and any passing star, while omitting
-          negligible minor-to-minor self-gravity for roughly a 5× CPU speedup.
+          Accreto sums Newtonian gravity in double precision. When more than 24 bodies
+          are present, planetesimals below 0.012&nbsp;M⊕ still interact with stars
+          and larger bodies but skip one another’s gravity.
         </p>
         <p>
-          Equations of motion are written in the disk-host coordinate frame: pinned to the host star
-          in single-star and wide-binary (S-type) runs, or to the inner binary's center of mass in
-          circumbinary (P-type) and hierarchical trinary runs (Section&nbsp;<a href="#s09">09</a>).
-          Because massive planets, companion stars, and passing field stars accelerate the frame
-          origin around the system barycenter, this frame is non-inertial. Accreto subtracts the
-          exact origin acceleration <var>a</var><sub>origin</sub> (reducing to the classic
-          heliocentric indirect reflex below for a single star) so trajectories match inertial
-          barycentric dynamics:
+          Planets tug on their star, so an observer following the star is also accelerating.
+          Accreto subtracts that acceleration. In a single-star system or wide binary the
+          origin follows the host star. In a <a href="#s09">circumbinary system or triple</a>
+          it follows the inner pair’s centre of mass. The last term below accounts for
+          the motion of a single host.
         </p>
         <div class="eq">
           <var>a</var><sub><var>i</var></sub> =
@@ -147,9 +105,8 @@
         </p>
       </section>
 
-      <!-- 02 -->
       <section id="s02">
-        <h2><span class="num">02</span>Orbital integration and the two clocks</h2>
+        <h2><span class="num">02</span>Orbital steps and the two clocks</h2>
         <p>
           A planet at 0.05&nbsp;AU around a solar-mass star orbits in about four days.
           Its gas disk can last millions of years, and collisions can continue for much longer.
@@ -300,9 +257,8 @@
         </div>
       </section>
 
-      <!-- 03 -->
       <section id="s03">
-        <h2><span class="num">03</span>The 1D disk grid, thermodynamics, and snow lines</h2>
+        <h2><span class="num">03</span>Disk temperature and snow lines</h2>
         <p>
           Gas and solid reservoirs evolve on a 128-bin logarithmic 1D grid (<code>DiskGrid</code>)
           extending from the stellar magnetospheric truncation radius
@@ -521,9 +477,8 @@
         </figure>
       </section>
 
-      <!-- 04 -->
       <section id="s04">
-        <h2><span class="num">04</span>Pebble drift and pressure-bump dust traps</h2>
+        <h2><span class="num">04</span>Pebble drift and dust traps</h2>
         <p>
           Every preset begins with zero planets. The model draws up to 141 sub-lunar seeds
           from local bins in the disk. Each seed receives only the solid mass those bins
@@ -696,9 +651,8 @@
         </figure>
       </section>
 
-      <!-- 05 -->
       <section id="s05">
-        <h2><span class="num">05</span>Hydrostatic envelopes, cooling, and runaway gas capture</h2>
+        <h2><span class="num">05</span>How a core captures gas</h2>
         <p>
           Building a core releases heat. As long as solids keep arriving below the pebble
           isolation mass, the model allows cores of at least 1.3&nbsp;M⊕ to collect a modest
@@ -838,9 +792,8 @@
         </figure>
       </section>
 
-      <!-- 06 -->
       <section id="s06">
-        <h2><span class="num">06</span>Disk migration, cavity parking, and the Grand Tack</h2>
+        <h2><span class="num">06</span>Migration and the Grand Tack</h2>
         <p>
           Embedded planets exchange angular momentum with gas at inner and outer Lindblad
           resonances. In Standard the net wave torque usually drives inward
@@ -936,64 +889,35 @@
           </li>
         </ul>
         <h3 id="analysis">Reading the orbital plots</h3>
-        <p>
-          With <strong>All orbital ranges</strong> enabled, a selected planet also shows
-          its tightest spacing to an adjacent planet in mutual Hill radii. The number after
-          # identifies the neighbour. Both bodies must have at least 0.12 Earth masses.
-          Radial overlap means they visit some of the same distances from the star.
-          Their orbital orientations and timing can keep them apart.
-          See <a href="/growth#time">the spacing tests</a> for the formula and
-          <a href="/stability">the direct orbit integrations</a> for their limits.
-        </p>
-        <p>
-          Open <strong>Planet record</strong> for the selected body’s origin, atmospheric
-          losses and mass fractions. The circles encode mass by area. Their boundaries
-          have no depth scale. The <a href="/frontiers#interiors">Interiors + escape</a>
-          experiment changes the mass–radius relation, the cooling clock and gas loss.
-          Compare the period pattern with a known system and check the
-          <a href="/frontiers#signals">observing assumptions</a> before interpreting a signal.
-        </p>
-        <p>
-          Open <a href="/?scenario=hot-jupiter&amp;seed=20260303&amp;view=analysis">Hot Jupiter in Analysis</a>
-          or press <kbd>X</kbd> in the simulator. Pause when a giant reaches the green band.
-          Pick a point on either plot, then enable <strong>All orbital ranges</strong>.
-          Which of its neighbours can reach the same distances?
-        </p>
+        <p>Open <a href="/?scenario=hot-jupiter&amp;seed=20260303&amp;view=analysis">Hot Jupiter in Analysis</a>
+          or press <kbd>X</kbd>. Pause as a giant crosses the green band. Select it and
+          enable <strong>All orbital ranges</strong>. Which neighbours can reach the same distances?</p>
         <ul>
-          <li><strong>Mass and eccentricity.</strong> Each point represents the same body
-            in both plots. Position along the horizontal axis gives its semi-major axis
-            <var>a</var>. The range extends from <var>a</var>(1 − <var>e</var>) to
-            <var>a</var>(1 + <var>e</var>). It shows the nearest and farthest distances
-            on the current Kepler ellipse. Overlap alone cannot establish a collision,
-            a resonance or long-term stability.</li>
-          <li><strong>Reference frame.</strong> The plots and inspector use the same
-            host-centred elements, sampled each disk tick. Circumbinary orbits use
-            the combined central mass. The orrery uses a moving focus and the lineup
-            smooths its positions. The label can change as planets pass one another.
-            The number after # identifies the body throughout its lifetime.</li>
-          <li><strong>Remaining solids.</strong> Each bar spans 0.1 dex, a factor of
-            about 1.26 in distance. Gold shows grid pebbles by disk radius, divided
-            by annulus overlap. Blue adds non-envelope material in smaller native
-            bodies by semi-major axis. The cutoff is 0.12&nbsp;M⊕. Embryos from
-            0.015&nbsp;M⊕ also appear as points above. Adding the point masses to
-            the bars would double count them. Toggle <strong>Pebbles</strong> or
-            <strong>Small bodies</strong> to isolate the other component and
-            measure its mass in the HZ. The simulated dust visible in 3D
-            contributes no mass.</li>
-          <li><strong>Habitable zone (HZ).</strong> The first count includes terrestrial,
-            super-Earth and volatile-rich planets whose semi-major axes lie in the
-            main-sequence band. The second counts the subset whose entire current
-            orbital ranges fit. The stock of small solids in the band measures material
-            that could contribute to growth. No fixed mass guarantees a planet,
-            surface water or life.</li>
+          <li><strong>Orbits.</strong> The two plots show mass and eccentricity against
+            semi-major axis <var>a</var>. The ends of each range are <var>a</var>(1 − <var>e</var>)
+            and <var>a</var>(1 + <var>e</var>). Analysis and the inspector use host-centred
+            elements at the current disk tick, with both central stars for a circumbinary orbit.
+            The <a href="#s10">3D guides</a> can differ slightly. Track a body by its number
+            after #, since its name can change with orbital order.</li>
+          <li><strong>Neighbours.</strong> The spacing readout identifies the closest
+            adjacent planet in <a href="/growth#time">mutual Hill radii</a>. Both must
+            reach 0.12&nbsp;M⊕. Overlapping distances alone cannot predict a collision.
+            Orientation and timing matter in <a href="/stability">direct integrations</a>.</li>
+          <li><strong>Remaining solids.</strong> Each bin spans 0.1 dex, a factor of about
+            1.26 in distance. Gold divides grid pebbles by annulus overlap. Blue counts
+            non-envelope material in native bodies below 0.12&nbsp;M⊕ by semi-major axis.
+            Bodies from 0.015&nbsp;M⊕ also appear as points. Adding their masses again
+            would double count them. Toggle either component to measure the other
+            in the habitable zone (HZ).</li>
+          <li><strong>Green band.</strong> The first count includes terrestrial, super-Earth
+            and volatile-rich planets with <var>a</var> inside the main-sequence HZ.
+            The second requires the entire orbit to fit. Neither establishes surface water.</li>
         </ul>
-        <p>
-          Each million years on the age clock contains about 14 years of orbital
-          motion during migration and 56 years after the gas cutoff. Analysis
-          shows total orbital time and the portion since that cutoff. A distant
-          pair may have completed very few orbits. The merger counter includes only
-          impacts in which both parents already meet the gas giant definition.
-        </p>
+        <p>In <strong>Planet record</strong>, circle areas show mass fractions. Compare
+          atmospheric loss in <a href="/frontiers#interiors">Interiors + escape</a> and
+          check the <a href="/frontiers#signals">observing assumptions</a> before
+          interpreting a signal. The <a href="#s02">orbital clock</a> gives total years
+          and years since gas cutoff. The giant merger count requires two gas giant parents.</p>
 
         <h3 id="post-migration">What happens after the gas clears?</h3>
         <p>
@@ -1270,9 +1194,8 @@
         <p><a href="/data/fogg-nelson.csv" download>Download the full mass partitions (CSV)</a>.</p>
       </section>
 
-      <!-- 07 -->
       <section id="s07">
-        <h2><span class="num">07</span>Viscous evolution, disk dispersal, and formation epochs</h2>
+        <h2><span class="num">07</span>How the disk clears</h2>
         <p>
           Observed protoplanetary disks survive for several Myr before clearing relatively quickly
           from the inside out. Each step on <code>DiskGrid</code> evolves gas surface density using
@@ -1406,9 +1329,8 @@
         </figure>
       </section>
 
-      <!-- 08 -->
       <section id="s08">
-        <h2><span class="num">08</span>Giant impacts, moons, planetary interiors, and XUV escape</h2>
+        <h2><span class="num">08</span>Impacts, moons and atmospheric loss</h2>
         <div class="note key">
           <span class="tag">Read a planet’s history</span>
           <p>
@@ -1531,9 +1453,8 @@
         </div>
       </section>
 
-      <!-- 09 -->
       <section id="s09">
-        <h2><span class="num">09</span>Multi-star hierarchies (binary and trinary systems)</h2>
+        <h2><span class="num">09</span>Disks around multiple stars</h2>
         <p>
           Roughly half of Sun-like stars form in binary or higher-order multiple systems. Alongside
           single-star disks, Accreto models three hierarchical architectures.
@@ -1640,127 +1561,64 @@
         </div>
       </section>
 
-      <!-- 10 -->
       <section id="s10">
-        <h2><span class="num">10</span>Hybrid CPU (<code>f64</code>) and WebGPU (<code>f32</code>) architecture</h2>
-        <p>
-          Accurate orbital dynamics requires double precision for the gravitating bodies, while
-          rendering a continuous dust disk requires tens of thousands of tracer particles at 60&nbsp;FPS.
-          Accreto splits the workload between Rust compiled to WebAssembly and WGSL compute/render
-          pipelines:
-        </p>
-        <ul>
-          <li>
-            <strong>CPU (<code>f64</code> Rust/WASM):</strong> Steps the 128-bin
-            <code>DiskGrid</code>, orbital integration, accretion, migration, XUV escape,
-            flybys, and collisions. Each frame uploads the 128 disk bins, the top 32 massive
-            perturbers (&ge;&nbsp;0.05&nbsp;<var>M</var><sub>⊕</sub>) for GPU tidal wakes, up to
-            256 visible bodies, and active impact plumes.
-          </li>
-          <li>
-            <strong>GPU Compute (<code>f32</code> WGSL):</strong> Advances 60,032 workgroup-aligned
-            dust and planetesimal tracers on desktop (28,032 on compact tablet/mobile GPUs;
-            configurable from 20k to 100k) grouped into radially coherent workgroups for SIMD
-            efficiency, with workgroup-cached planet, multi-star (up to 3 bound stars plus exact
-            <var>a</var><sub>origin</sub> reflex), and flyby-star gravity, aerodynamic Stokes drag
-            (∝&nbsp;Ω<sub>K</sub>/St), turbulent vertical dispersion, cavity- and truncation-aware
-            respawns, and Keplerian-sheared impact ejecta.
-          </li>
-          <li>
-            <strong>GPU HDR Rendering (<code>Rg11b10ufloat</code> / <code>Rgba16Float</code>):</strong>
-            The renderer samples the gas more densely near the disk plane and the inner cavity.
-            It integrates light and extinction along each ray at half resolution (40 steps on
-            desktop, 28 on tablets), then combines the result with the Milky Way backdrop.
-            Small grains trace the flared gas layer. Larger particles settle closer to the
-            midplane. Their relative thickness follows √[α/(α + St)], where α represents
-            turbulent mixing and St measures how closely a grain follows the gas.
-            The grid sets the gaps, temperature and pressure rims. Scattering from each star
-            illuminates the dust above the darker midplane. Colour and foreground extinction
-            are approximations, and the gas itself would be hard to see in visible light.
-            Each planetary trail traces 225° of the Kepler ellipse that fits the planet’s current
-            position and velocity. Encounters can change the actual path.
-            The renderer smooths thin lines and dust grains by estimating how much of each pixel
-            they cover. It draws planets by raycasting, with analytic polar flattening (up to
-            9.2% on Saturn-class giants), multi-star illumination (summing up to three luminous
-            stars per fragment for dual/triple crescents, spectral tints, GGX ocean
-            sun-glints, ring shadows, and analytic moon eclipses), Oren–Nayar/Lommel–Seeliger
-            regolith photometry, C¹-smooth gas-giant limb darkening, Claret limb-darkened protostars,
-            and 3D orbiting moons (shown when paused or below 0.18× speed). HDR buffers pass through
-            a 5-pass Karis/tent progressive bloom pyramid and an AgX Punchy filmic tone curve.
-          </li>
-        </ul>
-
-        <p>
-          <strong>Reading a close-up.</strong> The model tracks bulk ingredients and heat.
-          Coasts, glacial fractures, clouds and volcanic plains illustrate possible surfaces.
-          Volatiles include several ices. A blue ocean does not establish liquid water or life.
-          Atmospheric thickness scales with <var>H</var> = <var>kT</var>/(<var>μm</var><sub>u</sub><var>g</var>),
-          using model temperature, surface gravity and an assumed molecular mass. The renderer
-          widens thin limbs for visibility. A grey opacity of 10<sup>−6</sup>&nbsp;m²/kg
-          applied to the envelope mass per unit area gives an illustrative transmission
-          through the gas. At high optical depth, cloud tops obscure the ground.
-          Chemistry, cloud coverage and surface pressure remain uncertain.
-        </p>
-        <p>
-          A soft disk around a growing giant represents material that could form moons.
-          Narrow bands represent particles around a more mature planet. Their illustrative
-          outer edge lies within the fluid Roche estimate and 30% of the Hill radius at
-          periapsis. The young disk uses the Hill bound alone. The model does not predict
-          whether rings form or how long they survive. The shadow calculation uses the
-          angular size of each star and physical moon orbits in planet radii. Enlarged
-          moons on compressed display orbits can appear offset from their shadows.
-        </p>
-        <p>
-          Impact plumes follow the encounter plane. The estimated contact temperature
-          sets their initial colour. Adaptive scale enlarges the flash and glowing
-          sheet of debris for distant views. Their apparent extent and fade time
-          illustrate the collision. They do not set the contact radius, change
-          any velocities or determine the outcome. Up to four recent basins rotate with the rocky surface
-          and cool individually. A large oblique merger can leave a debris ring that fades
-          over 20,000 model years for visibility. This interval does not measure how long
-          impact vapour remains hot. Stellar loops, debris filaments and spiral wakes
-          are illustrative. Planetary wake contrast depends on planet mass relative to the
-          <a href="https://academic.oup.com/mnras/article/519/4/5800/6979806" target="_blank" rel="noopener">local thermal mass</a>
-          <var>M</var><sub>★</sub>(<var>H</var>/<var>r</var>)³. These effects and the exposure
-          adjustment around bright objects change only the rendering.
-        </p>
-
-        <p>
-          <strong>Try comparing the disk edge-on.</strong> Press <kbd>4</kbd> in a young
-          system, pause, then press <kbd>B</kbd>. Scattered light traces suspended
-          grains. The 1.3&nbsp;mm view highlights settled material, an effect seen in
+        <h2><span class="num">10</span>How to read the 3D view</h2>
+        <p>Rust calculates orbits, mass transfer and impacts in double precision.
+          WebGPU uses single precision to draw that state. Its dust tracers respond
+          to gravity, gas drag and turbulence. Turning up the particle count adds
+          detail without adding disk mass.</p>
+        <h3>Why does the disk look different edge-on?</h3>
+        <p>Press <kbd>4</kbd> in a young system, pause and toggle <kbd>B</kbd>.
+          Scattered light traces grains suspended above the midplane. The 1.3&nbsp;mm
+          view highlights settled material, as in
           <a href="https://esawebb.org/videos/potm2501a/">observations of HH 30</a>.
-          The disk layer uses normalized pebble density, a thermal source function at
-          the grid temperature and an illustrative colour scale. It samples the full radial
-          grid and averages adjacent columns where a pixel or ray step spans multiple
-          cells. The rest of the scene
-          stays visible for orientation. Brightness is uncalibrated and the view omits
-          telescope resolution and noise.
-        </p>
-        <p>
-          <strong>Reading a close-up.</strong> The atmospheric veil softens reflections
-          along long paths near the limb. The iron fraction influences the tint of dry
-          terrain. It cannot tell us whether the surface contains iron oxides. Impact
-          debris winds more quickly near the planet and casts a shadow with the same
-          radial density profile. The colours and apparent winding time are illustrative.
-        </p>
-        <p>
-          <strong>Reading the orbits.</strong> A close-in giant pulls its star back and
-          forth. Measuring a distant orbit from that moving star can make the whole
-          ellipse appear to flex. The trails, mass plot and lineup use an approximate
-          centre of mass for the host and inner bodies, inspired by
+          Dust thickness relative to the gas scales as √[α/(α + St)]. Turbulence
+          (α) mixes grains upward. Grains less coupled to the gas (larger St)
+          settle into a thinner layer.</p>
+        <p>The grid supplies pebble density, temperature and gaps. The renderer
+          integrates light and extinction along each ray. The millimetre view
+          uses a thermal source at the grid temperature and an illustrative colour
+          scale. It omits telescope resolution, noise and absolute flux calibration.</p>
+        <h3>What can a close-up tell us?</h3>
+        <p><strong>Surfaces and atmospheres.</strong> Bulk composition and heat guide
+          the colours. A blue coast cannot establish liquid water. Atmospheric scale
+          height follows <var>H</var> = <var>kT</var>/(<var>μm</var><sub>u</sub><var>g</var>)
+          with an assumed molecular mass. A grey opacity of 10<sup>−6</sup>&nbsp;m²/kg
+          applied to envelope mass per unit area estimates transmission. Thin limbs
+          are widened for visibility. Cloud cover and surface pressure remain uncertain.</p>
+        <p><strong>Rings and moons.</strong> A soft disk suggests material available
+          to form moons. Its outer edge lies within 30% of the Hill radius at periapsis.
+          Narrow rings also stay inside the fluid Roche estimate. The model cannot
+          predict ring lifetimes. Shadows use physical moon orbits, so enlarged moons
+          on compressed orbits can appear offset from their shadows.</p>
+        <p><strong>Impacts.</strong> The encounter plane directs the plume and the
+          estimated contact temperature sets its colour. Adaptive scale enlarges
+          distant flashes. The flash size and fade time have no effect on contact,
+          velocity or outcome. Up to four basins cool separately on rocky surfaces.
+          After an oblique merger a debris ring can fade over 20,000 model years.
+          That interval sets visibility only.</p>
+        <details>
+          <summary>How the renderer draws dust and light</summary>
+          <p>Each update sends 128 disk bins and up to 32 massive perturbers to
+            the GPU. The default tracer counts are 60,032 on desktop and 28,032
+            on compact GPUs. Spiral contrast scales with planet mass relative to the
+            <a href="https://academic.oup.com/mnras/article/519/4/5800/6979806">local thermal mass</a>
+            <var>M</var><sub>★</sub>(<var>H</var>/<var>r</var>)³.</p>
+          <p>The half-resolution disk uses 40 samples per ray on desktop and 28
+            on compact GPUs. Raycast worlds receive light from up to three stars.
+            Bloom and tone mapping compress the brightness range for the screen.</p>
+        </details>
+        <h3>Why can two orbit readouts differ?</h3>
+        <p>Each trail spans 225° of a fitted Kepler ellipse. A close giant can tug
+          its star enough to make a distant trail appear to flex. The trails, mass
+          plot and lineup use an approximate centre of mass inspired by
           <a href="https://rebound.hanno-rein.de/ipython_examples/OrbitalElements/">Jacobi coordinates</a>.
-          Bodies within a third of the plotted body’s distance have full weight,
-          tapering to zero at two thirds. The inspector shows the current orbital
-          elements relative to the host. These display choices leave the simulated
-          trajectories unchanged.
-        </p>
-        <p>
-          <strong>Reading the lineup.</strong> Planet positions and AU labels follow
-          a smoothed semi-major axis. Thin lines connect crowded planets to the ruler.
-          Belt edges follow the 10th and 90th percentiles of the group’s semi-major
-          axes and move gradually as members join or leave.
-        </p>
+          Inner bodies receive full weight inside a third of the plotted distance,
+          tapering to zero at two thirds. Use <a href="#analysis">Analysis</a>
+          for host-centred measurements.</p>
+        <p>The lineup smooths semi-major axes and links crowded icons to their
+          ruler positions. Belt edges follow the 10th and 90th percentiles of
+          member semi-major axes as the group changes.</p>
 
         <!-- Diagram 5: Hybrid Pipeline + Log-AU Scale Ruler -->
         <figure class="diagram">
@@ -1864,35 +1722,26 @@
           </svg>
           </div>
           <figcaption>
-            <strong>Figure 5 — Architecture and spatial scale compression.</strong> A true-scale Earth
-            (4.26×10<sup>−5</sup>&nbsp;AU) spans about 0.003 pixels in a 2,000-pixel-wide view of 30&nbsp;AU. In default <em>Adaptive</em> mode, planets use smooth logarithmic base
-            radii (0.053&nbsp;AU for Earth, 0.157&nbsp;AU for Jupiter, capped at 0.66× the display
-            star radius) that scale sublinearly with camera distance as <var>d</var><sup>0.80</sup>
-            and transition to perspective close-ups on selection. An opt-in <em>True Scale</em> mode
-            uses physical radii with glints at system distances. Close-ups can still enlarge
-            bodies. The inspector shows the scale factor. The gravity calculation uses mass,
-            and contact uses the estimated physical radii in both views.
+            <strong>Figure 5. Why planets need magnification.</strong> Across
+            30&nbsp;AU at 2,000 pixels, Earth’s radius (4.26×10<sup>−5</sup>&nbsp;AU)
+            covers about 0.003 pixels. Adaptive radii scale with camera distance
+            as <var>d</var><sup>0.80</sup>. True Scale uses physical radii and
+            glints at system distances. Close-ups can still enlarge a body.
+            Check the inspector for magnification. Both modes use physical contact radii.
           </figcaption>
         </figure>
       </section>
 
-      <!-- 11 -->
       <section id="s11">
-        <h2><span class="num">11</span>What is first-principles, and what is simplified</h2>
-        <p>
-          All ten presets (seven single-star disks — <em>Solar System Analog</em>,
-          <em>Compact Super-Earths</em>, <em>Hot Jupiter Migration</em>,
-          <em>Heavy Metal-Rich Disk</em>, <em>Metal-Poor Terrestrial</em>,
-          <em>Grand Tack Experiment</em>, and <em>TRAPPIST-1 Inspired</em> — plus three
-          multi-star hierarchies: <em>Circumbinary Pair</em>, <em>Wide Binary</em>, and
-          <em>Hierarchical Trinary</em>) execute the same physics code, differing only in stellar
-          hierarchy and masses, initial disk mass, metallicity, disk lifetime, viscosity, migration
-          torque multiplier, and RNG seed. Discovery draws a fresh single-star configuration
-          from the <a href="#calibration">population experiment</a> and uses the same integrator.
-          Figure&nbsp;6 summarizes the single-star preset
-          architectures and the table below audits which mechanisms are solved directly versus
-          parameterized.
-        </p>
+        <h2><span class="num">11</span>Model limits and tests</h2>
+        <p>The ten presets share one solver. They vary the stars, disk, migration
+          strength and random seed. <a href="#calibration">Discovery</a> samples
+          single-star systems. In all cases, the planets grow during the run.</p>
+        <nav aria-label="Model tests">
+          <a href="#post-migration">After migration</a> · <a href="#fogg-nelson">Fogg–Nelson</a> ·
+          <a href="#migration-audit">Migration audit</a> · <a href="#benchmark">Benchmarks</a> ·
+          <a href="#occurrence">Giant counts</a> · <a href="#convergence">Timestep tests</a>
+        </nav>
 
         <!-- Diagram 6: Seven Single-Star Preset Outcome Map & Radius Valley -->
         <figure class="diagram">
@@ -2023,68 +1872,23 @@
           </svg>
           </div>
           <figcaption>
-            <strong>Figure 6 — Schematic single-star architecture map and XUV radius valley.</strong>
-            The left panel illustrates possible outcomes. The arrow is a proposed migration
-            path. The right panel sketches the observed radius gap and one explanation for it.
-            Both panels are schematic. The table below gives measured simulation outputs.
+            <strong>Figure 6. Possible arrangements and the radius gap.</strong>
+            The left panel sketches single-star systems and a proposed migration
+            path. The right illustrates one explanation for the observed scarcity
+            of planets at certain radii. Both panels are schematic.
           </figcaption>
         </figure>
 
         <div class="table-wrap">
           <table class="audit-table">
-            <thead>
-              <tr>
-                <th>Mechanism</th>
-                <th>Level</th>
-                <th>Implementation in Accreto</th>
-              </tr>
-            </thead>
+            <thead><tr><th>Model</th><th>Calculation</th><th>Where to be careful</th></tr></thead>
             <tbody>
-              <tr>
-                <td><strong><em>N</em>-body gravity &amp; reflex</strong></td>
-                <td><span class="badge badge-real">Direct</span></td>
-                <td>Double-precision forward force-gradient integration for a single star and velocity Verlet for multiple stars or stellar flybys. Both include stellar reflex motion and <a href="#s02">adaptive steps</a>. Minor bodies below 0.012&nbsp;M⊕ skip mutual gravity when <var>N</var>&nbsp;&gt;&nbsp;24.</td>
-              </tr>
-              <tr>
-                <td><strong>Multi-star disk &amp; HZ</strong></td>
-                <td><span class="badge badge-param">Calibrated</span></td>
-                <td>Holman–Wiegert P/S-type stability radii, Artymowicz–Lubow / Pichardo axisymmetric inner cavity and outer tidal truncation tapers on <code>DiskGrid</code> (producing an emergent <var>η</var>&nbsp;&lt;&nbsp;0 cavity trap), a fixed 28:1 triple separation rule, and Haghighipour–Kaltenegger spectrally weighted HZ.</td>
-              </tr>
-              <tr>
-                <td><strong>1D gas &amp; pebble transport</strong></td>
-                <td><span class="badge badge-real">Direct</span></td>
-                <td>Mass-conserving 128-bin logarithmic <code>DiskGrid</code>: coupled Thomas-tridiagonal viscous PDE, CFL-substepped upwind pebble advection, conservative accretion withdrawals, and finite-difference <var>η</var>(<var>r</var>) reversing sign at Kanagawa gaps.</td>
-              </tr>
-              <tr>
-                <td><strong>Thermodynamics &amp; dispersal</strong></td>
-                <td><span class="badge badge-param">Calibrated</span></td>
-                <td>Optical-depth-blended Chiang–Goldreich and thin blackbody irradiation; constant metallicity-scaled opacity <var>κ</var><sub>R</sub> with power-law viscous heating; background exponential drain plus a time-parameterized inside-out photoevaporation switch at 0.95&nbsp;<var>τ</var><sub>disk</sub>.</td>
-              </tr>
-              <tr>
-                <td><strong>Core &amp; gas accretion</strong></td>
-                <td><span class="badge badge-param">Calibrated</span></td>
-                <td>Up to 141 sub-lunar seeds below 0.011&nbsp;M⊕ drawn from <code>DiskGrid</code> (inner ring shifted for <var>M</var><sub>★</sub>&nbsp;&lt;&nbsp;0.20&nbsp;M☉); Bondi-to-Hill pebble capture (0.014× global drift calibration, 0.14× dry sticking), Bitsch <var>M</var><sub>iso</sub>, a 25% envelope cap during solid growth, cooling to equal core and gas masses, then disk-limited runaway.</td>
-              </tr>
-              <tr>
-                <td><strong>Migration &amp; resonances</strong></td>
-                <td><span class="badge badge-param">Calibrated</span></td>
-                <td>Paardekooper Type&nbsp;I to Kanagawa Type&nbsp;II transition, gap-weighted torque asymmetry with Pierens–Raymond viscosity weighting, per-preset <code>migration_strength</code> (0.50×–2.20×), compact-system spacing brake, and cavity torque taper near <var>r</var><sub>mag</sub>.</td>
-              </tr>
-              <tr>
-                <td><strong>Impacts, moons &amp; XUV</strong></td>
-                <td><span class="badge badge-param">Calibrated</span></td>
-                <td>Physical contact with adaptive close encounters, four approximate Leinhardt–Stewart regimes, Inamdar–Schlichting gas retention, Canup–Ward regular moons with Domingos Hill pruning, and Owen–Wu XUV escape.</td>
-              </tr>
-              <tr>
-                <td><strong>Dual-clock ratio</strong></td>
-                <td><span class="badge badge-visual">Approximation</span></td>
-                <td>Each Myr of system age contains about 14 orbital years during migration and 56 after the gas cutoff.</td>
-              </tr>
-              <tr>
-                <td><strong>3D rendering &amp; scale modes</strong></td>
-                <td><span class="badge badge-visual">Visual</span></td>
-                <td>Distance-adaptive display radii (<var>r</var><sub>vis</sub>&nbsp;∝&nbsp;<var>d</var><sup>0.80</sup>) or opt-in 1:1 True Scale photometric glints, 28–40 step half-res stratified Beer–Lambert gas disk, 28k–60k GPU dust tracers, pre-baked Milky Way LUT, analytic oblate planet/ring raycasting, and AgX Punchy tone mapping.</td>
-              </tr>
+              <tr><td><a href="#s01">Gravity</a></td><td>Direct forces, including stellar reflex motion.</td><td>With more than 24 bodies, small planetesimals skip mutual gravity.</td></tr>
+              <tr><td><a href="#s02">Time</a></td><td>About 14 orbital years per Myr of growth, rising to 56 after gas cutoff.</td><td>Check survival with <a href="/stability">independent integrations</a>.</td></tr>
+              <tr><td><a href="#s04">Disk</a></td><td>Gas and solids move between 128 radial bins.</td><td>Heating, dispersal and <a href="#s09">tidal boundaries</a> use simplified prescriptions.</td></tr>
+              <tr><td><a href="#s05">Growth</a></td><td>Planets withdraw solids and gas from the disk.</td><td>Capture and cooling rates depend on the chosen <a href="/growth">formation model</a>.</td></tr>
+              <tr><td><a href="#s06">Migration</a></td><td>Disk torques move planets and damp eccentricity.</td><td><a href="/balance">Dust retention and migration</a> both affect where giants end up.</td></tr>
+              <tr><td><a href="#s08">Impacts</a></td><td>Physical radii determine contact.</td><td>Four regimes approximate mass loss and mergers. <a href="#s10">Plumes</a> illustrate the outcome.</td></tr>
             </tbody>
           </table>
         </div>
@@ -2166,7 +1970,7 @@
           Each row gives the seed, inputs, planet counts, HZ stock in Earth masses
           and maximum sampled mass residual. Columns beginning with <code>control_</code>
           give the matched tangential-control counts.
-          <a href="https://github.com/tre-systems/accreto#reproducing-the-migration-experiments">Reproduce the experiments</a>.
+          <a href="https://github.com/tre-systems/accreto/blob/main/studies/README.md#reproducing-the-migration-experiments">Reproduce the experiments</a>.
         </p>
         <h3 id="benchmark">What the benchmark measures</h3>
         <p>
@@ -2383,7 +2187,6 @@
         </div>
       </section>
 
-      <!-- 12 -->
       <section id="s12">
         <h2><span class="num">12</span>References</h2>
         <ol class="refs">
@@ -2442,19 +2245,10 @@
         </ol>
       </section>
 
-      <p style="text-align: center; margin-top: 26px;">
-        <a class="crosslink" href="/">← Launch Accreto</a>
-      </p>
     </main>
-
     <footer>
-      <p>
-        <a href="/">Open the simulator</a> ·
-        <a href="https://github.com/tre-systems/accreto" target="_blank" rel="noopener noreferrer">GitHub</a> ·
-        <a href="https://galacto.org/physics" target="_blank" rel="noopener noreferrer">The Physics of Galacto</a>
-      </p>
-      <p class="dim">Accreto — a real-time 3D solar system formation simulator in Rust, WebAssembly, and WebGPU.</p>
-      <p class="dim">Built at <a href="https://tre.systems/">Total Reality Engineering</a></p>
+      <a href="/">Open Accreto</a> · <a href="/census">Planet census</a> ·
+      <a href="/frontiers">Survey study</a> · <a href="https://tre.systems/">Total Reality Engineering</a>
     </footer>
   </body>
 </html>

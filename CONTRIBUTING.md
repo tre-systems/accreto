@@ -1,67 +1,31 @@
 # Contributing to Accreto
 
-Thank you for your interest in contributing to Accreto! Whether you are improving the astrophysics model, refining WGSL shaders, fixing UI/accessibility edge cases, or tightening documentation, pull requests and issues are welcome.
+## Run the site
 
-## Prerequisites
+Install [rustup](https://rustup.rs/), Node.js 22+ and wasm-pack (`cargo install wasm-pack`). [rust-toolchain.toml](rust-toolchain.toml) selects stable Rust, rustfmt, Clippy and the WebAssembly target. The frontend has no npm dependencies.
 
-- **Rust** (`stable` toolchain with `rustfmt`, `clippy`, and `wasm32-unknown-unknown` target — installed automatically via `rust-toolchain.toml`)
-- **`wasm-pack`** (`cargo install wasm-pack`)
-- **Node.js 22+** (zero external npm dependencies required for local dev/build)
-- A WebGPU-capable browser (Chrome/Edge, Safari 18+, or current Firefox)
+`npm run dev` builds the release bundle and serves it at [127.0.0.1:8787](http://127.0.0.1:8787/). To rebuild while the server runs, use `npm run build` in another terminal.
 
-## Local Development
+## Verify changes
 
 ```bash
-# Build release WASM + content-hashed dist/ and serve locally on http://127.0.0.1:8787
-npm run dev
-
-# Or run steps individually:
-npm run build
-npm run serve
-```
-
-## Verification Checklist Before Opening a PR
-
-Please make sure every check passes cleanly:
-
-```bash
-# Format & lint Rust
 cargo fmt --check
 npm run lint
-
-# Type-check WebAssembly target & rustdoc
 npm run check
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
-
-# Run all physics, DiskGrid, camera, renderer, and strict core-WebGPU WGSL tests
 npm test
-
-# Run JS syntax + static HTML/TDZ/DOM hygiene checks
 npm run lint:js
-
-# Verify release WASM + dist/ assembly
 npm run build
 ```
 
-### Astrophysics Changes
+With the server running, use `uv run scripts/qa-firefox.py` to test WebGPU, replay, controls, layouts and device recovery in Firefox. Pass a site URL to check a deployment.
 
-If you modify `src/disk.rs`, `src/physics.rs`, `src/units.rs`, or `src/scenarios.rs`, please also run the native multi-seed population benchmark to verify long-term conservation and observational realism:
+- Keep Rust free of unsafe code. The shader tests validate the [assembled WGSL](src/shaders.rs) against core WebGPU.
+- Use native browser APIs and ES modules. Keep the [physics guide](static/physics.html) in sync with equations, thresholds and approximations.
+- For changes to dynamics or growth, run `cargo run --release --example population_benchmark -- --probe` first. The [research guide](studies/README.md) covers the full benchmark, matched seeds and timestep checks.
 
-```bash
-# Fast smoke probe (~20-35s)
-cargo run --release --example population_benchmark -- --probe
+## Deploy
 
-# Full 102-run ensemble (~75s)
-cargo run --release --example population_benchmark
-```
+Run `npm run deploy:dry-run` to rebuild and inspect the release. After CI passes, an authorised maintainer can publish the tested `dist/` with `wrangler deploy` and verify it with `uv run scripts/qa-firefox.py https://accreto.tre.systems`.
 
-## Code Standards
-
-- **Zero `unsafe` code** in application Rust modules.
-- **Strict core WebGPU WGSL** — all shaders in `src/shaders/*.wgsl` must pass Naga validation with `Capabilities::empty()` (enforced automatically by `npm test`).
-- **Zero-dependency frontend** — keep `static/` vanilla ES modules, HTML, and CSS without bundler overhead.
-- **Honest physics documentation** — if you change an equation, threshold, or approximation, update `static/physics.html` so the companion essay stays faithful to the code.
-
-## License
-
-By contributing to Accreto, you agree that your contributions will be licensed under the [MIT License](LICENSE).
+Contributions use the [MIT licence](LICENSE). Report [security issues](SECURITY.md) privately.

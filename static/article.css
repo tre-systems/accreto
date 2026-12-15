@@ -123,7 +123,7 @@ nav.top a:hover {
 header.hero {
   position: relative;
   overflow: hidden;
-  padding: clamp(58px, 11vw, 128px) clamp(16px, 5vw, 40px) clamp(44px, 7vw, 84px);
+  padding: clamp(44px, 6vw, 72px) clamp(16px, 5vw, 40px) 34px;
   text-align: center;
   background:
     radial-gradient(68% 85% at 50% -10%, rgba(255, 196, 115, 0.18), transparent 60%),
@@ -162,6 +162,8 @@ header.hero > * {
   font-weight: 700;
   margin: 0 0 16px;
 }
+
+header.hero h1, header.hero .lede { text-wrap: balance; }
 
 header.hero h1 {
   margin: 0 auto 18px;
@@ -431,7 +433,7 @@ figure.diagram figcaption strong {
   color: var(--head);
 }
 
-/* Honest audit comparison table */
+/* Study results */
 .table-wrap {
   margin: 22px 0;
   overflow-x: auto;
@@ -441,6 +443,7 @@ figure.diagram figcaption strong {
 }
 
 table.audit-table {
+  font-variant-numeric: tabular-nums;
   width: 100%;
   border-collapse: collapse;
   font-size: 14.5px;
@@ -467,33 +470,30 @@ table.audit-table tr:last-child td {
   border-bottom: 0;
 }
 
-.badge {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  white-space: nowrap;
+section[id] { scroll-margin-top: 36px; }
+.study .audit-table td:not(:first-child) { white-space: nowrap; }
+.study .complete { color: var(--cyan); }
+.fine, .study figcaption, .results span { color: var(--ink-dim); font-size: .9rem; }
+
+details:not(.figure-zoom) {
+  margin: 1.2rem 0;
+  border-left: 2px solid var(--border);
+  padding-left: 1rem;
+  font-size: .94rem;
 }
 
-.badge-real {
-  background: rgba(110, 231, 183, 0.14);
-  border: 1px solid rgba(110, 231, 183, 0.45);
-  color: var(--green);
+summary { color: var(--cyan); cursor: pointer; }
+
+@media (max-width: 540px) {
+  table.audit-table td, table.audit-table th { padding: 9px 8px; }
 }
 
-.badge-param {
-  background: rgba(122, 162, 247, 0.15);
-  border: 1px solid rgba(122, 162, 247, 0.48);
-  color: var(--blue);
-}
-
-.badge-visual {
-  background: rgba(255, 201, 122, 0.14);
-  border: 1px solid rgba(255, 201, 122, 0.45);
-  color: var(--gold);
+@media print {
+  nav { display: none; }
+  header.hero { padding: 20px; }
+  header.hero h1 { -webkit-text-fill-color: currentColor; }
+  body, * { color: black !important; background: white !important; }
+  .table-wrap, figure { break-inside: avoid; }
 }
 
 /* References */

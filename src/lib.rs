@@ -1,36 +1,23 @@
 //! Accreto — Real-time 3D Solar System Formation Simulator in Rust, WebAssembly, and WebGPU.
 
-#[forbid(unsafe_code)]
+#![forbid(unsafe_code)]
+
 pub mod analysis;
-#[forbid(unsafe_code)]
 pub mod camera;
-#[forbid(unsafe_code)]
 pub mod diagnostics;
-#[forbid(unsafe_code)]
 pub mod disk;
-#[forbid(unsafe_code)]
 pub mod environment;
-#[forbid(unsafe_code)]
 pub mod error;
-#[forbid(unsafe_code)]
 pub mod graphics;
-#[forbid(unsafe_code)]
 pub mod history;
-#[forbid(unsafe_code)]
 pub mod physics;
-#[forbid(unsafe_code)]
 pub mod population;
-#[forbid(unsafe_code)]
 pub mod postprocess;
-#[forbid(unsafe_code)]
 pub mod renderer;
-#[forbid(unsafe_code)]
 pub mod resonance;
-#[forbid(unsafe_code)]
 pub mod satellites;
-#[forbid(unsafe_code)]
 pub mod scenarios;
-#[forbid(unsafe_code)]
+mod shaders;
 pub mod units;
 pub mod utils;
 
@@ -943,53 +930,7 @@ mod tests {
 
     #[test]
     fn all_wgsl_shaders_parse_and_validate_with_core_webgpu_capabilities() {
-        let shaders: [(&str, &str, &[&str]); 7] = [
-            (
-                "disk_compute.wgsl",
-                include_str!("shaders/disk_compute.wgsl"),
-                &["main"],
-            ),
-            (
-                "backdrop.wgsl",
-                include_str!("shaders/backdrop.wgsl"),
-                &["vs_main", "fs_bake_mw", "fs_main"],
-            ),
-            (
-                "nebula_disk.wgsl",
-                include_str!("shaders/nebula_disk.wgsl"),
-                &["vs_main", "fs_main"],
-            ),
-            (
-                "particles.wgsl",
-                include_str!("shaders/particles.wgsl"),
-                &["vs_main", "fs_main"],
-            ),
-            (
-                "planets.wgsl",
-                include_str!("shaders/planets.wgsl"),
-                &["vs_main", "fs_main"],
-            ),
-            (
-                "overlays.wgsl",
-                include_str!("shaders/overlays.wgsl"),
-                &["vs_main", "fs_main"],
-            ),
-            (
-                "post.wgsl",
-                include_str!("shaders/post.wgsl"),
-                &[
-                    "vs_full",
-                    "fs_nebula_upsample",
-                    "fs_bright",
-                    "fs_downsample",
-                    "fs_blur_h",
-                    "fs_blur_v",
-                    "fs_composite",
-                ],
-            ),
-        ];
-
-        for (name, src, expected_eps) in shaders {
+        for (name, src, expected_eps) in crate::shaders::PROGRAMS {
             let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| {
                 panic!("WGSL parse failed in {name}:\n{}", e.emit_to_string(src))
             });
@@ -1019,19 +960,7 @@ mod tests {
     fn wgsl_shaders_have_no_inverted_numeric_smoothstep() {
         // WGSL 1.0 Section 17.5.19 and Apple Metal MSL declare `smoothstep(low, high, x)` with
         // `low >= high` undefined/indeterminate — guard every shader statically against regressions!
-        let shaders: [(&str, &str); 7] = [
-            (
-                "disk_compute.wgsl",
-                include_str!("shaders/disk_compute.wgsl"),
-            ),
-            ("backdrop.wgsl", include_str!("shaders/backdrop.wgsl")),
-            ("nebula_disk.wgsl", include_str!("shaders/nebula_disk.wgsl")),
-            ("particles.wgsl", include_str!("shaders/particles.wgsl")),
-            ("planets.wgsl", include_str!("shaders/planets.wgsl")),
-            ("overlays.wgsl", include_str!("shaders/overlays.wgsl")),
-            ("post.wgsl", include_str!("shaders/post.wgsl")),
-        ];
-        for (name, src) in shaders {
+        for (name, src, _) in crate::shaders::PROGRAMS {
             let bytes = src.as_bytes();
             let mut offset = 0usize;
             while let Some(rel) = src[offset..].find("smoothstep(") {
@@ -1079,7 +1008,7 @@ mod tests {
     fn planets_shader_uses_continuous_weights_without_hard_planet_kind_snaps() {
         // Ensure planets.wgsl only branches on special entity types (star=9, impact=10, moon=11, tail=12)
         // and NEVER snaps between planet classes (kind 0..8) with hard `if (kind > ...)` thresholds!
-        let src = include_str!("shaders/planets.wgsl");
+        let src = crate::shaders::PLANETS;
         let fs_body = src
             .split_once("fn shade(")
             .expect("planets.wgsl must contain the material shader")

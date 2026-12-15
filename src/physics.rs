@@ -1058,6 +1058,32 @@ struct Contact {
     sampled: bool,
 }
 
+enum SeedRegion {
+    Belt,
+    Inner,
+    Outer,
+}
+
+fn seed_orbit(
+    rng: &mut StdRng,
+    m_star: f64,
+    r: f64,
+    angle: f64,
+    ecc: f64,
+    inc_rad: f64,
+) -> (DVec3, DVec3) {
+    let v_k = (m_star / r).sqrt();
+    let x = r * angle.cos();
+    let z_coord = r * angle.sin();
+    let y = r * inc_rad.sin() * (rng.random::<f64>() * 2.0 - 1.0);
+    let speed_mod = 1.0 + ecc * (rng.random::<f64>() * 2.0 - 1.0) * 0.5;
+    let vx = v_k * angle.sin() * speed_mod;
+    let vz = -v_k * angle.cos() * speed_mod;
+    let vy = v_k * inc_rad * 0.55;
+
+    (DVec3::new(x, y, z_coord), DVec3::new(vx, vy, vz))
+}
+
 impl Simulation {
     fn build_stars(config: &SimConfig) -> Vec<StarBody> {
         let m_a = config.star_mass_solar.clamp(0.10, 2.0);
@@ -1454,10 +1480,81 @@ impl Simulation {
         self.sample_budget();
     }
 
-    /// Parameterized seeding shared across scenarios.
-    /// Uses the 1D `DiskGrid` condensation fronts (Silicate / H2O Snow Line / CO2 / CO),
-    /// top-heavy streaming-instability IMF (Schäfer et al. 2017; Izidoro et al. 2022),
-    /// Kokubo-Ida inner oligarchs, and Drążkowska & Alibert (2017) snow-line pebble pileup.
+    fn add_seed(
+        &mut self,
+        rng: &mut StdRng,
+        region: SeedRegion,
+        pos: DVec3,
+        vel: DVec3,
+        (mass_me, ice_me): (f64, f64),
+        t_mid: f64,
+    ) {
+        let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid, ice_me / mass_me);
+        let id = self.alloc_id();
+        let el = compute_orbital_elements(
+            pos,
+            vel,
+            self.host_mass_solar(),
+            mass_me * EARTH_MASS_IN_SOLAR,
+        );
+        // Draw order is part of a shared seed. Outer seeds have a fixed spin rate.
+        let spin_angle = rng.random::<f64>() * 2.0 * PI;
+        let (spin_rate, tilt_range) = match region {
+            SeedRegion::Belt => (0.6 + 1.6 * rng.random::<f64>(), 0.42),
+            SeedRegion::Inner => (0.8 + 1.4 * rng.random::<f64>(), 0.35),
+            SeedRegion::Outer => (1.2, 0.25),
+        };
+        self.bodies.push(Body {
+            id,
+            pos,
+            vel,
+            acc: DVec3::ZERO,
+            iron_me: mass_me * fe_f,
+            silicate_me: mass_me * si_f,
+            water_me: mass_me * h2o_f,
+            ice_me,
+            vapor_me: 0.,
+            gas_me: 0.0,
+            eq_temp_k: t_mid,
+            temperature_k: t_mid,
+            excess_heat_k: 0.0,
+            accretion_rate: 0.0,
+            spin_angle,
+            spin_rate,
+            axial_tilt: (rng.random::<f32>() - 0.5) * tilt_range,
+            impact_count: 0,
+            giant_impact_count: 0,
+            last_impact_age_myr: -100.0,
+            seed: rng.random::<f32>(),
+            alive: true,
+            birth_a_au: el.semi_major_axis_au,
+            birth_beyond_snow: t_mid <= SNOW_LINE_TEMP_K,
+            min_a_au: el.semi_major_axis_au,
+            migration: MigrationHistory::default(),
+            max_a_au: el.semi_major_axis_au,
+            photoevap_lost_me: 0.0,
+            xuv_tail_strength: 0.0,
+            is_rogue: false,
+            moons: Vec::new(),
+            semi_major_axis_au: el.semi_major_axis_au,
+            resolved_orbit: el.resolved_axis(),
+            eccentricity: el.eccentricity,
+            inclination_deg: el.inclination_deg,
+            periapsis_rad: el.periapsis_rad,
+            true_anomaly_rad: el.true_anomaly_rad,
+            age_myr_cache: 0.0,
+            envelope_epoch: (self.config.profile == FormationModel::Evolution)
+                .then_some(self.age_myr),
+            delivered_h2o_me: 0.,
+            impact_loss_me: 0.,
+            history: History::default(),
+            impact_scars: [[0.; 4]; 4],
+            scar_ages_myr: [0.; 4],
+            debris_epoch_myr: -100.,
+        });
+    }
+
+    /// Draw the belt, inner ring and outer seeds from the local disk inventory.
     fn seed_system(&mut self) {
         let mut rng = StdRng::seed_from_u64(self.config.seed);
         let m_star = self.host_mass_solar();
@@ -1510,14 +1607,7 @@ impl Simulation {
             let inc_rad = (0.006 + 0.028 * rng.random::<f64>())
                 * if rng.random::<bool>() { 1.0 } else { -1.0 };
 
-            let v_k = (m_star / r).sqrt();
-            let x = r * angle.cos();
-            let z_coord = r * angle.sin();
-            let y = r * inc_rad.sin() * (rng.random::<f64>() * 2.0 - 1.0);
-            let speed_mod = 1.0 + ecc * (rng.random::<f64>() * 2.0 - 1.0) * 0.5;
-            let vx = v_k * angle.sin() * speed_mod;
-            let vz = -v_k * angle.cos() * speed_mod;
-            let vy = v_k * inc_rad * 0.55;
+            let (pos, vel) = seed_orbit(&mut rng, m_star, r, angle, ecc, inc_rad);
 
             let t_mid = self.disk.sample_temp(r);
             let requested = 0.0004 + 0.0019 * rng.random::<f64>().powi(2);
@@ -1526,66 +1616,17 @@ impl Simulation {
                 continue;
             }
 
-            let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid, ice_me / base_mass);
-            let id = self.alloc_id();
-            let pos = DVec3::new(x, y, z_coord);
-            let vel = DVec3::new(vx, vy, vz);
-            let m_sol = base_mass * EARTH_MASS_IN_SOLAR;
-            let el = compute_orbital_elements(pos, vel, m_star, m_sol);
-
-            self.bodies.push(Body {
-                id,
+            self.add_seed(
+                &mut rng,
+                SeedRegion::Belt,
                 pos,
                 vel,
-                acc: DVec3::ZERO,
-                iron_me: base_mass * fe_f,
-                silicate_me: base_mass * si_f,
-                water_me: base_mass * h2o_f,
-                ice_me,
-                vapor_me: 0.,
-                gas_me: 0.0,
-                eq_temp_k: t_mid,
-                temperature_k: t_mid,
-                excess_heat_k: 0.0,
-                accretion_rate: 0.0,
-                spin_angle: rng.random::<f64>() * 2.0 * PI,
-                spin_rate: 0.6 + 1.6 * rng.random::<f64>(),
-                axial_tilt: (rng.random::<f32>() - 0.5) * 0.42,
-                impact_count: 0,
-                giant_impact_count: 0,
-                last_impact_age_myr: -100.0,
-                seed: rng.random::<f32>(),
-                alive: true,
-                birth_a_au: el.semi_major_axis_au,
-                birth_beyond_snow: t_mid <= SNOW_LINE_TEMP_K,
-                min_a_au: el.semi_major_axis_au,
-                migration: MigrationHistory::default(),
-                max_a_au: el.semi_major_axis_au,
-                photoevap_lost_me: 0.0,
-                xuv_tail_strength: 0.0,
-                is_rogue: false,
-                moons: Vec::new(),
-                semi_major_axis_au: el.semi_major_axis_au,
-                resolved_orbit: el.resolved_axis(),
-                eccentricity: el.eccentricity,
-                inclination_deg: el.inclination_deg,
-                periapsis_rad: el.periapsis_rad,
-                true_anomaly_rad: el.true_anomaly_rad,
-                age_myr_cache: 0.0,
-                envelope_epoch: (self.config.profile == FormationModel::Evolution)
-                    .then_some(self.age_myr),
-                delivered_h2o_me: 0.,
-                impact_loss_me: 0.,
-                history: History::default(),
-                impact_scars: [[0.; 4]; 4],
-                scar_ages_myr: [0.; 4],
-                debris_epoch_myr: -100.,
-            });
+                (base_mass, ice_me),
+                t_mid,
+            );
         }
 
-        // 2. Seed 10 inner silicate streaming-instability planetesimal seeds inside the snow line
-        //    (Izidoro et al. 2022 inner silicate-ring concentration). Every seed starts at sub-Lunar scale
-        //    (0.0036 - 0.0095 M_earth, << 0.12 M_earth planet threshold) so ZERO planets exist at t = 0!
+        // 2. Concentrate inner seeds in a silicate ring (Izidoro et al. 2022).
         let n_terrestrial = 10_usize;
         let mut r_ter_min = if m_star < 0.20 {
             self.disk.r_in * 1.45
@@ -1626,14 +1667,7 @@ impl Simulation {
             let inc_rad = (0.006 + 0.022 * rng.random::<f64>())
                 * if rng.random::<bool>() { 1.0 } else { -1.0 };
 
-            let v_k = (m_star / r).sqrt();
-            let x = r * angle.cos();
-            let z_coord = r * angle.sin();
-            let y = r * inc_rad.sin() * (rng.random::<f64>() * 2.0 - 1.0);
-            let speed_mod = 1.0 + ecc * (rng.random::<f64>() * 2.0 - 1.0) * 0.5;
-            let vx = v_k * angle.sin() * speed_mod;
-            let vz = -v_k * angle.cos() * speed_mod;
-            let vy = v_k * inc_rad * 0.55;
+            let (pos, vel) = seed_orbit(&mut rng, m_star, r, angle, ecc, inc_rad);
 
             let t_mid = self.disk.sample_temp(r);
             let local_sp = self.disk.sample_sigma_p(r);
@@ -1656,83 +1690,36 @@ impl Simulation {
             if mass_me <= 0.0 {
                 continue;
             }
-            let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid, ice_me / mass_me);
-            let id = self.alloc_id();
-            let pos = DVec3::new(x, y, z_coord);
-            let vel = DVec3::new(vx, vy, vz);
-            let el = compute_orbital_elements(pos, vel, m_star, mass_me * EARTH_MASS_IN_SOLAR);
-
-            self.bodies.push(Body {
-                id,
+            self.add_seed(
+                &mut rng,
+                SeedRegion::Inner,
                 pos,
                 vel,
-                acc: DVec3::ZERO,
-                iron_me: mass_me * fe_f,
-                silicate_me: mass_me * si_f,
-                water_me: mass_me * h2o_f,
-                ice_me,
-                vapor_me: 0.,
-                gas_me: 0.0,
-                eq_temp_k: t_mid,
-                temperature_k: t_mid,
-                excess_heat_k: 0.0,
-                accretion_rate: 0.0,
-                spin_angle: rng.random::<f64>() * 2.0 * PI,
-                spin_rate: 0.8 + 1.4 * rng.random::<f64>(),
-                axial_tilt: (rng.random::<f32>() - 0.5) * 0.35,
-                impact_count: 0,
-                giant_impact_count: 0,
-                last_impact_age_myr: -100.0,
-                seed: rng.random::<f32>(),
-                alive: true,
-                birth_a_au: el.semi_major_axis_au,
-                birth_beyond_snow: t_mid <= SNOW_LINE_TEMP_K,
-                min_a_au: el.semi_major_axis_au,
-                migration: MigrationHistory::default(),
-                max_a_au: el.semi_major_axis_au,
-                photoevap_lost_me: 0.0,
-                xuv_tail_strength: 0.0,
-                is_rogue: false,
-                moons: Vec::new(),
-                semi_major_axis_au: el.semi_major_axis_au,
-                resolved_orbit: el.resolved_axis(),
-                eccentricity: el.eccentricity,
-                inclination_deg: el.inclination_deg,
-                periapsis_rad: el.periapsis_rad,
-                true_anomaly_rad: el.true_anomaly_rad,
-                age_myr_cache: 0.0,
-                envelope_epoch: (self.config.profile == FormationModel::Evolution)
-                    .then_some(self.age_myr),
-                delivered_h2o_me: 0.,
-                impact_loss_me: 0.,
-                history: History::default(),
-                impact_scars: [[0.; 4]; 4],
-                scar_ages_myr: [0.; 4],
-                debris_epoch_myr: -100.,
-            });
+                (mass_me, ice_me),
+                t_mid,
+            );
         }
 
         // 3. Sample outer seeds near the ice enhancement where the disk permits.
-        let n_winners = 5_usize;
-        let mut win_r_min = (r_snow * 1.22).max(r_in_seed * 2.0);
-        let mut win_r_max = (r_out_seed * 0.78).max(win_r_min * 3.8);
+        let n_outer = 5_usize;
+        let mut outer_r_min = (r_snow * 1.22).max(r_in_seed * 2.0);
+        let mut outer_r_max = (r_out_seed * 0.78).max(outer_r_min * 3.8);
         if self.disk.outer_trunc_au > 0.0 {
             let r_t = self.disk.outer_trunc_au;
-            win_r_min = (r_snow * 1.12).max(r_in_seed * 1.35).min(r_t * 0.74);
-            win_r_min = win_r_min.max(r_in_seed);
-            win_r_max = (r_t * 0.96).max(win_r_min * 1.32).min(r_t);
+            outer_r_min = (r_snow * 1.12).max(r_in_seed * 1.35).min(r_t * 0.74);
+            outer_r_min = outer_r_min.max(r_in_seed);
+            outer_r_max = (r_t * 0.96).max(outer_r_min * 1.32).min(r_t);
         }
-        for w in 0..n_winners {
+        for w in 0..n_outer {
             if self.bodies.len() >= MAX_GPU_BODIES {
                 break;
             }
-            let frac = (w as f64 + 0.16 + 0.44 * rng.random::<f64>()) / n_winners as f64;
-            let r = (win_r_min.ln() + frac * (win_r_max.ln() - win_r_min.ln())).exp();
+            let frac = (w as f64 + 0.16 + 0.44 * rng.random::<f64>()) / n_outer as f64;
+            let r = (outer_r_min.ln() + frac * (outer_r_max.ln() - outer_r_min.ln())).exp();
             let t_mid = self.disk.sample_temp(r);
             let local_sp = self.disk.sample_sigma_p(r);
 
-            // Sub-Lunar streaming-instability planetesimal peaking near the water snow-line pileup
-            // with broad icy outer-disk support so 10-20 AU Uranus/Neptune cores emerge naturally
+            // Weight the local supply towards the snow line.
             let snow_peak = (-0.5 * ((r / (r_snow * 1.65)).ln() / 1.15).powi(2)).exp();
             let ring_solid_me = 2.0 * PI * r * r * local_sp * 0.00062;
             let mass_me = (ring_solid_me * (0.50 + 0.72 * snow_peak)).clamp(0.0064, 0.0108);
@@ -1751,58 +1738,14 @@ impl Simulation {
             let v_k = (m_star / r).sqrt();
             let pos = DVec3::new(r * angle.cos(), 0.0, r * angle.sin());
             let vel = DVec3::new(v_k * angle.sin(), 0.0, -v_k * angle.cos());
-            let (fe_f, si_f, h2o_f) = Self::condensation_chemistry(t_mid, ice_me / mass_me);
-            let id = self.alloc_id();
-            let el = compute_orbital_elements(pos, vel, m_star, mass_me * EARTH_MASS_IN_SOLAR);
-
-            self.bodies.push(Body {
-                id,
+            self.add_seed(
+                &mut rng,
+                SeedRegion::Outer,
                 pos,
                 vel,
-                acc: DVec3::ZERO,
-                iron_me: mass_me * fe_f,
-                silicate_me: mass_me * si_f,
-                water_me: mass_me * h2o_f,
-                ice_me,
-                vapor_me: 0.,
-                gas_me: 0.0,
-                eq_temp_k: t_mid,
-                temperature_k: t_mid,
-                excess_heat_k: 0.0,
-                accretion_rate: 0.0,
-                spin_angle: rng.random::<f64>() * 2.0 * PI,
-                spin_rate: 1.2,
-                axial_tilt: (rng.random::<f32>() - 0.5) * 0.25,
-                impact_count: 0,
-                giant_impact_count: 0,
-                last_impact_age_myr: -100.0,
-                seed: rng.random::<f32>(),
-                alive: true,
-                birth_a_au: el.semi_major_axis_au,
-                birth_beyond_snow: t_mid <= SNOW_LINE_TEMP_K,
-                min_a_au: el.semi_major_axis_au,
-                migration: MigrationHistory::default(),
-                max_a_au: el.semi_major_axis_au,
-                photoevap_lost_me: 0.0,
-                xuv_tail_strength: 0.0,
-                is_rogue: false,
-                moons: Vec::new(),
-                semi_major_axis_au: el.semi_major_axis_au,
-                resolved_orbit: el.resolved_axis(),
-                eccentricity: el.eccentricity,
-                inclination_deg: el.inclination_deg,
-                periapsis_rad: el.periapsis_rad,
-                true_anomaly_rad: el.true_anomaly_rad,
-                age_myr_cache: 0.0,
-                envelope_epoch: (self.config.profile == FormationModel::Evolution)
-                    .then_some(self.age_myr),
-                delivered_h2o_me: 0.,
-                impact_loss_me: 0.,
-                history: History::default(),
-                impact_scars: [[0.; 4]; 4],
-                scar_ages_myr: [0.; 4],
-                debris_epoch_myr: -100.,
-            });
+                (mass_me, ice_me),
+                t_mid,
+            );
         }
 
         for b in &mut self.bodies {

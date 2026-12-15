@@ -2,34 +2,11 @@
 // resolve the midplane and the inner cavity even at grazing angles. Integrate
 // premultiplied scattered light and extinction over each world-space interval.
 
-struct SceneUniforms {
-    view_proj: mat4x4<f32>,
-    viewport: vec4<f32>, // size in pixels, half-frustum tangents
-    camera_pos: vec4<f32>,
-    eye_from_focus: vec4<f32>,
-    camera_right: vec4<f32>,
-    camera_up: vec4<f32>,
-    camera_forward: vec4<f32>,
-    // x = time_sec, y = age_myr, z = gas_fraction, w = snow_line_au
-    time_and_disk: vec4<f32>,
-    // xyz = star linear RGB, w = star_visual_radius
-    star_color_rad: vec4<f32>,
-    // x = star_luminosity, y = star_flare, z = hz_inner, w = hz_outer
-    star_and_hz: vec4<f32>,
-    // x = show_nebula, y = r_in_au, z = r_out_au, w = giant_wake_count
-    flags: vec4<f32>,
-    // Up to 3 active stars (xyz = pos AU, w = visual radius)
-    star_pos_rad: array<vec4<f32>, 3>,
-    // Matching linear RGB + effective luminosity
-    star_col_lum: array<vec4<f32>, 3>,
-};
-
 struct GiantWake {
     // x = planet_azimuth_rad, y = radius_au, z = mass_weight, w = inv_width
     wake_params: vec4<f32>,
 };
 
-@group(0) @binding(0) var<uniform> scene: SceneUniforms;
 // Precomputed DiskGrid bins: x = sigma_eff_norm, y = pressure_rim, z = eta, w = gap_factor
 @group(0) @binding(1) var<storage, read> disk_bins: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> giants: array<GiantWake>;
