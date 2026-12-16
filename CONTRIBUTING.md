@@ -6,6 +6,8 @@ Install [rustup](https://rustup.rs/), Node.js 22+ and wasm-pack (`cargo install 
 
 `npm run dev` builds the release bundle and serves it at [127.0.0.1:8787](http://127.0.0.1:8787/). To rebuild while the server runs, use `npm run build` in another terminal.
 
+The [build](scripts/assemble-dist.mjs) pins the [offline cache](static/sw.js) to one release. After rebuilding, reload to check for an update, then close all tabs for that origin and reopen. To test offline, wait for the ready message in Controls, stop the server and open a fresh seed link.
+
 ## Where to make changes
 
 - [Simulation](src/physics.rs) schedules the two clocks. [Physics modules](src/physics) handle seeding, migration, growth, collisions and snapshots.

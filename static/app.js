@@ -1,5 +1,6 @@
 import { EPOCH_COLORS, formatAge, formatAuLabel, formatMass, formatMoonComp, formatSpeed, prefersReducedMotion, roundPercentagesTo100 } from './display.js';
 import { createAnalysis } from './analysis.js';
+import { setupInstall, setupWakeLock } from './install.js';
 import { createPlayback } from './playback.js';
 import { createSystemLineup } from './lineup.js';
 import {
@@ -59,6 +60,7 @@ function countLaunch() {
 }
 
 const DRAG_PICK_THRESHOLD_PX = 8;
+const randomSeed = () => String(crypto.getRandomValues(new Uint32Array(1))[0]);
 
 const CAMERA_ARROWS = {
   ArrowLeft: [-28, 0], ArrowRight: [28, 0], ArrowUp: [0, -22], ArrowDown: [0, 22],
@@ -212,6 +214,7 @@ async function boot() {
     applyCanvasSize(initialSize.w, initialSize.h);
     app = await AccretoApp.create(canvas);
     const frame = createPlayback(app, signal);
+    const setPlaying = setupWakeLock(signal, toast);
     if (compactGpu && typeof app.set_compact_gpu === 'function') {
       app.set_compact_gpu(true);
     }
@@ -363,6 +366,7 @@ async function boot() {
     const syncPlayPauseUi = () => {
       if (!app) return;
       const paused = app.is_paused();
+      setPlaying(!paused);
       const icon = paused ? '▶' : '⏸';
       const label = paused ? 'Resume simulation' : 'Pause simulation';
       for (const button of [playPauseBtn, analysisPlay, clockPlayBtn]) {
@@ -402,7 +406,8 @@ async function boot() {
       const changes = linkSettings(params, [...formationModel.options]);
       if (qScenario || qSeed || changes.length) {
         const targetSc = qScenario || scenarioSelect.value;
-        let cfgJson = app.load_scenario_with_seed(targetSc, qSeed || '');
+        const seed = qSeed || (targetSc === 'discovery' ? randomSeed() : '');
+        let cfgJson = app.load_scenario_with_seed(targetSc, seed);
         scenarioSelect.value = targetSc;
         captureScenarioBase(cfgJson);
         if (changes.length) {
@@ -451,7 +456,7 @@ async function boot() {
     setSpeedUi(replayingLink ? REPLAY_SPEED : DEFAULT_SPEED);
 
     const drawDisk = () => {
-      const seed = String(crypto.getRandomValues(new Uint32Array(1))[0]);
+      const seed = randomSeed();
       restoreFollowSpeed();
       const config = app.load_scenario_with_seed('discovery', seed);
       countAction('disk_drawn');
@@ -788,6 +793,14 @@ async function boot() {
       u.searchParams.set('seed', app.current_seed());
       const current = JSON.parse(app.config_json());
       shareSettings(u.searchParams, current, scenarioBaseCfg || current);
+      if (isTouchDevice() && navigator.share) {
+        try {
+          await navigator.share({ title: 'Accreto', url: u.href });
+          return;
+        } catch (error) {
+          if (error.name === 'AbortError') return;
+        }
+      }
       const ok = await copyTextSafe(u.toString());
       toast(ok ? `Seed link copied (${app.current_seed()})` : 'Copy failed — check permissions');
     });
@@ -1503,3 +1516,4 @@ async function boot() {
 }
 
 boot();
+setupInstall();

@@ -1,16 +1,29 @@
 {
-  "name": "Accreto — Solar System Formation",
+  "id": "/",
+  "name": "Accreto",
   "short_name": "Accreto",
-  "description": "Watch planets grow, migrate and collide in a disk of gas and solids.",
+  "lang": "en",
+  "description": "Watch planets grow, migrate and collide in a 3D simulation of solar system formation.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#05070d",
   "theme_color": "#05070d",
+  "categories": ["education", "science"],
   "icons": [
-    {
-      "src": "./favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
-    }
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "screenshots": [
+    { "src": "/previews/disk-wide.jpg", "sizes": "1280x800", "type": "image/jpeg", "form_factor": "wide", "label": "Growing planets, their orbits and the mass plot" },
+    { "src": "/previews/planet-wide.jpg", "sizes": "1280x800", "type": "image/jpeg", "form_factor": "wide", "label": "A ringed gas giant and its formation history" },
+    { "src": "/previews/disk-tall.jpg", "sizes": "430x900", "type": "image/jpeg", "form_factor": "narrow", "label": "Planets forming in the gas disk" },
+    { "src": "/previews/planet-tall.jpg", "sizes": "430x900", "type": "image/jpeg", "form_factor": "narrow", "label": "Following a gas giant and its moons" }
+  ],
+  "shortcuts": [
+    { "name": "Discover a random disk", "short_name": "New disk", "url": "/?scenario=discovery" },
+    { "name": "Orbital analysis", "url": "/?view=analysis" },
+    { "name": "Physics guide", "url": "/physics" }
   ]
 }

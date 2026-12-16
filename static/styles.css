@@ -83,7 +83,7 @@ body {
   align-items: center;
   justify-content: center;
   gap: 14px;
-  background: #000;
+  background: #05070d;
   color: var(--ink);
   font-size: 13px;
   letter-spacing: 0.04em;
@@ -96,19 +96,8 @@ body {
   pointer-events: none;
 }
 
-.loader {
-  width: 34px;
-  height: 34px;
-  border: 2px solid rgba(255, 255, 255, 0.16);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.9s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+.loading img {
+  border-radius: 23%;
 }
 
 /* Error / Device-lost Banner */
@@ -344,15 +333,29 @@ body.encounter-active #status-toast {
 }
 
 /* Glass settings drawer */
-.usage-privacy {
+.app-info {
   font-size: 12px;
   line-height: 1.5;
 }
 
-.usage-privacy summary,
-.usage-privacy label {
+.app-info summary,
+.app-info label {
   cursor: pointer;
   padding-block: 0.35rem;
+}
+
+.app-info label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#wake-choice {
+  justify-content: space-between;
+}
+
+@media (any-pointer: coarse) {
+  .app-info :is(summary, label, button) { min-height: 44px; padding-block: 12px; }
 }
 
 #controls-body {
@@ -1989,7 +1992,6 @@ kbd {
 
 /* Respect reduced motion across all CSS transitions & animations */
 @media (prefers-reduced-motion: reduce) {
-  .loader,
   .impact-flash {
     animation: none;
   }

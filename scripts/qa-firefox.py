@@ -16,6 +16,39 @@ from selenium.webdriver.support import expected_conditions as expected
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
 
+def check_install(browser):
+    WebDriverWait(browser, 45).until(
+        lambda b: b.execute_script("return !!navigator.serviceWorker.controller")
+    )
+    result = browser.execute_async_script("""
+        const done = arguments[0];
+        (async () => {
+            const manifest = await (await fetch(document.querySelector('link[rel="manifest"]').href)).json();
+            const touches = [...document.querySelectorAll('link[rel="apple-touch-icon"]')];
+            for (const {src, sizes} of [...manifest.icons, ...manifest.screenshots,
+                ...touches.map(link => ({src: link.href, sizes: link.sizes.value}))]) {
+                const img = new Image();
+                img.src = src;
+                await img.decode();
+                if (img.naturalWidth + 'x' + img.naturalHeight !== sizes) throw Error(src);
+            }
+            const name = (await caches.keys()).find(key => key.startsWith('accreto-'));
+            const cache = await caches.open(name);
+            const paths = (await cache.keys()).map(req => req.url.slice(location.origin.length));
+            return { paths, apple: touches.map(link => link.sizes.value), display: manifest.display };
+        })().then(done, err => done(String(err)));
+    """)
+    assert isinstance(result, dict), result
+    assert result["display"] == "standalone"
+    assert {"152x152", "167x167", "180x180"}.issubset(result["apple"])
+    paths = result["paths"]
+    assert {"/", "/physics", "/data/solar-reference.csv"}.issubset(paths)
+    assert any(p.endswith(".wasm") for p in paths)
+    assert any(p.startswith("/orbit-worker.") for p in paths)
+    assert all("?" not in p and not p.startswith("/api/") for p in paths)
+    print("Install icons, previews and offline cache passed")
+
+
 def check(browser, base, downloads):
     wait = WebDriverWait(browser, 45, poll_frequency=0.12)
     js = browser.execute_script
@@ -56,6 +89,7 @@ def check(browser, base, downloads):
         )
     )
     assert not element("error-banner").is_displayed(), element("error-banner").text
+    check_install(browser)
 
     def check_speed():
         clock = element("clock-speed-slider")

@@ -62,10 +62,17 @@ rewrite('index.html', [
   ].join('\n    ')],
 ]);
 
+// A Home Screen shortcut can start from a guide as well as the simulator.
+const appHead = read('index.html').split('\n')
+  .filter(line => /name="apple-mobile-web-app-title"|rel="(apple-touch-icon|icon|manifest)"/.test(line))
+  .map(line => line.trim()).join('\n    ');
 const css = asset('article.css');
 for (const page of [...articles, '404']) {
   const file = page + '.html';
-  const changes = [['href="/article.css"', `href="/${css}"`]];
+  const changes = [
+    ['<link rel="icon" type="image/svg+xml" href="/favicon.svg" />', appHead],
+    ['href="/article.css"', `href="/${css}"`],
+  ];
   if (read(file).includes(`src="/${page}.js"`)) {
     changes.push([`src="/${page}.js"`, `src="/${asset(page + '.js')}"`]);
   }
@@ -73,13 +80,34 @@ for (const page of [...articles, '404']) {
 }
 
 // Check downloads and chart inputs directly against their references.
-const required = new Set(['robots.txt', 'sitemap.xml', 'favicon.svg', 'manifest.json', 'og-card.png']);
+const manifest = JSON.parse(read('manifest.json'));
+const appAssets = [
+  ...Array.from(appHead.matchAll(/href="(.*?)"/g), m => m[1]),
+  ...manifest.icons.map(icon => icon.src),
+];
+const required = new Set(['robots.txt', 'sitemap.xml', 'og-card.png', ...manifest.screenshots.map(s => s.src)]);
 for (const file of [...articles.map(page => page + '.html'), ...immutable.filter(f => f.endsWith('.js'))]) {
   for (const [path] of read(file).matchAll(/data\/[\w.-]+\.(?:csv|json)/g)) required.add(path);
 }
 for (const file of required) {
   if (!existsSync(join(out, file))) throw Error(`Missing ${file} in ${out}`);
 }
+
+// Include interactive chart inputs, leaving the much larger downloads on demand.
+const offline = new Map([
+  ['/', 'index.html'],
+  ...articles.map(page => ['/' + page, page + '.html']),
+  ...[...immutable, 'data/solar-reference.csv', 'data/exoplanet-reference.csv',
+    'data/growth-tracks.json', 'data/frontiers-survey.json', 'data/balance-chart.json']
+    .map(file => ['/' + file, file]),
+  ...appAssets.map(path => [path, path]),
+]);
+const revision = createHash('sha256').update(read('sw.js'));
+for (const [url, file] of offline) revision.update(url).update(readFileSync(join(out, file)));
+rewrite('sw.js', [
+  ['__REVISION__', revision.digest('hex').slice(0, 16)],
+  ['__OFFLINE_FILES__', JSON.stringify([...offline.keys()], null, 2)],
+]);
 
 // Only exact asset paths get immutable caching. Keep HTML and data revalidatable.
 const paths = articles.flatMap(page => [page, page + '/', page + '.html']);

@@ -7,6 +7,12 @@
 
 ![Accreto showing planets forming in a disk](screenshot.png)
 
+## Install and use offline
+
+On iPad or iPhone, open Accreto in Safari, tap **Share** and choose **Add to Home Screen**. Enable **Open as Web App** and tap **Add**. Other browsers offer installation through their menus where supported.
+
+Open the installed app once while connected. Check **Controls → App settings** for offline readiness and the optional **Keep screen awake during playback** switch. The simulator, reference systems and guides work offline while the browser retains the files. Large research downloads need a connection. WebGPU is required for the simulation.
+
 ## Which disk grows a giant first?
 
 Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&z=0.50) with [1.5 times solar](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&z=1.50). Both start with seed 20260101.
@@ -15,7 +21,7 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 2. Compare the planet masses. Select a planet and open **Formation history** to see when it first captured gas.
 3. Use **Repeat original** to check the replay. Try another seed to see whether the pattern holds.
 
-**Share Seed** copies the applied starting conditions. Replays omit manual encounters. A comparison stays in the current tab until you clear it or reload.
+**Share Seed** opens the share sheet on supported touch devices or copies a link to the starting conditions. Replays omit manual encounters. A comparison stays in the current tab until you clear it or reload.
 
 ## Explore a system
 
