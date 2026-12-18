@@ -3,6 +3,17 @@
 use super::*;
 
 impl Body {
+    pub(super) fn update_elements(&mut self, m_star: f64) -> crate::units::OrbitalElements {
+        let el = compute_orbital_elements(self.pos, self.vel, m_star, self.total_mass_solar());
+        self.semi_major_axis_au = el.semi_major_axis_au;
+        self.resolved_orbit = el.resolved_axis();
+        self.eccentricity = el.eccentricity;
+        self.inclination_deg = el.inclination_deg;
+        self.periapsis_rad = el.periapsis_rad;
+        self.true_anomaly_rad = el.true_anomaly_rad;
+        el
+    }
+
     // Illustrative visibility window for particulate debris, not vapor lifetime.
     const DEBRIS_WINDOW_MYR: f64 = 0.02;
 

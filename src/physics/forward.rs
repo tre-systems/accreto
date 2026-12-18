@@ -106,7 +106,11 @@ impl Simulation {
             b.vel += b.acc * (h / 6.);
             let delta = b.vel * (0.5 * h);
             b.pos += delta;
-            self.drift_scratch.push(Some(Drift { delta, length: 0. }));
+            self.drift_scratch.push(Some(Drift {
+                delta,
+                second: DVec3::ZERO,
+                length: delta.length(),
+            }));
         }
         self.compute_accelerations();
         self.force_gradient();
@@ -128,7 +132,8 @@ impl Simulation {
             b.pos += delta;
             let d = drift.as_mut().unwrap();
             d.delta += delta;
-            d.length = d.delta.length();
+            d.second = delta;
+            d.length += delta.length();
         }
         self.compute_accelerations();
         for b in &mut self.bodies {

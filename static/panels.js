@@ -206,6 +206,7 @@ export function createSystemLab(app, actions, signal) {
   }
 
   function show(compare) {
+    actions.exitPreview();
     comparing = compare;
     byId('lab-discover').setAttribute('aria-pressed', String(!compare));
     byId('lab-compare').setAttribute('aria-pressed', String(compare));

@@ -31,6 +31,8 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 | **X** · Analysis | Compare masses, eccentricities and remaining solids. The lineup smooths and separates crowded planets. Analysis shows their measured orbits. |
 | Select a planet · **Esc** to release | Inspect growth, impacts and composition. Follow mode limits playback to keep the orbit readable. Releasing restores the system speed. |
 | Speed slider | Set a target from 0.00001× to 100×. Above 1×, open the clock to see the measured rate. Fast playback runs more steps while keeping the same accuracy settings. |
+| **Flow** | Slide the dashed ring across the disk to read pebble transport. Cyan moves inward, orange moves outward and gold rings mark traps. |
+| **Orrery** | Hold formation and explore the orbits under gravity. Pick a body, then choose **Follow one orbit**. **Formation** returns to the saved moment. |
 | Epoch clock | Compare system age with elapsed orbital years. Accreto accelerates growth relative to orbits, so a run spanning millions of years cannot establish long-term stability. |
 | **B** then **4** | Compare scattered light and a 1.3 mm dust illustration edge-on. Visible grains are tracers. Impacts use physical radii even when planets look larger. |
 | **V** | Compare the lineup with the Solar System. |

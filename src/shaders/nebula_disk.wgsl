@@ -107,7 +107,8 @@ fn intersect_cylinder_slab(ro: vec3<f32>, rd: vec3<f32>, r_max: f32, y_max: f32)
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let gas = scene.time_and_disk.z;
     let show_nebula = scene.flags.x;
-    let millimeter = show_nebula > 1.5;
+    let flow = show_nebula > 2.5;
+    let millimeter = show_nebula > 1.5 && !flow;
     if (show_nebula < 0.5 || gas < 0.004) {
         return vec4<f32>(0.0);
     }
@@ -378,6 +379,52 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (millimeter) {
         let luma = dot(accum, vec3<f32>(0.213, 0.715, 0.072));
         accum *= 4.5 / (1.0 + 4.0 * luma);
+    }
+    // A single midplane sample, independent of the volumetric ray steps.
+    // The moving strokes encode direction. Only their intensity encodes
+    // transport rate, so slow outward drift stays legible at every speed.
+    if (flow && abs(rd.y) > 0.025 && ro.y * rd.y < 0.0) {
+        let p = ro.xz - rd.xz * (ro.y / rd.y);
+        let r = max(length(p), 0.0001);
+        let cell = (log(r) - ln_r_in) * inv_ln_span_127;
+        if (cell >= 0.5 && cell <= 126.5) {
+            let k = u32(floor(cell - 0.5));
+            let face = mix(disk_bins[256u + k].x, disk_bins[257u + k].x, fract(cell - 0.5));
+            let trap = disk_bins[256u + u32(round(cell))].y;
+            let clock = disk_bins[260u].z;
+            let theta = atan2(p.y, p.x);
+            let lanes = theta * 11.459156 + log(r) * 8.5;
+            let lane = abs(fract(lanes) - 0.5);
+            let seed = hash21(vec2<f32>((floor(lanes) + 144.0) % 72.0, 4.1));
+            let phase = fract(clock * (0.55 + seed * 0.48) - sign(face) * cell * 0.21 + seed * 8.7);
+            let level = clamp(log(1.0 + abs(face) * 1.8) * 0.21, 0.0, 1.0);
+            let tint = select(vec3<f32>(0.12, 0.89, 1.6), vec3<f32>(1.75, 0.53, 0.1), face > 0.0);
+            let px = max(0.02, 3.0 * scene.viewport.w * length(ro) * inv_ln_span_127 / (scene.viewport.y * r));
+            let softness = clamp(px * 0.35, 0.04, 0.28);
+            let stroke = (1.0 - smoothstep(0.0, softness + 0.075, lane))
+                * exp(-phase * 13.0) * (1.0 - smoothstep(0.25, 1.4, px));
+            var ink = tint * level * (0.009 + stroke * (0.42 + seed));
+            let ring = abs(cell - round(cell));
+            ink += vec3<f32>(1.6, 0.95, 0.22) * trap * exp(-ring / max(0.09, px));
+            let snow = abs(log(r / max(r_snow, 0.001))) * inv_ln_span_127;
+            let ice = min(log(1.0 + disk_bins[261u].z) * 0.25, 1.0);
+            ink += vec3<f32>(0.42, 0.66, 1.35) * (0.62 * exp(-snow / max(0.075, px))
+                + ice * exp(-snow * 0.72) * noise2(p * 6.0 + vec2<f32>(clock * 0.5)) * 0.42);
+            let marker = abs(cell - disk_bins[260u].w - 0.5);
+            ink += vec3<f32>(0.8) * exp(-marker / max(0.055, px)) * smoothstep(0.1, 0.3, fract(theta * 12.732395));
+            for (var i = 0u; i < 4u; i += 1u) {
+                let planet = disk_bins[256u + i].zw;
+                let d = p - planet;
+                let u = length(d) * 1.55 / max(length(planet), 0.01);
+                if (u < 0.16 && dot(planet, planet) > 0.0) {
+                    let arm = sin(atan2(d.y, d.x) - theta + u * 13.0);
+                    let pulse = exp(-fract(u * 13.0 + clock) * 3.2);
+                    ink += vec3<f32>(1.15, 0.5, 0.24) * exp(-arm * arm * 13.0)
+                        * (1.0 - smoothstep(0.06, 0.16, u)) * (0.45 + pulse);
+                }
+            }
+            accum += ink * smoothstep(0.025, 0.22, abs(rd.y));
+        }
     }
     return vec4<f32>(accum, disk_alpha) * smoothstep(0.004, 0.018, gas);
 }

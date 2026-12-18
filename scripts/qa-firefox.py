@@ -287,6 +287,74 @@ def check(browser, base, downloads):
     assert not element("analysis").is_displayed()
     print("Analysis, linked selection, keyboard, speed restoration and layouts passed")
 
+    # Use an exact replay point so changes to either clock are detectable.
+    browser.get(base + "?scenario=solar-analog&seed=20260101&age=2.50")
+    wait.until(
+        lambda _: (
+            element("stamp-age").text == "2.50 Myr"
+            and element("clock-play-btn").get_attribute("aria-label")
+            == "Resume simulation"
+        )
+    )
+    original = (element("stamp-age").text, element("stamp-orbits").text, check_speed())
+    click("flow-btn")
+    wait.until(lambda _: "M⊕/Myr" in element("flow-rate").text)
+    assert "AU" in element("flow-snow").text
+    initial_radius = element("flow-radius").text
+    element("flow-face").send_keys(Keys.END)
+    wait.until(lambda _: element("flow-radius").text != initial_radius)
+    assert (
+        element("flow-face").get_attribute("aria-valuetext")
+        == element("flow-radius").text
+    )
+    click("orrery-btn")
+    wait.until(lambda _: "km/s" in element("orbit-speed").text)
+    assert element("stamp-age").text == original[0]
+    assert element("stamp-epoch").text == "Formation held"
+    start = element("orbit-elapsed").text
+    wait.until(lambda _: element("orbit-elapsed").text != start)
+    target = Select(element("orbit-body"))
+    target.select_by_index(0)
+    wait.until(
+        lambda _: (
+            element("orbit-period").text and "NaN" not in element("orbit-period").text
+        )
+    )
+    before = target.first_selected_option.text
+    assert float(element("orbit-near").text.split()[0]) <= float(
+        element("orbit-far").text.split()[0]
+    )
+    click("orbit-lap")
+    wait.until(lambda _: "One orbit in" in element("orbit-status").text)
+    assert element("clock-play-btn").get_attribute("aria-label") == "Resume simulation"
+    assert before == target.first_selected_option.text
+    assert element("stamp-age").text == original[0]
+    for width, height in [(320, 568), (390, 844), (844, 390), (1200, 810)]:
+        viewport(width, height)
+        assert js("""
+            const panel = document.getElementById("orrery-panel");
+            const box = panel.getBoundingClientRect();
+            return panel.scrollWidth <= panel.clientWidth && box.left >= 0 &&
+                box.right <= innerWidth && box.bottom <= innerHeight;
+        """), (width, height)
+        assert "NaN" not in element("epoch-stamp").text
+    click("formation-btn")
+    wait.until(lambda _: element("stamp-orbits").text == original[1])
+    assert original == (
+        element("stamp-age").text,
+        element("stamp-orbits").text,
+        check_speed(),
+    )
+    assert element("clock-play-btn").get_attribute("aria-label") == "Resume simulation"
+    click("orrery-btn")
+    key(Keys.ESCAPE)
+    wait.until(lambda _: not element("orrery-panel").is_displayed())
+    assert element("stamp-age").text == original[0]
+    click("clock-play-btn")
+    wait.until(lambda _: element("stamp-age").text != original[0])
+    assert not element("error-banner").is_displayed()
+    print("Pebble flow, orbital turn, clock isolation and return to formation passed")
+
     # A short disk lifetime exercises the transition in an ordinary browser run.
     browser.get(
         base

@@ -131,6 +131,7 @@ impl HeadlessSystem {
 pub struct AccretoApp {
     graphics: Graphics,
     sim: Simulation,
+    preview: Option<physics::orrery::Preview>,
     draft: SimConfig,
     camera: Camera,
     renderer: Renderer,
@@ -168,6 +169,7 @@ impl AccretoApp {
             graphics,
             draft: sim.config.clone(),
             sim,
+            preview: None,
             camera,
             renderer,
             visual: VisualSettings::default(),
@@ -192,7 +194,11 @@ impl AccretoApp {
     pub fn resize(&mut self, width: u32, height: u32) {
         if self.graphics.resize(width, height) {
             let (w, h) = self.graphics.size;
+            let old = self.camera.aspect;
             self.camera.set_aspect(w, h);
+            if self.preview.is_some() && (old - self.camera.aspect).abs() > 0.01 {
+                self.frame_orbit();
+            }
             self.renderer.resize(
                 &self.graphics.device,
                 &self.graphics.queue,
@@ -222,12 +228,19 @@ impl AccretoApp {
             let deadline = clock
                 .as_ref()
                 .map_or(f64::INFINITY, |c| c.now() + budget_ms);
-            self.sim.step_with_budget(
-                dt,
-                self.speed_mult,
-                self.stop_age.unwrap_or(f64::INFINITY),
-                || clock.as_ref().is_some_and(|c| c.now() >= deadline),
-            )
+            if self.preview.is_some() {
+                self.preview_frame(dt * self.speed_mult, || {
+                    clock.as_ref().is_some_and(|c| c.now() >= deadline)
+                });
+                (0., 0.)
+            } else {
+                self.sim.step_with_budget(
+                    dt,
+                    self.speed_mult,
+                    self.stop_age.unwrap_or(f64::INFINITY),
+                    || clock.as_ref().is_some_and(|c| c.now() >= deadline),
+                )
+            }
         } else {
             (0.0, 0.0)
         };
@@ -236,6 +249,7 @@ impl AccretoApp {
 
     fn draw(&mut self, dt: f64, analysis: bool, dt_orb_code: f64, dt_myr: f64) {
         if !self.paused
+            && self.preview.is_none()
             && self
                 .stop_age
                 .is_some_and(|age| self.sim.age_myr + 1e-10 >= age)
@@ -288,7 +302,11 @@ impl AccretoApp {
             };
             (None, star_min)
         };
-        self.camera.set_min_distance(min_cam_dist);
+        self.camera.set_min_distance(if self.preview.is_some() {
+            0.08
+        } else {
+            min_cam_dist
+        });
         self.camera.update(dt as f32, followed_pos, self.paused);
 
         let mut needs_reconfigure = false;
@@ -368,6 +386,12 @@ impl AccretoApp {
     /// Return a JSON snapshot of current epoch, stellar parameters, counts, selected body, and Mass-Distance chart data.
     pub fn telemetry_json(&mut self) -> String {
         let mut snap = self.sim.snapshot();
+        // Keep the formation clock and budget readings anchored together.
+        // The isolated elapsed time is reported separately in orrery_json.
+        if let Some(saved) = &self.preview {
+            snap.orbital_years = saved.formation.orbital_years;
+            snap.post_gas_years = saved.formation.post_gas_years();
+        }
         self.sim.selection_merger = None;
         snap.planet_scale_mode = self.visual.scale_mode;
         if let Some(id) = self.sim.selected_body_id
@@ -688,6 +712,29 @@ impl AccretoApp {
 
     // === Visual Overlay Controls ===
 
+    pub fn set_flow(&mut self, enabled: bool, face: usize) {
+        self.visual.flow = enabled;
+        self.visual.flow_face = face.min(disk::GRID_BINS - 2);
+        self.renderer.mark_dirty();
+    }
+
+    pub fn flow_json(&self) -> String {
+        let d = &self.sim.disk;
+        let k = self.visual.flow_face;
+        let traps: Vec<_> = (1..disk::GRID_BINS)
+            .filter(|&i| d.trap_at(i))
+            .map(|i| d.r[i])
+            .collect();
+        serde_json::json!({
+            "radius": (d.r[k] + d.r[k+1]) * 0.5,
+            "flux": d.flux[k],
+            "traps": traps,
+            "sublimation": d.sublimated_me_myr,
+            "active": self.sim.gas_fraction > 0.004 && d.total_pebble_mass_me > 1e-6,
+        })
+        .to_string()
+    }
+
     pub fn set_show_nebula(&mut self, show: bool) {
         self.visual.show_nebula = show;
     }
@@ -818,6 +865,10 @@ impl AccretoApp {
     }
 
     pub fn select_body(&mut self, id: u32) {
+        if self.preview.is_some() {
+            self.track_orbit(id);
+            return;
+        }
         let same_body = self.sim.selected_body_id == Some(id);
         if let Some(b) = self.sim.body_by_id(id) {
             let pos = self.sim.display_position(b);

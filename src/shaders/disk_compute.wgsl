@@ -305,13 +305,9 @@ fn main(
                 // Right-handed +Y prograde tangential unit vector: t_hat = (+r_hat.y, -r_hat.x)
                 let t_hat = vec2<f32>(r_hat.y, -r_hat.x);
 
-                // Suppress the single-star inner magnetospheric cavity's negative-eta wall for dust tracers so
-                // grains never stall in an artificial ring near the star; preserve negative-eta ALMA dust
-                // trapping at both planet-carved gaps and Artymowicz-Lubow circumbinary cavities!
-                let eta_raw = bin.z;
-                let suppress_inner_wall = !is_cb && r_xz < max(r_in_safe * 2.8, r_sub * 1.15);
-                let eta_local = select(eta_raw, max(eta_raw, 0.0012), suppress_inner_wall);
-                let v_gas_t = v_k_now * (1.0 - eta_local);
+                // Match the disk pressure gradient, including the outward
+                // drift on the inner side of a pressure maximum.
+                let v_gas_t = v_k_now * sqrt(max(1.0 - 2.0 * bin.z, 0.0));
                 let v_gas = vec3<f32>(t_hat.x * v_gas_t, 0.0, t_hat.y * v_gas_t);
 
                 // Inverse-Stokes stopping rate with f32 Taylor guard (zero underflow at 0.05x-0.30x @ 120 FPS!)

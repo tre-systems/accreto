@@ -130,6 +130,23 @@
           </li>
         </ul>
         <p>
+          <strong>Orrery</strong> holds system age fixed. It copies the last complete gravitational
+          step and advances only the orbital motion. The disk, growth and migration pause.
+          The clock shows elapsed orbital time from that point and the target playback rate.
+          Choosing <strong>Formation</strong> or <strong>Flow</strong> restores the saved run,
+          including its speed and pause setting.
+        </p>
+        <p>
+          Choose a body to see its speed relative to the host, its period and the nearest and
+          farthest points of its current Kepler ellipse. For a close binary the host is the
+          inner pair’s centre of mass. <strong>Follow one orbit</strong> pauses on the first
+          completed step after a full turn projected onto the initial orbital plane.
+          Perturbations can make this time differ from the estimated period.
+          The preview stops at a detected contact or escape. It inherits the formation model’s
+          approximations, including omitted forces between small seeds in large systems.
+          A completed turn cannot establish long-term stability.
+        </p>
+        <p>
           Every disk update spans 0.026 years of orbital motion. That corresponds
           to 1,850 years of growth during migration and 462.5 years after the gas cutoff.
           The disk, growth and mass loss update at that boundary. Taking more
@@ -176,10 +193,10 @@
           </p>
         </details>
         <p>
-          The code checks each monitored pair along the line joining the start
-          and end of a step.
-          It checks for inward contact at the sum of the physical radii, even when both
-          endpoints lie outside it. Each body takes part in at most one encounter per
+          Accreto checks each straight part of the numerical path separately.
+          It tests monitored pairs at the sum of their physical radii and follows
+          moving stars when checking for stellar crossings. A pass can count even
+          when both endpoints lie outside the surface. Each body takes part in at most one encounter per
           substep. Curved paths and simultaneous encounters remain approximate.
         </p>
         <p>
@@ -485,6 +502,20 @@
 
       <section id="s04">
         <h2><span class="num">04</span>Pebble drift and dust traps</h2>
+        <p>
+          Choose <strong>Flow</strong> and move the dashed ring to sample a boundary between
+          disk cells. The rate in Earth masses per million years measures the mass that crosses
+          that boundary during the last disk update, divided by the update duration.
+          Cyan strokes point inward and orange strokes point outward. Brightness increases with
+          transport rate. The animation uses an illustrative speed so both directions stay visible.
+        </p>
+        <p>
+          A gold ring marks a cell receiving pebbles from both sides of a pressure maximum.
+          The blue ring follows the water snow line. Its glow responds to ice turning to vapour
+          across the disk. Orange curls highlight up to four rapidly accreting bodies, including
+          those gaining gas. The radial model cannot resolve the paths of individual grains
+          into a planet. The curls and the visible dust particles illustrate these processes.
+        </p>
         <p>
           Every preset begins with zero planets. The model draws up to 141 sub-lunar seeds
           from local bins in the disk. Each seed receives only the solid mass those bins
@@ -1064,7 +1095,13 @@
             12% of the shorter of the crossing time <var>d</var>/<var>v</var> and
             the gravitational time √(<var>d</var>³/(<var>G</var>(<var>m</var>₁ + <var>m</var>₂))),
             using relative speed and a separation bounded below by contact.
-            Near a star the target is 20% of √(<var>d</var>³/(<var>G M</var>★)).
+            Inside four contact distances the fraction falls to 4%.
+            Near a star, standard steps target at most 20% of √(<var>d</var>³/(<var>G M</var>★))
+            and about 28% of the local crossing time. Fine steps and Orrery target
+            2π/64 of the shorter timescale.
+            The removal radius represents tidal disruption. It scales as
+            0.014&nbsp;AU × (<var>M</var>★/<var>M</var>☉)<sup>0.45</sup>, limited to
+            0.008–0.022&nbsp;AU. A removal does not establish that a planet struck the stellar surface.
             These adaptive steps improve resolution but can still introduce orbital
             drift. Timestep checks matter most for close, eccentric orbits.
           </p>

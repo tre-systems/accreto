@@ -2,6 +2,29 @@
 
 use super::*;
 
+impl Drift {
+    // The forward integrator bends at the midpoint. Its chord can both
+    // miss a crossing and cut inside a surface the actual path avoids.
+    fn entry(end: DVec3, total: DVec3, second: DVec3, radius: f64) -> Option<(DVec3, DVec3)> {
+        if second == DVec3::ZERO {
+            return Simulation::encounter_entry(end, total, radius).map(|p| (p, total));
+        }
+        let first = total - second;
+        Simulation::encounter_entry(end - second, first, radius)
+            .map(|p| (p, 2. * first))
+            .or_else(|| Simulation::encounter_entry(end, second, radius).map(|p| (p, 2. * second)))
+    }
+
+    pub(super) fn hits_star(self, end: DVec3, star: DVec3, radius: f64) -> bool {
+        let reach = radius + self.length + star.length();
+        let d2 = end.length_squared();
+        d2 < radius * radius
+            || (d2 <= reach * reach
+                && ((end - (self.delta - star)).length_squared() < radius * radius
+                    || Self::entry(end, self.delta - star, self.second, radius).is_some()))
+    }
+}
+
 impl Simulation {
     fn contact_limits(&self) -> (f64, f64) {
         if self.physical_contact {
@@ -79,19 +102,19 @@ impl Simulation {
         let fine = self.fine_orbits_active();
 
         // The tidal disruption radius is common to all bodies at each star.
-        let mut disruption2 = [0.; 3];
+        let mut disruption = [0.; 3];
         for (i, s) in self.stars.iter().enumerate() {
             let r = (0.014 * s.mass_solar.powf(0.45)).clamp(0.008, 0.022);
-            disruption2[i] = r * r;
+            disruption[i] = r;
         }
 
         // 1. Starfall onto ANY bound star & hyperbolic ejections (exiting rogues leave cleanly!)
-        for b in &mut self.bodies {
+        for (b, drift) in self.bodies.iter_mut().zip(&self.drift_scratch) {
             if !b.alive {
                 continue;
             }
             let mut hit_star = false;
-            for (s, &r_eat2) in self.stars.iter().zip(&disruption2) {
+            for (idx, s) in self.stars.iter().enumerate() {
                 let d2 = (b.pos - s.pos).length_squared();
                 // A scattered body can plunge far inside the disk edge within
                 // one tick. Resolve motion about the actual star even there.
@@ -103,16 +126,27 @@ impl Simulation {
                         let crossing = d2 / (b.vel - s.vel).length_squared().max(1e-30);
                         (2. * PI / 64.).powi(2) * orbital.min(crossing)
                     } else {
-                        0.04 * d2 * d2.sqrt() / s.mass_solar
+                        // A hyperbolic visitor can outrun the local orbital clock.
+                        (0.04 * orbital)
+                            .min(0.08 * d2 / (b.vel - s.vel).length_squared().max(1e-30))
                     };
                     limit2 = limit2.min(bound);
                 }
-                if d2 < r_eat2 {
+                // Published migration controls retain their endpoint criterion.
+                if d2 < disruption[idx] * disruption[idx]
+                    || (refine
+                        && drift.is_some_and(|d| {
+                            d.hits_star(b.pos - s.pos, self.star_drift[idx], disruption[idx])
+                        }))
+                {
                     hit_star = true;
                     break;
                 }
             }
             if hit_star {
+                if self.preview {
+                    return true;
+                }
                 self.monitor.transfers.stellar_me += b.total_mass_me();
                 b.alive = false;
                 if !b.is_rogue {
@@ -127,6 +161,9 @@ impl Simulation {
                 let mu = m_tot_stars + b.total_mass_solar();
                 let energy = 0.5 * b.vel.length_squared() - mu / r;
                 if energy > 0.0 {
+                    if self.preview {
+                        return true;
+                    }
                     self.monitor.transfers.ejected_me += b.total_mass_me();
                     b.alive = false;
                     if !b.is_rogue {
@@ -186,8 +223,13 @@ impl Simulation {
                     continue;
                 }
                 let drift = dj.delta - di.delta;
-                if let Some(entry) = Self::encounter_entry(diff, drift, sum_r) {
-                    self.resolve_pair_collision(i, j, entry, drift / dt_orb);
+                if let Some((entry, velocity_step)) =
+                    Drift::entry(diff, drift, dj.second - di.second, sum_r)
+                {
+                    if self.preview {
+                        return true;
+                    }
+                    self.resolve_pair_collision(i, j, entry, velocity_step / dt_orb);
                     // Neither survivor followed its old drift after contact. Do
                     // not replay either path against a third body in this step.
                     self.drift_scratch[j] = None;

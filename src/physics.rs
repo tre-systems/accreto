@@ -19,6 +19,7 @@ pub mod experiments;
 mod forward;
 mod growth;
 mod migration;
+pub(crate) mod orrery;
 mod seeding;
 mod snapshot;
 mod stability;
@@ -593,6 +594,8 @@ pub struct Simulation {
     parts_left: usize,
     next_id: u32,
     event_counter: u64,
+    #[bitcode(skip)]
+    pub(crate) preview: bool,
     // Reusable work buffers.
     #[bitcode(skip)]
     perturber_scratch: Vec<DiskPerturber>,
@@ -600,6 +603,8 @@ pub struct Simulation {
     torque_scratch: Vec<migration::MassFactors>,
     #[bitcode(skip)]
     drift_scratch: Vec<Option<Drift>>,
+    #[bitcode(skip)]
+    star_drift: [DVec3; 3],
     coll_rad_scratch: Vec<f64>,
     phys_rad_scratch: Vec<f64>,
     #[bitcode(skip)]
@@ -637,6 +642,7 @@ impl GravitySource {
 #[derive(Debug, Clone, Copy)]
 struct Drift {
     delta: DVec3,
+    second: DVec3,
     length: f64,
 }
 
@@ -885,7 +891,8 @@ impl Simulation {
 
     #[inline]
     fn fine_orbits_active(&self) -> bool {
-        self.config.fine_orbits && self.cutoff.is_some() && !self.reference_dynamics
+        self.preview
+            || (self.config.fine_orbits && self.cutoff.is_some() && !self.reference_dynamics)
     }
 
     // Inside the single-star removal surface there is no long-lived orbit
@@ -919,7 +926,7 @@ impl Simulation {
     fn orbital_subdivisions(&self, m_star: f64) -> usize {
         // Even a low-mass seed can cross a planet's orbit. Resolve its motion
         // before it grows across the mutual-gravity mass threshold.
-        let late = self.cutoff.is_some() && !self.reference_dynamics;
+        let late = self.preview || (self.cutoff.is_some() && !self.reference_dynamics);
         let fine = self.fine_orbits_active();
         let mut r_min_active = 0.6_f64;
         for b in &self.bodies {
@@ -993,7 +1000,15 @@ impl Simulation {
         let dv = self.bodies[j].vel - self.bodies[i].vel;
         let mu = self.bodies[i].total_mass_solar() + self.bodies[j].total_mass_solar();
         let d2 = dist2.max(contact * contact);
-        (0.12 * 0.12) * d2 / dv.length_squared().max(mu / d2.sqrt())
+        // Resolve near-contact deflections more finely without slowing
+        // distant approaches to the enlarged formation encounter surface.
+        let physical = self.phys_rad_scratch[i] + self.phys_rad_scratch[j];
+        let fraction = if dist2 < 16. * physical * physical {
+            0.04
+        } else {
+            0.12
+        };
+        fraction * fraction * d2 / dv.length_squared().max(mu / d2.sqrt())
     }
 
     fn set_step_limit(&mut self, limit2: f64) {
@@ -1009,6 +1024,17 @@ impl Simulation {
         let mut limit2 = f64::INFINITY;
         let n = self.bodies.len();
         for (i, a) in self.bodies.iter().enumerate() {
+            // A preview may start in the middle of a stellar encounter.
+            if self.preview {
+                for star in &self.stars {
+                    let d2 = a.pos.distance_squared(star.pos);
+                    if d2 < 0.25 {
+                        let crossing = d2 / a.vel.distance_squared(star.vel).max(1e-30);
+                        let orbital = d2 * d2.sqrt() / star.mass_solar;
+                        limit2 = limit2.min((2. * PI / 64.).powi(2) * orbital.min(crossing));
+                    }
+                }
+            }
             for (j, b) in self.bodies.iter().enumerate().skip(i + 1) {
                 if n > 24 && a.is_minor() && b.is_minor() {
                     continue;
@@ -1066,7 +1092,14 @@ impl Simulation {
         let mut focus = DVec3::ZERO;
         let mut start_focus = DVec3::ZERO;
         let mut velocity = DVec3::ZERO;
-        for inner in &self.bodies {
+        // In Orrery the drawn ellipse and measured turn share the host
+        // frame used for the displayed osculating elements.
+        let inner_bodies = if self.preview {
+            &[][..]
+        } else {
+            &self.bodies[..]
+        };
+        for inner in inner_bodies {
             if !inner.alive || inner.id == body.id || inner.is_rogue || !inner.resolved_orbit {
                 continue;
             }
@@ -1363,13 +1396,7 @@ impl Simulation {
         }
         // Update cached orbital elements, provenance bounds
         for b in &mut self.bodies {
-            let el = compute_orbital_elements(b.pos, b.vel, m_star, b.total_mass_solar());
-            b.semi_major_axis_au = el.semi_major_axis_au;
-            b.resolved_orbit = el.resolved_axis();
-            b.eccentricity = el.eccentricity;
-            b.inclination_deg = el.inclination_deg;
-            b.periapsis_rad = el.periapsis_rad;
-            b.true_anomaly_rad = el.true_anomaly_rad;
+            let el = b.update_elements(m_star);
             b.age_myr_cache = self.age_myr;
             b.evolve_moons(
                 m_star,
@@ -1685,7 +1712,8 @@ impl Simulation {
                 continue;
             }
             s.vel += s.acc * half_dt;
-            s.pos += s.vel * dt_orb;
+            self.star_drift[idx] = s.vel * dt_orb;
+            s.pos += self.star_drift[idx];
         }
         self.drift_scratch.clear();
         for b in &mut self.bodies {
@@ -1697,13 +1725,16 @@ impl Simulation {
             let drift = b.vel * dt_orb;
             self.drift_scratch.push(Some(Drift {
                 delta: drift,
+                second: DVec3::ZERO,
                 length: drift.length(),
             }));
             b.pos += drift;
         }
+        let mut flyby_drift = DVec3::ZERO;
         if self.flyby_star.active {
             self.flyby_star.vel += self.flyby_star.acc * half_dt;
-            self.flyby_star.pos += self.flyby_star.vel * dt_orb;
+            flyby_drift = self.flyby_star.vel * dt_orb;
+            self.flyby_star.pos += flyby_drift;
         }
 
         self.compute_accelerations();
@@ -1726,8 +1757,9 @@ impl Simulation {
             let f_vel = self.flyby_star.vel;
             let f_mass = self.flyby_star.mass_solar;
             // Cull any body plunging directly into the flyby star's photosphere (< 0.008 AU)
-            for b in &mut self.bodies {
-                if b.alive && (b.pos - f_pos).length_squared() < 0.008 * 0.008 {
+            for (b, drift) in self.bodies.iter_mut().zip(&self.drift_scratch) {
+                if b.alive && drift.is_some_and(|d| d.hits_star(b.pos - f_pos, flyby_drift, 0.008))
+                {
                     self.monitor.transfers.ejected_me += b.total_mass_me();
                     b.alive = false;
                     self.ejected_count += 1;
@@ -1753,7 +1785,7 @@ impl Simulation {
             }
         }
 
-        if self.gas_fraction > TORQUE_CUTOFF {
+        if dt_myr > 0. && self.gas_fraction > TORQUE_CUTOFF {
             self.apply_emergent_disk_torques(dt_orb, dt_myr, false);
         }
     }

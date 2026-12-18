@@ -48,7 +48,11 @@ impl AccretoApp {
     }
 
     pub fn worker_session(&self) -> u32 {
-        if self.paused || self.speed_mult < 10. || self.sim.selected_body_id.is_some() {
+        if self.preview.is_some()
+            || self.paused
+            || self.speed_mult < 10.
+            || self.sim.selected_body_id.is_some()
+        {
             0
         } else {
             self.simulation_id

@@ -283,6 +283,8 @@ impl Simulation {
             perturber_scratch: Vec::with_capacity(32),
             torque_scratch: Vec::with_capacity(MAX_GPU_BODIES),
             drift_scratch: Vec::with_capacity(MAX_GPU_BODIES),
+            star_drift: [DVec3::ZERO; 3],
+            preview: false,
             coll_rad_scratch: Vec::with_capacity(MAX_GPU_BODIES),
             phys_rad_scratch: Vec::with_capacity(MAX_GPU_BODIES),
             stir_scratch: Vec::with_capacity(64),
@@ -334,6 +336,7 @@ impl Simulation {
         self.orbital_years = 0.0;
         self.cutoff = None;
         self.step_limit2 = f64::INFINITY;
+        self.star_drift.fill(DVec3::ZERO);
         self.gas_fraction = 1.0;
         self.total_impacts = 0;
         self.giant_mergers = 0;

@@ -122,6 +122,11 @@ pub struct DiskGrid {
     pub r_co2: f64,
     pub r_co: f64,
 
+    /// Signed pebble transport across each outer face in Earth masses/Myr.
+    /// A positive value means outward. The final outer face is closed.
+    pub(crate) flux: [f64; GRID_BINS],
+    pub(crate) sublimated_me_myr: f64,
+
     /// First bank is shared with the tracer integrator (gas, rim, eta, gap).
     /// The second stores optical inputs (H/r, pebbles, H_peb/H, kelvins).
     pub gpu_bins: [[f32; 4]; GRID_BINS * 2],
@@ -273,6 +278,8 @@ impl DiskGrid {
             r_snow: 3.0,
             r_co2: 8.0,
             r_co: 20.0,
+            flux: [0.; GRID_BINS],
+            sublimated_me_myr: 0.,
             gpu_bins: [[0.0; 4]; GRID_BINS * 2],
             log_pressure_ring: None,
             transport_bands: None,
@@ -552,6 +559,7 @@ impl DiskGrid {
         if transfer == 0. {
             return;
         }
+        self.sublimated_me_myr += transfer.max(0.) * self.area[k];
         self.ice[k] -= transfer;
         self.vapor[k] += transfer;
         self.sigma_p[k] -= transfer;
@@ -599,6 +607,8 @@ impl DiskGrid {
             return;
         }
 
+        self.flux.fill(0.);
+        self.sublimated_me_myr = 0.;
         // 1. Update midplane thermodynamics T(r, t), H/r, and condensation fronts
         self.update_thermodynamics_with_lum(host_mass_solar, host_lum_solar, metallicity);
 
@@ -626,6 +636,8 @@ impl DiskGrid {
         if self.total_pebble_mass_me > 1e-6 && self.gas_fraction() > 0.004 {
             self.step_pebbles_upwind(dt_myr, host_mass_solar, age_myr);
         }
+
+        self.sublimated_me_myr /= dt_myr;
 
         // 6. Pack precomputed [sigma_eff_norm, pressure_rim, eta, gap_factor] for GPU shaders
         self.pack_gpu_bins();
@@ -1061,6 +1073,7 @@ impl DiskGrid {
                         .min(avail_upwind);
 
                 let downstream = if v_face >= 0. { k + 1 } else { k };
+                self.flux[k] += mass_move.copysign(v_face);
                 let frozen = mass_move * ice_fraction(upwind_idx);
                 dm_cell[upwind_idx] -= mass_move;
                 dm_cell[downstream] += mass_move;
@@ -1088,9 +1101,14 @@ impl DiskGrid {
 
         let mut total_p = 0.0;
         for k in 0..GRID_BINS {
+            self.flux[k] /= dt_myr;
             total_p += self.sigma_p[k] * self.area[k];
         }
         self.total_pebble_mass_me = total_p;
+    }
+
+    pub(crate) fn trap_at(&self, k: usize) -> bool {
+        k > 0 && self.flux[k - 1] > 0. && self.flux[k] < 0.
     }
 
     pub fn pack_gpu_bins(&mut self) {
@@ -1404,6 +1422,39 @@ mod tests {
         let (mass, ice) = d.accrete(d.r[k + 1], 0., 1., false);
         assert!(ice > 0. && ice < mass);
         assert!(((frozen - d.ice[k + 1]) * d.area[k + 1] - ice).abs() < 1e-12);
+    }
+
+    #[test]
+    fn flow_reports_conservative_flux_and_converging_transport() {
+        let mut d = DiskGrid::new(1., 1., 1., 4e-4);
+        d.temp_k.fill(100.);
+        d.eta[..61].fill(-0.01);
+        d.eta[61..].fill(0.01);
+        let before = d.sigma_p;
+        let dt = 0.01;
+        d.step_pebbles_upwind(dt, 1., 1.);
+        assert!(d.flux[50] > 0. && d.flux[70] < 0.);
+        for (k, old) in before.iter().enumerate().skip(1) {
+            let change = (d.sigma_p[k] - old) * d.area[k];
+            let balance = dt * (d.flux[k - 1] - d.flux[k]);
+            assert!((change - balance).abs() < 1e-11, "cell {k}");
+        }
+        d.step(
+            0.001,
+            1.,
+            1.,
+            1.,
+            3.,
+            &[DiskPerturber {
+                r_au: 5.2,
+                mass_me: 320.,
+            }],
+        );
+        assert!((1..GRID_BINS).any(|k| d.r[k] > 5.2 && d.trap_at(k)));
+        d.total_pebble_mass_me = 0.;
+        d.total_gas_mass_me = 0.;
+        d.step(0.001, 1., 1., 1., 3., &[]);
+        assert!(d.flux.iter().all(|f| *f == 0.));
     }
 
     #[test]

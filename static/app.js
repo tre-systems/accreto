@@ -1,4 +1,5 @@
 import { EPOCH_COLORS, formatAge, formatAuLabel, formatMass, formatMoonComp, formatSpeed, prefersReducedMotion, roundPercentagesTo100 } from './display.js';
+import { createViews } from './views.js';
 import { createAnalysis } from './analysis.js';
 import { setupInstall, setupWakeLock } from './install.js';
 import { createPlayback } from './playback.js';
@@ -311,6 +312,11 @@ async function boot() {
     let setSpeedUi = () => {};
 
     const applyCalmFollowSpeed = (bodyId) => {
+      if (views.preview) {
+        setSpeedUi(app.speed());
+        markTelemetryDirty();
+        return;
+      }
       if (halted || !app || !bodyId || follow?.id === bodyId) return;
       const systemSpeed = follow?.systemSpeed ?? app.speed();
       const calm = app.follow_calm_speed(bodyId);
@@ -352,7 +358,7 @@ async function boot() {
     const analysisSpeed = document.getElementById('analysis-speed');
     const analysisRate = document.getElementById('analysis-rate');
     for (const id of ['open-analysis', 'chart-analysis']) {
-      document.getElementById(id).addEventListener('click', analysis.open, { signal });
+      document.getElementById(id).addEventListener('click', () => { views.exitPreview(); analysis.open(); }, { signal });
     }
 
     const chart = createMassChart(document.getElementById('mass-chart'), focusBodyById);
@@ -455,7 +461,26 @@ async function boot() {
     let replayingLink = app.matching_age();
     setSpeedUi(replayingLink ? REPLAY_SPEED : DEFAULT_SPEED);
 
+    let savedFocus;
+    const views = createViews(app, (previous, next) => {
+      if (next === 'orrery') {
+        savedFocus = { follow, savedSpeedBeforeMoons, view: viewSelect.value };
+        follow = savedSpeedBeforeMoons = null;
+        viewSelect.value = 'top';
+      } else if (previous === 'orrery') {
+        ({ follow, savedSpeedBeforeMoons } = savedFocus);
+        viewSelect.value = savedFocus.view;
+        savedFocus = null;
+      }
+    }, () => {
+      setSpeedUi(app.speed());
+      syncPlayPauseUi();
+      syncAutopilotUi();
+      markTelemetryDirty();
+    }, signal);
+
     const drawDisk = () => {
+      views.exitPreview();
       const seed = randomSeed();
       restoreFollowSpeed();
       const config = app.load_scenario_with_seed('discovery', seed);
@@ -475,7 +500,7 @@ async function boot() {
     const lab = createSystemLab(app, {
       toast, dirty: markTelemetryDirty, collapse: panelCtrl.collapse, draw: drawDisk,
       focus: focusBodyById, speed: setSpeedUi, syncPlay: syncPlayPauseUi,
-      release: restoreFollowSpeed, countAction,
+      release: restoreFollowSpeed, countAction, exitPreview: views.exitPreview,
       replay: (config, scenario) => {
         scenarioSelect.value = scenario;
         // The pinned seed can come from another preset. Include every setting
@@ -490,6 +515,7 @@ async function boot() {
     // Scenario & Restart
     scenarioSelect.addEventListener('change', () => {
       try {
+        views.exitPreview();
         if (scenarioSelect.value === 'discovery') {
           drawDisk();
           return;
@@ -511,6 +537,7 @@ async function boot() {
     });
 
     const triggerRestart = (label = 'New seed started') => {
+      views.exitPreview();
       restoreFollowSpeed();
       app.restart();
       lab.reset();
@@ -521,6 +548,7 @@ async function boot() {
     };
 
     const triggerApplyKeepSeed = () => {
+      views.exitPreview();
       restoreFollowSpeed();
       const cfgJson = app.apply_config_keep_seed();
       lab.reset();
@@ -558,6 +586,7 @@ async function boot() {
       }
       savedSpeedBeforeMoons = null;
       setSpeedUi(spd);
+      if (views.preview) markTelemetryDirty();
     };
     speedSlider.addEventListener('input', () => onSpeedInput(speedSlider));
     analysisSpeed.addEventListener('input', () => onSpeedInput(analysisSpeed), { signal });
@@ -621,6 +650,7 @@ async function boot() {
     // Overlays & Diagnostics switches
     const band = document.getElementById('disk-band');
     band.addEventListener('click', () => {
+      views.formation();
       const mm = band.getAttribute('aria-pressed') !== 'true';
       band.setAttribute('aria-pressed', String(mm));
       band.textContent = mm ? '1.3 mm ⇄' : 'Starlight ⇄';
@@ -629,7 +659,10 @@ async function boot() {
       app.set_millimeter(mm);
       toast(mm ? '1.3 mm · illustrated emission from settled dust' : 'Starlight scattered by fine dust');
     });
-    toggleNebula.addEventListener('change', () => app.set_show_nebula(toggleNebula.checked));
+    toggleNebula.addEventListener('change', () => {
+      views.formation();
+      app.set_show_nebula(toggleNebula.checked);
+    });
     toggleSnow.addEventListener('change', () => app.set_show_snow_line(toggleSnow.checked));
     toggleHz.addEventListener('change', () => app.set_show_habitable_zone(toggleHz.checked));
     toggleOrbits.addEventListener('change', () => app.set_show_orbits(toggleOrbits.checked));
@@ -646,7 +679,10 @@ async function boot() {
     };
 
     const setClockVisible = (show) => {
-      if (!show) document.getElementById('epoch-guide').hidePopover();
+      if (!show) {
+        views.formation();
+        document.getElementById('epoch-guide').hidePopover();
+      }
       toggleClock.checked = show;
       epochStamp.hidden = !show;
       document.body.classList.toggle('clock-open', show);
@@ -675,7 +711,7 @@ async function boot() {
     toggleOrbits.checked = true;
     app.set_show_orbits(true);
     setClockVisible(true);
-    const compactScreen = window.matchMedia('(max-width: 640px)');
+    const compactScreen = window.matchMedia('(max-width: 640px), (max-height: 540px)');
     setChartVisible(!compactScreen.matches);
     compactScreen.addEventListener('change', () => {
       if (compactScreen.matches) setChartVisible(false);
@@ -721,6 +757,7 @@ async function boot() {
     });
 
     btnRoguePlanet?.addEventListener('click', () => {
+      views.exitPreview();
       if (halted || !app) return;
       if (app.is_paused()) {
         app.set_paused(false);
@@ -736,6 +773,7 @@ async function boot() {
     });
 
     btnStarFlyby?.addEventListener('click', () => {
+      views.exitPreview();
       if (halted || !app) return;
       if (app.is_paused()) {
         app.set_paused(false);
@@ -978,6 +1016,8 @@ async function boot() {
             e.preventDefault();
             panelCtrl.collapse();
             document.getElementById('controls-toggle')?.focus();
+          } else if (views.preview) {
+            views.formation();
           } else if (!inspectorCard.hidden) {
             e.preventDefault();
             restoreFollowSpeed();
@@ -995,9 +1035,7 @@ async function boot() {
           if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') return;
           e.preventDefault();
           if (e.repeat) return;
-          const paused = app.toggle_paused();
-          syncPlayPauseUi();
-          toast(paused ? 'Paused' : 'Playing');
+          togglePlayback();
           return;
         }
 
@@ -1020,7 +1058,7 @@ async function boot() {
         if (key === 'c' || e.key === ',') {
           e.preventDefault();
           panelCtrl.toggleFromKeyboard();
-        } else if (key === 'x') analysis.open();
+        } else if (key === 'x') { views.exitPreview(); analysis.open(); }
         else if (key === 'd') lab.open();
         else if (key === '1') applyViewPreset('oblique');
         else if (key === '2') applyViewPreset('top');
@@ -1034,6 +1072,7 @@ async function boot() {
         } else if (key === 'b') {
           band.click();
         } else if (key === 'g') {
+          views.formation();
           toggleNebula.checked = !toggleNebula.checked;
           app.set_show_nebula(toggleNebula.checked);
           toast(toggleNebula.checked ? 'Gas disk shown' : 'Gas disk hidden');
@@ -1080,7 +1119,7 @@ async function boot() {
     const stampDot = document.getElementById('stamp-dot');
     const stampEpoch = document.getElementById('stamp-epoch');
     const stampAge = document.getElementById('stamp-age');
-    const stampGas = document.getElementById('stamp-gas');
+    const stampOrbits = document.getElementById('stamp-orbits');
     const chartAge = document.getElementById('chart-age');
 
     const inspName = document.getElementById('insp-name');
@@ -1169,16 +1208,17 @@ async function boot() {
       if (!epochStamp.hidden) {
         stampDot.style.background = dotColor;
         stampDot.style.color = dotColor;
-        stampEpoch.textContent = `Epoch ${tel.epoch_label}`;
+        stampEpoch.textContent = views.preview ? 'Formation held' : `Epoch ${tel.epoch_label}`;
         stampAge.textContent = formatAge(tel.age_myr);
-        stampGas.textContent = `${gasPct} gas`;
+        stampOrbits.textContent = views.preview ? 'Gravity only' : `${tel.orbital_years.toFixed(1)} orbital yr`;
+        views.update(tel);
         if (stageTitle.textContent !== tel.epoch_label) {
           stageTitle.textContent = tel.epoch_label;
           stageSummary.textContent = tel.epoch_summary;
         }
         stageAge.textContent = formatAge(tel.age_myr);
         stageOrbits.textContent = `${tel.orbital_years.toFixed(1)} yr`;
-        const rate = measureRate(performance.now(), tel.orbital_years, app.is_paused() ? 0 : app.speed(), tel.seed_str);
+        const rate = measureRate(performance.now(), tel.orbital_years, views.preview || app.is_paused() ? 0 : app.speed(), tel.seed_str);
         stageRate.parentElement.hidden = rate == null;
         if (rate != null) stageRate.textContent = formatSpeed(rate);
         const late = tel.post_gas_years != null;
@@ -1410,7 +1450,12 @@ async function boot() {
           );
           return;
         }
+        const advancingOrbit = views.preview && !app.is_paused();
         frame(dtSec, analysis.active);
+        if (advancingOrbit && app.is_paused()) {
+          syncPlayPauseUi();
+          markTelemetryDirty();
+        }
         if (replayingLink && !app.matching_age()) {
           replayingLink = false;
           if (app.speed() === REPLAY_SPEED) setSpeedUi(DEFAULT_SPEED);

@@ -2034,3 +2034,43 @@ fn ring_strength_transitions_continuously_without_gas_or_orbit_cliffs() {
         "has_rings must not flicker across perihelion/aphelion: {r_peri} vs {r_apo}"
     );
 }
+
+#[test]
+fn stellar_crossings_follow_each_drift_and_the_moving_star() {
+    let v = |x, y| DVec3::new(x, y, 0.);
+    // Straight chord misses the star, but the first half drift crosses it.
+    let bent = Drift {
+        delta: v(4., 0.),
+        second: v(2., 2.),
+        length: 6.,
+    };
+    assert!(bent.hits_star(v(2., 2.), DVec3::ZERO, 1.));
+    // A straight chord through the origin would claim a spurious hit.
+    assert!(!bent.hits_star(v(2., 0.), DVec3::ZERO, 1.));
+    let stationary = Drift {
+        delta: DVec3::ZERO,
+        second: DVec3::ZERO,
+        length: 0.,
+    };
+    assert!(stationary.hits_star(v(-2., 0.), v(4., 0.), 1.));
+    assert!(!stationary.hits_star(v(-2., 1.01), v(4., 0.), 1.));
+}
+
+#[test]
+fn swept_starfall_counts_the_mass_once() {
+    let mut sim = Simulation::new(SimConfig::for_scenario(ScenarioId::SolarAnalog));
+    sim.bodies.truncate(1);
+    let b = &mut sim.bodies[0];
+    b.pos = DVec3::X * 0.1;
+    let mass = b.total_mass_me();
+    sim.drift_scratch.push(Some(Drift {
+        delta: DVec3::X * 0.2,
+        second: DVec3::ZERO,
+        length: 0.2,
+    }));
+    assert!(sim.resolve_collisions_and_escapes(0.01));
+    assert!(!sim.resolve_collisions_and_escapes(0.01));
+    assert_eq!(sim.accreted_by_star_count, 1);
+    assert_eq!(sim.monitor.transfers.stellar_me, mass);
+    assert!(!sim.bodies[0].alive);
+}

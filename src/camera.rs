@@ -47,6 +47,7 @@ fn damp(value: &mut f32, velocity: &mut f64, goal: f32, rate: f64, dt: f64) {
     *velocity = (*velocity - rate * slope * dt) * decay;
 }
 
+#[derive(Clone)]
 pub struct Camera {
     pub yaw: f32,
     pub pitch: f32,

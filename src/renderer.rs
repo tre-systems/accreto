@@ -174,6 +174,9 @@ pub struct OverlaySegment {
 
 #[derive(Debug, Clone, Copy)]
 pub struct VisualSettings {
+    pub orbit_id: Option<u32>,
+    pub flow: bool,
+    pub flow_face: usize,
     pub show_nebula: bool,
     pub millimeter: bool,
     pub show_snow_line: bool,
@@ -188,6 +191,9 @@ impl Default for VisualSettings {
     fn default() -> Self {
         // Gas disk and orbital paths are ON by default; Snow Line and Habitable Zone are opt-in via ⚙ or S/H.
         Self {
+            orbit_id: None,
+            flow: false,
+            flow_face: 0,
             show_nebula: true,
             millimeter: false,
             show_snow_line: false,
@@ -242,6 +248,7 @@ pub struct Renderer {
     overlay_segments: Vec<OverlaySegment>,
     frame_index: u32,
     elapsed_sec: f64,
+    flow_sec: f32,
     ejecta_cursor: u32,
     compute_dirty: bool,
     last_focused_body_id: Option<u32>,
@@ -357,7 +364,7 @@ impl Renderer {
 
         let disk_bins_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("DiskGrid GPU Bins Buffer"),
-            size: (2 * GRID_BINS * std::mem::size_of::<[f32; 4]>()) as u64,
+            size: (3 * GRID_BINS * std::mem::size_of::<[f32; 4]>()) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -983,6 +990,7 @@ impl Renderer {
             overlay_segments: Vec::with_capacity(MAX_OVERLAY_SEGMENTS),
             frame_index: 0,
             elapsed_sec: 0.0,
+            flow_sec: 0.,
             ejecta_cursor: 0,
             compute_dirty: true,
             last_focused_body_id: None,
@@ -1199,7 +1207,8 @@ impl Renderer {
         let is_cb = sim.config.star_architecture.is_circumbinary();
         let r_sub_vis = dust_inner_edge(sim, is_cb);
 
-        let need_compute_upload = !paused || burst_count != 0 || self.compute_dirty;
+        let need_compute_upload =
+            !sim.preview && (!paused || burst_count != 0 || self.compute_dirty);
         if need_compute_upload {
             let mut grav_bodies = [GpuGravBody::zeroed(); MAX_GRAV_BODIES];
             let mut grav_count = 0usize;
@@ -1262,6 +1271,44 @@ impl Renderer {
                 0,
                 bytemuck::cast_slice(&sim.disk.gpu_bins),
             );
+            if visual.flow {
+                // One extra bank only in Flow. The first pair contains the
+                // upwind face rate and converging cells, the second holds
+                // markers for the four bodies gaining mass fastest.
+                let mut bins = [[0_f32; 4]; GRID_BINS];
+                for (k, bin) in bins.iter_mut().enumerate() {
+                    bin[0] = sim.disk.flux[k] as f32;
+                    bin[1] = f32::from(sim.disk.trap_at(k));
+                }
+                let mut feeding = [0_usize; MAX_GPU_BODIES];
+                let count = self.by_mass_scratch.len().min(MAX_GPU_BODIES);
+                let feeding = &mut feeding[..count];
+                feeding.copy_from_slice(&self.by_mass_scratch[..count]);
+                feeding.sort_unstable_by(|&i, &j| {
+                    sim.bodies[j]
+                        .accretion_rate
+                        .total_cmp(&sim.bodies[i].accretion_rate)
+                });
+                for (bin, &i) in bins.iter_mut().zip(feeding.iter().take(4)) {
+                    let b = &sim.bodies[i];
+                    if b.accretion_rate > 0.001 && !b.is_rogue {
+                        let pos = sim.display_position(b);
+                        bin[2] = pos.x as f32;
+                        bin[3] = pos.z as f32;
+                    }
+                }
+                if !paused {
+                    self.flow_sec += real_dt_sec;
+                }
+                bins[4][2] = self.flow_sec;
+                bins[4][3] = visual.flow_face as f32;
+                bins[5][2] = sim.disk.sublimated_me_myr as f32;
+                queue.write_buffer(
+                    &self.disk_bins_buf,
+                    std::mem::size_of_val(&sim.disk.gpu_bins) as u64,
+                    bytemuck::cast_slice(&bins),
+                );
+            }
             queue.write_buffer(&self.giant_wake_buf, 0, bytemuck::cast_slice(&wakes));
 
             // Limit the tracer step using the orbital time at the inner edge.
@@ -1331,7 +1378,7 @@ impl Renderer {
         });
 
         // (1) Single fused-substep Compute Pass (2D workgroup dispatch per WebGPU limits)
-        if !paused || burst_count != 0 {
+        if !sim.preview && (!paused || burst_count != 0) {
             let max_wg_x = device.limits().max_compute_workgroups_per_dimension;
             let total_groups = self.particle_count.div_ceil(WORKGROUP_SIZE);
             let groups_x = total_groups.min(max_wg_x);
@@ -1425,7 +1472,11 @@ impl Renderer {
                 sim.hz_outer as f32,
             ],
             flags: [
-                if !visual.show_nebula {
+                if sim.preview {
+                    0.
+                } else if visual.flow {
+                    3.
+                } else if !visual.show_nebula {
                     0.
                 } else if visual.millimeter {
                     2.
@@ -1545,6 +1596,8 @@ impl Renderer {
                 fill += Vec3::from_array(blackbody_rgb(f64::from(ev.peak_temp_k))) * energy;
             }
             let has_any_ring = encoded_ring.abs() > 0.05;
+            // The planet shader uses the camera-to-focus vector for a close-up.
+            // An Orrery marker is off-axis and must keep its own world position.
             let is_selected = sim.selected_body_id == Some(b.id);
             let is_focus_blended = blend_focus_id == Some(b.id);
             let disp_rad = camera.body_radius(
@@ -1555,6 +1608,13 @@ impl Renderer {
                 visual.scale_mode,
                 is_focus_blended,
             ) as f32;
+            let disp_rad = if visual.orbit_id == Some(b.id)
+                && visual.scale_mode == PlanetScaleMode::Adaptive
+            {
+                disp_rad.max(camera.distance * 0.005)
+            } else {
+                disp_rad
+            };
             let selected = if is_selected { 1.0 } else { 0.0 };
             let host_slot = self.planet_scratch.len();
             self.planet_scratch.push((
@@ -1754,7 +1814,8 @@ impl Renderer {
         }
 
         // Half-resolution nebula
-        let render_nebula = visual.show_nebula && sim.gas_fraction > 0.004;
+        let render_nebula =
+            !sim.preview && (visual.flow || visual.show_nebula) && sim.gas_fraction > 0.004;
         if render_nebula {
             let mut npass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Half-Res Volumetric Nebula Pass"),
@@ -1807,9 +1868,11 @@ impl Renderer {
             }
 
             // (c) Additive Galacto diamond-core 3-vertex triangle particle swarm
-            rpass.set_pipeline(&self.particle_pipeline);
-            rpass.set_bind_group(0, &self.particle_bg, &[]);
-            rpass.draw(0..3, 0..self.particle_count);
+            if !sim.preview {
+                rpass.set_pipeline(&self.particle_pipeline);
+                rpass.set_bind_group(0, &self.particle_bg, &[]);
+                rpass.draw(0..3, 0..self.particle_count);
+            }
 
             // (d) Optional 3D scientific overlays (tapered orbital wakes, Snow Line, HZ, reticle)
             if overlay_count > 0 {
@@ -1897,7 +1960,7 @@ impl Renderer {
         }
 
         // Taper the trailing arc to show the direction of motion.
-        if visual.show_orbits {
+        if visual.show_orbits || sim.preview {
             if sim.stars.len() > 1 {
                 let s_segs = 256;
                 for st in &sim.stars {
@@ -1973,7 +2036,7 @@ impl Renderer {
                     .total_cmp(&sim.bodies[a].total_mass_me())
             });
             self.orbit_indices_scratch.truncate(14);
-            if let Some(sel_id) = sim.selected_body_id
+            if let Some(sel_id) = sim.selected_body_id.or(visual.orbit_id)
                 && let Some(sel_idx) = sim.bodies.iter().position(|b| b.alive && b.id == sel_id)
                 && !self.orbit_indices_scratch.contains(&sel_idx)
             {
@@ -1983,7 +2046,7 @@ impl Renderer {
             let arc_span = 225.0_f32.to_radians();
             for &idx in &self.orbit_indices_scratch {
                 let b = &sim.bodies[idx];
-                let is_sel = sim.selected_body_id == Some(b.id);
+                let is_sel = sim.selected_body_id.or(visual.orbit_id) == Some(b.id);
                 let kind = b.classify();
                 let base_col = match kind {
                     BodyKind::GasGiant => Vec3::new(1.05, 0.78, 0.44),
@@ -2014,9 +2077,20 @@ impl Renderer {
                 let mut prev = sim.display_position(b).as_vec3();
                 for i in 1..=segs {
                     let frac = i as f32 / segs as f32;
-                    let pt = orbit.trailing_point(frac * arc_span);
+                    let full = sim.preview && is_sel;
+                    let pt = orbit.trailing_point(
+                        frac * if full {
+                            std::f32::consts::TAU
+                        } else {
+                            arc_span
+                        },
+                    );
                     let alpha = peak_alpha * (1.0 - frac + 0.5 / segs as f32).powf(1.65);
-                    let col = Vec4::new(base_col.x, base_col.y, base_col.z, alpha);
+                    let col = if full {
+                        Vec4::new(0.30, 0.88, 1.35, alpha + 0.28)
+                    } else {
+                        Vec4::new(base_col.x, base_col.y, base_col.z, alpha)
+                    };
                     push_seg(&mut self.overlay_segments, prev, pt, col);
                     prev = pt;
                 }
@@ -2024,7 +2098,7 @@ impl Renderer {
         }
 
         // 4. Delicate ring-aware 4-arc observatory target bracket + moon orbital hairlines around selected planet
-        if let Some(sel_id) = sim.selected_body_id
+        if let Some(sel_id) = sim.selected_body_id.or(visual.orbit_id)
             && let Some(b) = sim.body_by_id(sel_id)
         {
             let (right, up, _) = camera.basis_vectors();
@@ -2042,12 +2116,16 @@ impl Renderer {
                 true,
             ) as f32;
             let ring_mult = if has_r { 3.15 } else { 2.15 };
-            let r_ret = (disp_rad * ring_mult).max(0.025);
+            let r_ret = if sim.preview {
+                (disp_rad * ring_mult).max(camera.distance * 0.014)
+            } else {
+                (disp_rad * ring_mult).max(0.025)
+            };
             // Retire the locator when the body itself fills the view.
             let half_view = camera.distance * (camera.fov_y * 0.5).tan() * camera.aspect.min(1.);
             let locator = ((half_view / r_ret - 1.65) / 2.).clamp(0., 1.);
             let col = Vec4::new(0.48, 0.88, 1.18, 0.82 * locator);
-            let arc_half = 0.25_f32; // Leave space for rings.
+            let arc_half = if sim.preview { 0.48 } else { 0.25_f32 }; // Leave space for rings.
             let arc_segs = 16;
             for q in 0..4 {
                 let mid = (q as f32 + 0.5) * std::f32::consts::FRAC_PI_2;
@@ -2073,7 +2151,7 @@ impl Renderer {
             }
 
             // Show moon orbits only for the selected host.
-            if visual.show_orbits && moon_vis > 0.01 && !b.moons.is_empty() {
+            if !sim.preview && visual.show_orbits && moon_vis > 0.01 && !b.moons.is_empty() {
                 let r_orb_body = center.length().max(0.05);
                 let rh = hill_radius_au(
                     r_orb_body as f64,

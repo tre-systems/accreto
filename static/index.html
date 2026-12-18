@@ -93,7 +93,7 @@
         <span class="stamp-sep" aria-hidden="true">·</span>
         <span id="stamp-age" class="tabular">0.00 Myr</span>
         <span class="stamp-sep" aria-hidden="true">·</span>
-        <span id="stamp-gas" class="tabular">100% gas</span>
+        <span id="stamp-orbits" class="tabular">0.0 orbital yr</span>
         <span class="info-mark" aria-hidden="true">i</span>
       </button>
       <div class="glass-card clock-speed-pill">
@@ -119,6 +119,47 @@
         />
         <span id="clock-speed-readout" class="readout clock-speed-readout">0.30×</span>
       </div>
+      <div class="glass-card view-switch" role="group" aria-label="Simulation view">
+        <button type="button" id="formation-btn" aria-pressed="true" title="Watch planets grow in the evolving disk">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="2"/><ellipse cx="10" cy="10" rx="9" ry="4" transform="rotate(-28 10 10)"/></svg>Formation
+        </button>
+        <button type="button" id="flow-btn" aria-pressed="false" aria-controls="flow-panel" title="Trace the movement of pebbles">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6c6 4 9-6 16-2M2 11c6 4 9-6 16-2M2 16c6 4 9-6 16-2"/></svg>Flow
+        </button>
+        <button type="button" id="orrery-btn" aria-pressed="false" aria-controls="orrery-panel" title="Hold formation and explore orbital motion">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="2"/><path d="M15 4a8 8 0 1 0 3 6"/><circle cx="17" cy="6" r="2"/></svg>Orrery
+        </button>
+      </div>
+      <section class="glass-card view-detail" id="flow-panel" aria-label="Pebble flow" hidden>
+        <div class="view-row"><strong>Pebble flow</strong><span id="flow-radius"></span></div>
+        <input type="range" id="flow-face" min="0" max="126" value="78" aria-label="Read flow at disk radius">
+        <div class="view-row"><strong id="flow-direction"></strong><span id="flow-rate"></span></div>
+        <div class="flow-key"><span>Inward</span><span>Outward</span><span>Trap</span></div>
+        <div id="flow-traps"></div>
+        <div id="flow-snow"></div>
+        <details><summary>Reading the streams</summary>
+          <p>Move the slider to sample the disk at the dashed ring. The rate is in Earth masses per million years. Brighter strokes show more mass crossing the ring. Motion illustrates direction at a readable speed.</p>
+          <p>Gold rings mark converging flows. Orange curls highlight fast-growing bodies. At the blue snow line, inward-moving ice can turn to vapour.</p>
+          <p id="flow-ice"></p>
+        </details>
+      </section>
+      <section class="glass-card view-detail" id="orrery-panel" aria-label="Orbital motion" hidden>
+        <div class="view-row"><strong id="orbit-elapsed"></strong><span id="orbit-rate"></span></div>
+        <select id="orbit-body" aria-label="Body to track"></select>
+        <dl id="orbit-stats">
+          <div><dt>Period</dt><dd id="orbit-period"></dd></div>
+          <div><dt>Speed</dt><dd id="orbit-speed"></dd></div>
+          <div><dt>Eccentricity</dt><dd id="orbit-e"></dd></div>
+          <div><dt>Periapsis</dt><dd id="orbit-near"></dd></div>
+          <div><dt>Apoapsis</dt><dd id="orbit-far"></dd></div>
+        </dl>
+        <button type="button" id="orbit-lap">Follow one orbit</button>
+        <div role="status" id="orbit-status"></div>
+        <details><summary>How the clock works</summary>
+          <p>Gravity moves the bodies while growth and disk evolution pause. Formation returns you to the saved moment.</p>
+          <p>The menu shows starting distances. Periapsis is the nearest point of the current ellipse and apoapsis is the farthest. Eccentricity measures how far it departs from a circle. The button follows a full turn in the starting orbital plane. Other bodies can change the timing.</p>
+        </details>
+      </section>
     </aside>
 
     <!-- Pointer-reveal corner cog + collapsible translucent glass settings drawer -->
@@ -660,7 +701,7 @@
     <dialog id="analysis" aria-labelledby="analysis-title">
       <div class="analysis-page">
         <header>
-          <button type="button" id="analysis-back" title="Return to the orrery (Esc)">‹ Orrery</button>
+          <button type="button" id="analysis-back" title="Return to the system (Esc)">‹ System</button>
           <h1 id="analysis-title">Orbital analysis</h1>
           <div class="analysis-playback">
             <button type="button" id="analysis-play" autofocus aria-label="Pause simulation">⏸</button>
@@ -688,7 +729,7 @@
         <div class="analysis-selection">
           <div class="control">
             <select id="analysis-body" aria-label="Selected body"></select>
-            <button id="analysis-follow" type="button" title="Follow in the orrery">Follow ↗</button>
+            <button id="analysis-follow" type="button" title="Follow in the system">Follow ↗</button>
           </div>
           <div id="analysis-elements" class="tabular"></div>
         </div>
@@ -776,6 +817,7 @@
         <div hidden><dt>Since gas cutoff</dt><dd id="stage-late"></dd></div>
         <div hidden><dt>Impacts since cutoff</dt><dd id="stage-impacts"></dd></div>
       </dl>
+      <p>Formation and Flow accelerate disk evolution. Orrery holds these readings fixed while gravity advances a separate copy. Choose Formation to return.</p>
       <p>At 0.3% gas, disk migration stops. Each million years (Myr) then includes 56 orbital years, up from 14.</p>
       <p>Green marks the main-sequence habitable zone. Impacts use <a href="/physics#post-migration" target="_blank" rel="noopener">physical radii</a> at every display scale.</p>
       <details id="system-budget">
