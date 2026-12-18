@@ -1,4 +1,5 @@
 import { EPOCH_COLORS, formatAge, formatAuLabel, formatMass, formatMoonComp, formatSpeed, prefersReducedMotion, roundPercentagesTo100 } from './display.js';
+import { createChronicle } from './chronicle.js';
 import { createViews } from './views.js';
 import { createAnalysis } from './analysis.js';
 import { setupInstall, setupWakeLock } from './install.js';
@@ -995,6 +996,7 @@ async function boot() {
         const tag = activeEl?.tagName;
         const isTextControl = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
 
+        if (chronicle.active) return;
         if (analysis.active) {
           if (!e.repeat && e.key.toLowerCase() === 'x' && tag !== 'SELECT') analysis.close();
           if (e.code === 'Space' && !isTextControl && tag !== 'A' && tag !== 'BUTTON') {
@@ -1167,7 +1169,8 @@ async function boot() {
       markTelemetryDirty();
     });
 
-    const updateHistory = createFormationHistory(app, markTelemetryDirty, signal);
+    const chronicle = createChronicle(app, markTelemetryDirty, signal);
+    const updateHistory = createFormationHistory(app, markTelemetryDirty, signal, chronicle);
     const updateBalance = createBalance(app, markTelemetryDirty, signal);
     const updateBudget = createBudgetReadings(app, markTelemetryDirty, signal);
     const hzRange = (inner, outer) => `${inner.toFixed(2)}–${outer.toFixed(2)} AU`;
@@ -1185,6 +1188,7 @@ async function boot() {
 
     const updateTelemetryUi = () => {
       const tel = JSON.parse(app.telemetry_json());
+      chronicle.update(tel, views.preview);
       if (analysis.active) analysis.update(tel);
       updateBudget();
       lab.update(tel);
@@ -1448,6 +1452,11 @@ async function boot() {
             'Graphics session interrupted',
             'The browser lost its graphics connection. Reload to restart the simulation.',
           );
+          return;
+        }
+        if (chronicle.active) {
+          chronicle.frame(dtSec);
+          rafId = requestAnimationFrame(tick);
           return;
         }
         const advancingOrbit = views.preview && !app.is_paused();

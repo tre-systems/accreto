@@ -280,6 +280,7 @@ impl Simulation {
             parts_left: 0,
             next_id: 1,
             event_counter: 0,
+            recorder: recording::Recorder::default(),
             perturber_scratch: Vec::with_capacity(32),
             torque_scratch: Vec::with_capacity(MAX_GPU_BODIES),
             drift_scratch: Vec::with_capacity(MAX_GPU_BODIES),
@@ -354,6 +355,10 @@ impl Simulation {
         self.parts_left = 0;
         self.next_id = 1;
         self.event_counter = 0;
+        self.recorder = recording::Recorder {
+            enabled: self.recorder.enabled,
+            ..Default::default()
+        };
         self.monitor = Monitor::default();
         self.resonances = Resonances::default();
         self.seed_system();

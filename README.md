@@ -33,9 +33,13 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 | Speed slider | Set a target from 0.00001× to 100×. Above 1×, open the clock to see the measured rate. Fast playback runs more steps while keeping the same accuracy settings. |
 | **Flow** | Slide the dashed ring across the disk to read pebble transport. Cyan moves inward, orange moves outward and gold rings mark traps. |
 | **Orrery** | Hold formation and explore the orbits under gravity. Pick a body, then choose **Follow one orbit**. **Formation** returns to the saved moment. |
+| **Planet history** | Choose a surviving seed. Play its growth, scrub by sample or jump to a milestone. The gold trace shows log mass. Compare the orbit in cyan with the dashed snow line. |
+| **Replays** | Filter close passes and impacts. Jump to the closest sample or contact. The encounter clock counts orbital time. Motion after impact is illustrative. |
 | Epoch clock | Compare system age with elapsed orbital years. Accreto accelerates growth relative to orbits, so a run spanning millions of years cannot establish long-term stability. |
 | **B** then **4** | Compare scattered light and a 1.3 mm dust illustration edge-on. Visible grains are tracers. Impacts use physical radii even when planets look larger. |
 | **V** | Compare the lineup with the Solar System. |
+
+Try the [Solar Analog at 5 Myr](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&age=5.00). In **Planet history**, choose an impact in the milestone list and select **Replay this impact**. **Esc** returns you to the same simulation and playback settings. Recordings stay in this run and clear on reset.
 
 The [physics guide](https://accreto.tre.systems/physics) explains the model and its limits. The green band is a main-sequence reference. It cannot tell you whether a young planet has liquid water.
 

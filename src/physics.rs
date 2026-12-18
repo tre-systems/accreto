@@ -20,6 +20,7 @@ mod forward;
 mod growth;
 mod migration;
 pub(crate) mod orrery;
+mod recording;
 mod seeding;
 mod snapshot;
 mod stability;
@@ -568,6 +569,7 @@ pub struct Simulation {
     pub accreted_by_star_count: u32,
     pub last_major_impact_myr: f64,
     pub impact_events: Vec<ImpactEvent>,
+    pub(crate) recorder: recording::Recorder,
     pub star_flare: f32,
     pub selected_body_id: Option<u32>,
     pub selection_merger: Option<(u32, u32)>,

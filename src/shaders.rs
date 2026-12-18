@@ -12,10 +12,19 @@ pub const NEBULA_DISK: &str = scene!("shaders/nebula_disk.wgsl");
 pub const PARTICLES: &str = scene!("shaders/particles.wgsl");
 pub const PLANETS: &str = scene!("shaders/noise.wgsl", "shaders/planets.wgsl");
 pub const OVERLAYS: &str = scene!("shaders/overlays.wgsl");
+pub const CINEMA: &str = concat!(
+    include_str!("shaders/noise.wgsl"),
+    include_str!("shaders/cinema.wgsl")
+);
 pub const POST: &str = include_str!("shaders/post.wgsl");
 
 #[cfg(test)]
-pub const PROGRAMS: [(&str, &str, &[&str]); 7] = [
+pub const PROGRAMS: [(&str, &str, &[&str]); 8] = [
+    (
+        "cinema",
+        CINEMA,
+        &["vs_main", "fs_main", "vs_spark", "fs_spark"],
+    ),
     ("disk_compute", DISK_COMPUTE, &["main"]),
     ("backdrop", BACKDROP, &["vs_main", "fs_bake_mw", "fs_main"]),
     ("nebula_disk", NEBULA_DISK, &["vs_main", "fs_main"]),

@@ -1,4 +1,4 @@
-import { PLANET_MASS, bodyColor, countLabel, formatAge, formatAuLabel, formatMass, formationLabel, prefersReducedMotion } from './display.js';
+import { PLANET_MASS, bodyColor, countLabel, formatAge, formatAuLabel, formatMass, formationLabel } from './display.js';
 import { REPLAY_SPEED, isTouchDevice } from './controls.js';
 
 export function createBalance(app, dirty, signal) {
@@ -280,7 +280,7 @@ export function createSystemLab(app, actions, signal) {
   };
 }
 
-export function createFormationHistory(app, dirty, signal) {
+export function createFormationHistory(app, dirty, signal, chronicle) {
   const panel = document.getElementById('formation-history');
   const events = document.getElementById('history-events');
   const step = document.getElementById('history-step');
@@ -294,79 +294,14 @@ export function createFormationHistory(app, dirty, signal) {
   let points = [];
   let cursor = null;
   let optionsKey = '';
-  let previewFrame = 0;
-
-  function stopPreview() {
-    cancelAnimationFrame(previewFrame);
-    previewFrame = 0;
-    replay.textContent = 'Replay impact geometry';
-  }
-
-  // Local tangent-plane sketch ending at first contact. Both radii share
-  // one scale. The relative speed sets the duration, in illustrative time.
-  replay.addEventListener('click', () => {
-    if (previewFrame) {
-      stopPreview();
-      dirty();
-      return;
-    }
-    const hit = cursor?.encounter;
-    if (!hit) return;
-    const angle = hit.angle_deg * Math.PI / 180;
-    const radius = 29 / (1 + hit.other_radius_ratio);
-    const other = 29 - radius;
-    const contactX = 82 + Math.cos(angle) * 29;
-    const contactY = 50 - Math.sin(angle) * 29;
-    const start = performance.now();
-    const duration = 1800 / Math.max(0.75, Math.min(2, hit.speed_ratio));
-    const reduce = prefersReducedMotion();
-    replay.textContent = 'Return to plot';
-    const animate = now => {
-      const t = reduce ? 1 : Math.min(1, (now - start) / duration);
-      ctx.save();
-      ctx.setTransform(2, 0, 0, 2, 0, 0);
-      ctx.clearRect(0, 0, 244, 80);
-      const x = contactX + (206 - contactX) * (1 - t);
-      // Centre line, velocity direction and grazing offset.
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = '#8395b8';
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.moveTo(82, 50);
-      ctx.lineTo(contactX, contactY);
-      ctx.lineTo(226, contactY);
-      ctx.stroke();
-      for (const [cx, cy, r, tint] of [[82, 50, radius, '#8ecfef'], [x, contactY, other, '#ffbe76']]) {
-        const light = ctx.createRadialGradient(cx - 0.34*r, cy - 0.4*r, 0, cx, cy, r);
-        light.addColorStop(0, tint);
-        light.addColorStop(1, '#131e34');
-        ctx.fillStyle = light;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.fillStyle = '#cfdaed';
-      ctx.font = '10px system-ui';
-      ctx.fillText(t < 1 ? 'Approach' : 'Contact', 4, 14);
-      ctx.fillText(Math.round(hit.angle_deg) + '°', 4, 29);
-      ctx.restore();
-      if (t < 1 || now - start < duration + 1200) previewFrame = requestAnimationFrame(animate);
-      else {
-        stopPreview();
-        dirty();
-      }
-    };
-    previewFrame = requestAnimationFrame(animate);
-  }, { signal });
-  signal.addEventListener('abort', stopPreview, { once: true });
+  document.getElementById('history-full').addEventListener('click', () => chronicle.history(id, cursor), { signal });
+  replay.addEventListener('click', () => chronicle.encounters(id, cursor), { signal });
 
   panel.addEventListener('toggle', () => {
-    stopPreview();
     cursor = null;
     dirty();
   }, { signal });
   function choose(index) {
-    stopPreview();
     cursor = index < points.length - 1 ? points[index] : null;
     dirty();
   }
@@ -419,7 +354,6 @@ export function createFormationHistory(app, dirty, signal) {
     const sel = tel.selected_body;
     panel.hidden = !sel || sel.is_rogue;
     if (id !== sel?.id || panel.hidden) {
-      stopPreview();
       id = sel?.id;
       cursor = null;
       optionsKey = '';
@@ -465,8 +399,11 @@ export function createFormationHistory(app, dirty, signal) {
     document.getElementById('history-age').textContent = age;
     document.getElementById('history-snow').textContent = `┄ Snow line ${formatAuLabel(p.snow)}`;
     const hit = p.encounter;
-    replay.hidden = !hit;
-    if (previewFrame && !hit) stopPreview();
+    replay.hidden = !hit || document.getElementById('history-full').hidden;
+    if (hit) {
+      replay.disabled = !app.has_impact_replay(id, hit.other, p.age);
+      replay.textContent = replay.disabled ? 'Recording expired' : 'Replay impact ↗';
+    }
     const amount = p.ice + p.vapor;
     water.textContent = amount > 0
       ? `Model H₂O · ${mass(amount)} retained. ${p.ice >= p.vapor ? 'Mostly delivered in solids.' : 'Mostly carried in disk gas.'}`
@@ -506,7 +443,7 @@ export function createFormationHistory(app, dirty, signal) {
         return `${label} · near ${pair.j}:${pair.j - 1} (${pair.ratio.toFixed(3)})\n${status} ↗`;
       }).join('\n');
     }
-    if (!previewFrame) draw(index);
+    draw(index);
     return p;
   };
 }

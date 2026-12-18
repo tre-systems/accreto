@@ -1386,13 +1386,40 @@
             linear distance scale. Time runs from birth on the left to the present on the right.
           </p>
           <p>
-            The slider visits recorded samples while the scene remains at the current age.
-            The record follows the surviving seed. A merger can add mass, gas and earlier
-            impacts from another body. The event list includes only this seed’s own encounters
+            In the inspector, the slider visits recorded samples while the scene remains at
+            the current age. <strong>Open full history</strong> holds both simulation clocks
+            and shows a portrait based on radius, temperature and composition. The portrait
+            uses a variable scale. The full-screen graph gives each saved sample equal space,
+            so read the age to see how much time passes between events. The record follows
+            the surviving seed. A merger can deliver material from another body. The event
+            list includes only this seed’s own encounters
             (up to the most recent 32). Routine samples start about 0.1&nbsp;Myr apart and
             become less frequent during long runs.
           </p>
         </div>
+        <h3>Reading an encounter replay</h3>
+        <p>
+          Open <strong>Replays</strong> to compare a close pass with a collision.
+          The date in Myr is the disk age. The signed clock measures orbital time from
+          the closest recorded sample or first contact. Playback slows near that point.
+          Try <strong>Contact</strong>, then drag the slider back to inspect the approach.
+          The camera tracks the pair and interpolates their relative positions between
+          samples. The close-up uses the final approach for an impact. Small markers help
+          locate tiny bodies. Close passes can enlarge bodies for visibility.
+        </p>
+        <p>
+          The model determines the impact speed, angle, mass loss and surviving bodies.
+          The flash, surface patterns, debris and motion after contact illustrate the outcome.
+          At a flyby the true minimum distance can fall between samples. An encounter
+          replay cannot establish whether the system is stable.
+        </p>
+        <p>
+          The current run keeps up to 32 impacts and 16 completed close passes across the
+          system. The recorder follows up to 16 approaching pairs at once, using the pairs
+          checked for collisions. It samples inside a window set by each body’s Hill radius
+          and physical size, and keeps close passages with a recorded approach and retreat.
+          A planet’s own list can outlast its recording. Resetting the system clears the clips.
+        </p>
         <p>
           Gravity can turn a near miss into an impact. A close pass can also
           change both orbits without transferring any mass.

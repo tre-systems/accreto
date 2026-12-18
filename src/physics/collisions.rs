@@ -5,14 +5,16 @@ use super::*;
 impl Drift {
     // The forward integrator bends at the midpoint. Its chord can both
     // miss a crossing and cut inside a surface the actual path avoids.
-    fn entry(end: DVec3, total: DVec3, second: DVec3, radius: f64) -> Option<(DVec3, DVec3)> {
+    fn entry(end: DVec3, total: DVec3, second: DVec3, radius: f64) -> Option<(DVec3, DVec3, bool)> {
         if second == DVec3::ZERO {
-            return Simulation::encounter_entry(end, total, radius).map(|p| (p, total));
+            return Simulation::encounter_entry(end, total, radius).map(|p| (p, total, false));
         }
         let first = total - second;
         Simulation::encounter_entry(end - second, first, radius)
-            .map(|p| (p, 2. * first))
-            .or_else(|| Simulation::encounter_entry(end, second, radius).map(|p| (p, 2. * second)))
+            .map(|p| (p, 2. * first, true))
+            .or_else(|| {
+                Simulation::encounter_entry(end, second, radius).map(|p| (p, 2. * second, false))
+            })
     }
 
     pub(super) fn hits_star(self, end: DVec3, star: DVec3, radius: f64) -> bool {
@@ -42,12 +44,18 @@ impl Simulation {
         let (expansion, hill_cap) = self.contact_limits();
         self.phys_rad_scratch.clear();
         self.coll_rad_scratch.clear();
+        self.recorder.radii.clear();
         for b in &self.bodies {
             let r_phys = b.physical_radius_earth() * EARTH_RADIUS_IN_AU;
             let r_hill = hill_radius_au(b.pos.length().max(0.015), b.total_mass_me(), m_star);
             let r_coll = (r_phys * expansion).min(r_hill * hill_cap).max(r_phys);
             self.phys_rad_scratch.push(r_phys);
             self.coll_rad_scratch.push(r_coll);
+            if self.recorder.enabled {
+                self.recorder
+                    .radii
+                    .push(recording::Recorder::window(r_hill, r_phys));
+            }
         }
     }
 
@@ -62,6 +70,9 @@ impl Simulation {
         if idx < self.phys_rad_scratch.len() {
             self.phys_rad_scratch[idx] = r_phys;
             self.coll_rad_scratch[idx] = r_coll;
+            if self.recorder.enabled {
+                self.recorder.radii[idx] = recording::Recorder::window(r_hill, r_phys);
+            }
         }
     }
 
@@ -181,6 +192,7 @@ impl Simulation {
         // 2. Pairwise collision check & Leinhardt-Stewart outcome evaluation
         // Skip minor-minor (< 0.012 M_earth) planetesimal pairs when N > 24 (5.3x faster!)
         let skip_minor_pairs = n > 24;
+        let record = self.recorder.enabled && !self.preview;
         for i in 0..n {
             if !self.bodies[i].alive {
                 continue;
@@ -208,6 +220,18 @@ impl Simulation {
                 if refine {
                     if dist2 < 0.25 {
                         limit2 = limit2.min(self.pair_step_limit2(i, j, dist2, sum_r));
+                        if record {
+                            let window = self.recorder.radii[i] + self.recorder.radii[j];
+                            if dist2 < window * window {
+                                self.recorder.observe(
+                                    [&self.bodies[i], &self.bodies[j]],
+                                    [self.phys_rad_scratch[i], self.phys_rad_scratch[j]],
+                                    self.orbital_years,
+                                    self.age_myr,
+                                    window,
+                                );
+                            }
+                        }
                     }
                 } else if dist2 < 16. * sum_r * sum_r
                     && diff.dot(self.bodies[j].vel - self.bodies[i].vel) < 0.
@@ -223,13 +247,28 @@ impl Simulation {
                     continue;
                 }
                 let drift = dj.delta - di.delta;
-                if let Some((entry, velocity_step)) =
+                if let Some((entry, velocity_step, first)) =
                     Drift::entry(diff, drift, dj.second - di.second, sum_r)
                 {
                     if self.preview {
                         return true;
                     }
-                    self.resolve_pair_collision(i, j, entry, velocity_step / dt_orb);
+                    let velocity = velocity_step / dt_orb;
+                    let clip = record.then(|| {
+                        self.recorder.begin_hit(
+                            [&self.bodies[i], &self.bodies[j]],
+                            [self.phys_rad_scratch[i], self.phys_rad_scratch[j]],
+                            (self.age_myr, self.orbital_years),
+                            entry,
+                            velocity,
+                            (drift, dj.second - di.second, dt_orb, first),
+                        )
+                    });
+                    let result = self.resolve_pair_collision(i, j, entry, velocity);
+                    if let Some(clip) = clip {
+                        self.recorder
+                            .finish_hit(clip, &self.bodies[i], &self.bodies[j], result);
+                    }
                     // Neither survivor followed its old drift after contact. Do
                     // not replay either path against a third body in this step.
                     self.drift_scratch[j] = None;
@@ -241,6 +280,9 @@ impl Simulation {
             }
         }
 
+        if record {
+            self.recorder.finish_step(self.orbital_years, &self.bodies);
+        }
         self.set_step_limit(limit2);
         any_changed
     }
@@ -269,7 +311,13 @@ impl Simulation {
         }
     }
 
-    fn resolve_pair_collision(&mut self, i: usize, j: usize, entry: DVec3, velocity: DVec3) {
+    fn resolve_pair_collision(
+        &mut self,
+        i: usize,
+        j: usize,
+        entry: DVec3,
+        velocity: DVec3,
+    ) -> (ImpactRegime, Contact) {
         let (big, small, rel_pos, rel_vel) =
             if self.bodies[i].total_mass_me() >= self.bodies[j].total_mass_me() {
                 (i, j, entry, velocity)
@@ -307,6 +355,7 @@ impl Simulation {
 
         if b_param > b_crit && v_imp > 1.18 * v_esc && mass_ratio > 0.10 && m_big < 25.0 {
             self.apply_hit_and_run(big, small, rel_pos, rel_vel, contact, coll_sum);
+            (ImpactRegime::HitAndRun, contact)
         } else {
             let regime = if q_ratio >= 0.80 && m_big < 20.0 {
                 ImpactRegime::ErosiveShatter
@@ -316,6 +365,7 @@ impl Simulation {
                 ImpactRegime::Accretion
             };
             self.merge_bodies(big, small, rel_pos, rel_vel, contact, q_ratio, regime);
+            (regime, contact)
         }
     }
 

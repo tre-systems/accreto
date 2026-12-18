@@ -20,6 +20,8 @@ pub struct History {
 pub struct Point {
     pub age: f64,
     pub mass: f64,
+    pub radius: f64,
+    pub heat: f64,
     pub orbit: Option<f64>,
     pub gas: f64,
     pub iron: f64,
@@ -62,6 +64,8 @@ impl Point {
         Self {
             age,
             mass: b.total_mass_me(),
+            radius: b.physical_radius_earth(),
+            heat: b.temperature_k,
             orbit: b.resolved_orbit.then_some(b.semi_major_axis_au),
             gas: b.gas_me,
             iron: b.iron_me,

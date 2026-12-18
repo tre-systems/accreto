@@ -130,6 +130,14 @@
           <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="2"/><path d="M15 4a8 8 0 1 0 3 6"/><circle cx="17" cy="6" r="2"/></svg>Orrery
         </button>
       </div>
+      <div id="story-launch" class="glass-card view-switch">
+        <button type="button" id="history-open" aria-haspopup="dialog">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6a8 8 0 1 1 0 8M3 2v5h5M10 6v4l3 2"/></svg>Planet history
+        </button>
+        <button type="button" id="replays-open" aria-haspopup="dialog">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l12 7-12 7Z"/></svg>Replays <span id="replay-count">0</span>
+        </button>
+      </div>
       <section class="glass-card view-detail" id="flow-panel" aria-label="Pebble flow" hidden>
         <div class="view-row"><strong>Pebble flow</strong><span id="flow-radius"></span></div>
         <input type="range" id="flow-face" min="0" max="126" value="78" aria-label="Read flow at disk radius">
@@ -586,6 +594,7 @@
       <div id="insp-details">
         <details id="formation-history" name="planet-view">
           <summary>Formation history</summary>
+          <button type="button" id="history-full" class="text-action" aria-haspopup="dialog">Open full history ↗</button>
           <select id="history-events" aria-label="Jump to a formation event"></select>
           <div class="history-key tabular">
             <span id="history-mass"></span>
@@ -598,7 +607,7 @@
           </div>
           <input id="history-step" type="range" min="0" max="1" value="1" aria-label="Formation sample" />
           <p id="history-note"></p>
-          <button type="button" id="impact-preview" class="text-action" hidden>Replay impact geometry</button>
+          <button type="button" id="impact-preview" class="text-action" hidden>Replay impact ↗</button>
           <small id="history-water"></small>
           <a id="history-pairs" href="/physics#s06" target="_blank" rel="noopener" hidden></a>
           <small>Mass (log), orbit and composition follow the slider. The scene stays at the current age.</small>
@@ -697,6 +706,59 @@
         <button type="button" class="chart-hz" popovertarget="hz-guide" aria-label="Explain the main-sequence habitable zone"><i class="dot dot-hz"></i>HZ ⓘ</button>
       </div>
     </aside>
+
+    <dialog id="chronicle" aria-label="Planet histories and encounter replays" class="tabular">
+      <div class="reel-header">
+        <button id="reel-close" aria-label="Return to simulation" title="Return to simulation (Esc)">← <span>Simulation</span></button>
+        <div class="reel-tabs">
+          <button id="reel-history">Planet history</button>
+          <button id="reel-encounters">Encounters</button>
+        </div>
+        <span id="reel-held"></span>
+      </div>
+      <div class="reel-theatre">
+        <div class="reel-heading">
+          <div id="reel-kicker" class="reel-label"></div>
+          <h2 id="reel-title"></h2>
+          <span id="reel-time"></span>
+        </div>
+        <div id="reel-stage"></div>
+        <div id="reel-caption"></div>
+        <div id="reel-controls">
+          <div class="reel-scrub">
+            <canvas id="reel-plot" aria-hidden="true"></canvas>
+            <input id="reel-step" type="range" min="0" max="10000" step="1" aria-label="Replay position">
+          </div>
+          <div class="reel-transport">
+            <button id="reel-prev" aria-label="Previous milestone" title="Previous milestone (←)">❮</button>
+            <button id="reel-play" autofocus></button>
+            <button id="reel-next" aria-label="Next milestone" title="Next milestone (→)">❯</button>
+            <strong id="reel-current"></strong>
+            <button id="reel-jump"></button>
+            <select id="reel-rate" aria-label="Playback speed">
+              <option value="0.5">½×</option><option selected value="1">1×</option><option value="2">2×</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <section id="reel-details" aria-label="Recording details">
+        <select id="reel-body" aria-label="Planet to explore"></select>
+        <select id="reel-filter" aria-label="Filter encounters">
+          <option value="all">All encounters</option>
+          <option value="impact">Impacts</option>
+          <option value="pass">Close passes</option>
+        </select>
+        <div class="reel-info">
+          <dl id="reel-readout"></dl>
+          <div id="reel-mixture"></div>
+          <p id="reel-note"></p>
+          <button type="button" id="reel-link"></button>
+        </div>
+        <div id="reel-list-title" class="reel-label"></div>
+        <div id="reel-list"></div>
+        <small id="reel-limit"></small>
+      </section>
+    </dialog>
 
     <dialog id="analysis" aria-labelledby="analysis-title">
       <div class="analysis-page">

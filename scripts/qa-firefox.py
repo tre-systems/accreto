@@ -266,6 +266,14 @@ def check(browser, base, downloads):
         )
         events.select_by_value(matches[0].get_attribute("value"))
         wait.until(lambda _, detail=detail: detail in element("history-note").text)
+    click("history-full")
+    wait.until(lambda _: element("reel-time").text == "Gas giant threshold")
+    assert "30%" in element("reel-note").text
+    viewport(390, 844)
+    assert js("return getComputedStyle(document.querySelector('#gpu-canvas')).transform === 'none'")
+    viewport(1240, 800)
+    click("reel-close")
+    assert "30%" in element("history-note").text
     print("Solar analog envelope crossover and giant classification passed")
     browser.get(base + "?scenario=solar-analog&seed=20260101&view=analysis")
     wait.until(lambda _: element("analysis").is_displayed())
@@ -286,6 +294,92 @@ def check(browser, base, downloads):
     click("analysis-back")
     assert not element("analysis").is_displayed()
     print("Analysis, linked selection, keyboard, speed restoration and layouts passed")
+
+    # This seed has a growing gas giant, a resolved impact and close passes.
+    browser.get(base + "?scenario=solar-analog&seed=20260101&age=5.00")
+    wait.until(lambda _: element("stamp-age").text == "5.00 Myr" and
+               element("clock-play-btn").get_attribute("aria-label") == "Resume simulation")
+    original = (element("stamp-age").text, element("stamp-orbits").text, check_speed())
+    count = int(element("replay-count").text)
+    assert 2 <= count <= 48
+    click("history-open")
+    wait.until(lambda _: element("reel-current").text == "5.000 Myr")
+    final = element("reel-readout").text
+    assert "Temperature" in final and "Gas" in element("reel-mixture").text
+    body = Select(element("reel-body"))
+    first = body.first_selected_option.get_attribute("value")
+    body.select_by_index(1)
+    wait.until(lambda _: element("reel-readout").text != final)
+    body.select_by_value(first)
+    wait.until(lambda _: element("reel-readout").text == final)
+    element("reel-step").send_keys(Keys.HOME)
+    wait.until(lambda _: element("reel-time").text == "Seed formed")
+    assert element("reel-current").text == "0.000 Myr"
+    assert element("reel-readout").text != final
+    click("reel-next")
+    wait.until(lambda _: element("reel-time").text == "First disk gas captured")
+    click("reel-prev")
+    wait.until(lambda _: element("reel-time").text == "Seed formed")
+    Select(element("reel-rate")).select_by_value("2")
+    click("reel-play")
+    wait.until(lambda _: int(element("reel-step").get_attribute("value")) >= 2)
+    click("reel-play")
+    assert element("reel-play").get_attribute("aria-label") == "Play"
+    hit = next(row for row in element("reel-list").find_elements(By.TAG_NAME, "button")
+               if "Impact" in row.text)
+    hit.click()
+    wait.until(lambda _: "Replay this impact" in element("reel-link").text)
+    click("reel-link")
+    wait.until(lambda _: "Impact" in element("reel-title").text)
+    assert "Illustrated aftermath" in element("reel-caption").text
+    click("reel-jump")
+    wait.until(lambda _: element("reel-current").text == "Contact")
+    assert "0 s" in element("reel-time").text
+    assert "km/s" in element("reel-readout").text
+    element("reel-step").send_keys(Keys.END)
+    wait.until(lambda _: element("reel-time").text == "Illustrated aftermath")
+    element("reel-step").send_keys(Keys.HOME)
+    wait.until(lambda _: element("reel-current").text == "Approach")
+    element("reel-step").send_keys(Keys.SPACE)
+    wait.until(lambda _: element("reel-play").get_attribute("aria-label") == "Pause")
+    element("reel-step").send_keys(Keys.SPACE)
+    wait.until(lambda _: element("reel-play").get_attribute("aria-label") == "Play")
+    for kind in ["impact", "pass"]:
+        Select(element("reel-filter")).select_by_value(kind)
+        wait.until(lambda _: ("Impact" if kind == "impact" else "Close pass") in element("reel-title").text)
+        rows = element("reel-list").find_elements(By.TAG_NAME, "button")
+        assert rows
+        rows[-1].click()
+        assert rows[-1].get_attribute("aria-current") == "true"
+        click("reel-jump")
+        wait.until(lambda _: element("reel-current").text == ("Closest" if kind == "pass" else "Contact"))
+    assert "Closest sample" in element("reel-readout").text
+    for width, height in [(390, 844), (320, 568), (844, 390), (1280, 800)]:
+        viewport(width, height)
+        for tab in ["reel-history", "reel-encounters"]:
+            click(tab)
+            assert js("""
+                const dlg = document.querySelector('#chronicle');
+                return dlg.scrollWidth <= innerWidth && dlg.scrollHeight <= innerHeight &&
+                  document.querySelector('#reel-stage').clientHeight > 95 &&
+                  ['close','step','play','details'].every(k => {
+                    const r = document.getElementById('reel-' + k).getBoundingClientRect();
+                    return r.x >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+                  });
+            """), (width, height, tab)
+    key(Keys.ESCAPE)
+    wait.until(lambda _: not element("chronicle").is_displayed())
+    assert original == (element("stamp-age").text, element("stamp-orbits").text, check_speed())
+    assert element("clock-play-btn").get_attribute("aria-label") == "Resume simulation"
+    click("replays-open")
+    assert len(element("reel-list").find_elements(By.TAG_NAME, "button")) == count
+    click("reel-close")
+    click("clock-play-btn")
+    wait.until(lambda _: element("stamp-age").text != original[0])
+    click("history-open")
+    click("reel-close")
+    assert element("clock-play-btn").get_attribute("aria-label") == "Pause simulation"
+    print("Planet histories, cross-linked impacts, close passes, playback controls, layouts and clock preservation passed")
 
     # Use an exact replay point so changes to either clock are detectable.
     browser.get(base + "?scenario=solar-analog&seed=20260101&age=2.50")

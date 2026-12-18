@@ -4,6 +4,7 @@
 
 pub mod analysis;
 pub mod camera;
+mod cinema;
 pub mod diagnostics;
 pub mod disk;
 pub mod environment;
@@ -130,6 +131,7 @@ impl HeadlessSystem {
 #[wasm_bindgen]
 pub struct AccretoApp {
     graphics: Graphics,
+    cinema: Option<cinema::Cinema>,
     sim: Simulation,
     preview: Option<physics::orrery::Preview>,
     draft: SimConfig,
@@ -152,7 +154,8 @@ impl AccretoApp {
 
         let graphics = Graphics::new(canvas).await?;
         let aspect = graphics.size.0 as f32 / graphics.size.1.max(1) as f32;
-        let sim = Simulation::new(SimConfig::default());
+        let mut sim = Simulation::new(SimConfig::default());
+        sim.enable_recording();
         let camera = Camera::new(aspect);
         let renderer = Renderer::new(
             &graphics.device,
@@ -167,6 +170,7 @@ impl AccretoApp {
 
         Ok(Self {
             graphics,
+            cinema: None,
             draft: sim.config.clone(),
             sim,
             preview: None,
@@ -309,45 +313,13 @@ impl AccretoApp {
         });
         self.camera.update(dt as f32, followed_pos, self.paused);
 
-        let mut needs_reconfigure = false;
-        let output = if analysis {
-            None
+        let (output, needs_reconfigure) = if analysis {
+            (None, false)
         } else {
-            Some(match self.graphics.surface.get_current_texture() {
-                wgpu::CurrentSurfaceTexture::Success(frame) => {
-                    self.surface_err_streak = 0;
-                    frame
-                }
-                wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                    self.surface_err_streak = 0;
-                    needs_reconfigure = true;
-                    frame
-                }
-                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                    self.surface_err_streak = self.surface_err_streak.saturating_add(1);
-                    if self.surface_err_streak <= 6 {
-                        self.graphics.reconfigure();
-                    } else {
-                        console_log!(
-                            "Accreto: persistent swapchain loss ({} frames)",
-                            self.surface_err_streak
-                        );
-                    }
-                    return;
-                }
-                wgpu::CurrentSurfaceTexture::Validation => {
-                    self.surface_err_streak = self.surface_err_streak.saturating_add(1);
-                    if self.surface_err_streak == 1 {
-                        console_log!(
-                            "Accreto: WebGPU surface validation error while acquiring frame"
-                        );
-                    }
-                    return;
-                }
-                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                    return;
-                }
-            })
+            let Some((frame, resize)) = self.acquire_frame() else {
+                return;
+            };
+            (Some(frame), resize)
         };
 
         let view = output.as_ref().map(|frame| {
@@ -376,6 +348,44 @@ impl AccretoApp {
         if needs_reconfigure {
             self.graphics.reconfigure();
         }
+    }
+
+    fn acquire_frame(&mut self) -> Option<(wgpu::SurfaceTexture, bool)> {
+        let mut needs_reconfigure = false;
+        let output = match self.graphics.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame) => {
+                self.surface_err_streak = 0;
+                frame
+            }
+            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                self.surface_err_streak = 0;
+                needs_reconfigure = true;
+                frame
+            }
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface_err_streak = self.surface_err_streak.saturating_add(1);
+                if self.surface_err_streak <= 6 {
+                    self.graphics.reconfigure();
+                } else {
+                    console_log!(
+                        "Accreto: persistent swapchain loss ({} frames)",
+                        self.surface_err_streak
+                    );
+                }
+                return None;
+            }
+            wgpu::CurrentSurfaceTexture::Validation => {
+                self.surface_err_streak = self.surface_err_streak.saturating_add(1);
+                if self.surface_err_streak == 1 {
+                    console_log!("Accreto: WebGPU surface validation error while acquiring frame");
+                }
+                return None;
+            }
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                return None;
+            }
+        };
+        Some((output, needs_reconfigure))
     }
 
     /// Only transfer the radial grid while the linked analysis plots are open.
@@ -423,6 +433,26 @@ impl AccretoApp {
             .selected_body_id
             .and_then(|id| self.sim.formation_track(id));
         serde_json::to_string(&branch).unwrap_or_else(|_| "null".into())
+    }
+
+    pub fn has_impact_replay(&self, id: u32, other: u32, age: f64) -> bool {
+        self.sim.recorder.has_impact(id, other, age)
+    }
+
+    pub fn replay_count(&self) -> usize {
+        self.sim.recorder.clips.len()
+    }
+
+    /// Read the movie library once when the viewer opens, never in the frame loop.
+    pub fn recordings_json(&self) -> String {
+        let subjects: Vec<_> = self
+            .sim
+            .bodies
+            .iter()
+            .filter(|b| b.alive && !b.is_rogue)
+            .map(|b| (b.id, b.total_mass_me()))
+            .collect();
+        serde_json::json!({ "clips": self.sim.recorder.clips, "subjects": subjects, "age": self.sim.age_myr }).to_string()
     }
 
     /// Request an Analysis branch without changing the camera or its selection.
