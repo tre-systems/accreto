@@ -38,7 +38,7 @@ test('paired formation series and post-gas controls reproduce the browser catalo
       if (r.profile !== 'standard') args.set('model', r.profile);
       if (r.phase.startsWith('slow-')) args.set('mig', '0.3');
       if (r.phase === 'fine') args.set('fine', '1');
-      assert.equal(r.replay, 'https://accreto.tre.systems/?' + args);
+      assert.equal(r.replay, 'https://accreto.tre.systems/?' + args + '&physics=2');
       assert.equal(r.migration, r.phase.startsWith('slow-') ? .3 : .5);
       urls.add(r.replay);
       const planets = list(r);
@@ -96,7 +96,7 @@ test('chart, host counts and same-ID retention agree with both epochs', () => {
   }
 });
 
-test('fine steps start from the same cutoff and compare the same planets', () => {
+test('fine steps start from the same cutoff and report matched planets and early stops', () => {
   const fine = states('balance-fine');
   const normal = states('stability-states');
   assert.deepEqual(fine.map(r => r.cutoff), normal.map(r => r.cutoff));
@@ -104,16 +104,24 @@ test('fine steps start from the same cutoff and compare the same planets', () =>
   const reference = table('stability-controls');
   assert.equal(measurements.length, 21);
   for (const [i, r] of measurements.entries()) {
-    for (const k of ['seed', 'profile', 'target_years', 'matched', 'status', 'particles']) {
+    for (const k of ['seed', 'profile', 'target_years', 'initial_planets', 'status', 'particles']) {
       assert.equal(r[k], reference[i][k]);
     }
-    assert.equal(r.status, 'reached');
+    if (r.status === 'contact') {
+      assert.equal(r.target_years, 26);
+      assert.equal(r.years, reference[i].years);
+      assert.equal(r.max_da, '');
+      assert.equal(r.matched, '');
+    } else {
+      assert.equal(r.status, 'reached');
+      assert.equal(r.matched, r.initial_planets);
+    }
     if (r.target_years === .26) assert.ok(r.max_position_au < reference[i].max_position_au);
   }
   for (const [phase, series] of [['fine', fine], ['normal', normal]]) {
     for (const { cutoff, controls } of series) {
       const s = systems.find(r => r.phase === phase && r.seed === +cutoff.seed && r.profile === cutoff.profile);
-      assert.equal(s.post, 26);
+      assert.ok(Math.abs(s.post - 26) < 1e-9);
       assert.equal(s.hits, controls.at(-1).impacts_since_cutoff);
       const planets = controls.at(-1).particles;
       for (const b of list(s)) assert.equal(planets.find(p => p.id === b.id).mass_me, b.mass_me);
@@ -167,7 +175,7 @@ test('cutoff samples cover both paired panels and every qualifying fresh host', 
     }
   }
   assert.equal(runs, 96);
-  assert.equal(all, 7);
+  assert.equal(all, 9);
   const counted = events.filter(r => r.min_me === .12);
   assert.deepEqual([40, 80, ''].map(step => ['contact', 'distance', 'reached'].map(status =>
     counted.filter(r => r.steps_per_period === step && r.status === status).length)), cells('events'));
@@ -202,8 +210,11 @@ test('first contacts and merger continuations track the original outer planet', 
       if (epsilon === 1e-9) {
         const direct = reference.find(r => r.seed === s.seed && r.profile === 'moderate' &&
           r.min_me === .12 && r.steps_per_period === '');
-        assert.equal(direct.status, 'contact');
-        assert.equal(short.first_contact_10k, direct.years);
+        if (direct.status === 'contact') assert.equal(short.first_contact_10k, direct.years);
+        else {
+          assert.equal(direct.status, 'reached');
+          assert.equal(short.first_contact_10k, '');
+        }
       }
       assert.equal(long.tracked, short.tracked);
       assert.equal(long.target_years, 100000);

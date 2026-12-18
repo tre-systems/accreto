@@ -38,7 +38,8 @@
       <a href="#data">Data ↓</a>
     </nav>
     <header class="hero">
-      <p class="eyebrow">Population study · 15 December 2026</p>
+      <p class="eyebrow">Population study · 18 December 2026</p>
+      <div class="edition"><strong>Physics V2</strong> <a href="/archive/2026-12-15/frontiers">Original edition ↗</a></div>
       <h1>Which planets would we see?</h1>
       <p class="lede">A planet close to its star can transit many times while a distant giant completes a fraction of one orbit. How does that bias the count?</p>
       <nav class="toc" aria-label="Study sections">
@@ -80,14 +81,14 @@
         </figure>
         <p id="survey-error" hidden>Survey unavailable. The <a href="#data">downloadable tables</a> contain the same counts.</p>
         <noscript>Enable JavaScript for the chart or use the <a href="#data">survey tables</a>.</noscript>
-        <p>Standard forms 697 counted planets around 80 FGK stars. From random viewing
+        <p>Standard forms 699 counted planets around 80 FGK stars. From random viewing
           angles the four-year search would detect about <strong>1.5 transiting planets
-          per 100 stars</strong>. With Corotation traps it would detect 10.7, despite
+          per 100 stars</strong>. With Corotation traps it would detect 9.3, despite
           there being fewer planets overall. More planets sit close enough to cross
           their stars frequently.</p>
         <p class="fine">At 5.55 Myr the FGK median eccentricity
-          is 0.008 in Standard and 0.018 with Corotation traps. The median outer-to-inner
-          period ratio of adjacent counted planets is about 1.37 in both. The medians
+          is 0.008 in Standard and 0.017 with Corotation traps. The median outer-to-inner
+          period ratio of adjacent counted planets is 1.37 and 1.38 respectively. The medians
           pool planets or pairs, giving greater weight to crowded systems.</p>
         <details>
           <summary>What would count as a detection?</summary>
@@ -113,13 +114,13 @@
       </section>
       <section id="physics">
         <h2>One disk, three different outcomes</h2>
-        <p>Start with <a href="/?scenario=discovery&amp;seed=189000009&amp;age=5.55&amp;view=analysis">seed 189000009</a>.
+        <p>Start with <a href="/?scenario=discovery&amp;seed=189000009&amp;age=5.55&amp;view=analysis&amp;physics=2">seed 189000009</a>.
           In Standard it has neither a close pair nor a distant giant at 5.55 Myr.
-          <a href="/?scenario=discovery&amp;seed=189000009&amp;age=5.55&amp;view=analysis&amp;model=structured">Evolving rings</a>
+          <a href="/?scenario=discovery&amp;seed=189000009&amp;age=5.55&amp;view=analysis&amp;model=structured&amp;physics=2">Evolving rings</a>
           produces a distant giant.
-          <a href="/?scenario=discovery&amp;seed=189000009&amp;age=5.55&amp;view=analysis&amp;model=trapped">Corotation traps</a>
+          <a href="/?scenario=discovery&amp;seed=189000009&amp;age=5.55&amp;view=analysis&amp;model=trapped&amp;physics=2">Corotation traps</a>
           produces three close planets. Combining
-          <a href="/?scenario=discovery&amp;seed=189000009&amp;age=5.55&amp;view=analysis&amp;model=balanced">rings and traps</a>
+          <a href="/?scenario=discovery&amp;seed=189000009&amp;age=5.55&amp;view=analysis&amp;model=balanced&amp;physics=2">rings and traps</a>
           leaves just one close planet and no distant giant. Follow
           <a href="/stability#matched">all four versions after gas dispersal</a>.</p>
         <p><strong>Close</strong> means 1–4.5 Earth radii with a period below 50 days.
@@ -159,8 +160,8 @@
             <a href="https://github.com/tre-systems/accreto/blob/main/studies/migration.md">torque tests</a>.</p>
         </details>
         <h3>Can inward drift build close pairs?</h3>
-        <p>On 12 pilot disks, the wave term alone gives three pair hosts. Allowing
-          corotation torque gives two. Moving the inner torque edge still gives two.
+        <p>On 12 pilot disks, the wave term alone gives four pair hosts. Allowing
+          corotation torque gives two. Moving the inner torque edge gives three.
           Reducing the migration multiplier from 0.5 to 0.2 with corotation torque
           gives none. We compare the alternatives on the same 48 F, G and K star
           draws (FGK) used in the <a href="/growth">formation experiments</a>.</p>
@@ -170,9 +171,9 @@
             <tbody>
               <tr><td>Standard</td><td>0</td><td>0</td><td>13</td><td>1</td></tr>
               <tr><td>Evolving rings</td><td>0</td><td>5</td><td>15</td><td>0</td></tr>
-              <tr><td>Corotation traps</td><td>6</td><td>0</td><td>4</td><td>2</td></tr>
-              <tr><td>Receding inner edge</td><td>8</td><td>0</td><td>4</td><td>5</td></tr>
-              <tr><td>Rings + traps</td><td>1</td><td>3</td><td>4</td><td>0</td></tr>
+              <tr><td>Corotation traps</td><td>7</td><td>0</td><td>4</td><td>2</td></tr>
+              <tr><td>Receding inner edge</td><td>8</td><td>0</td><td>4</td><td>2</td></tr>
+              <tr><td>Rings + traps</td><td>1</td><td>3</td><td>4</td><td>1</td></tr>
               <tr><td>Interiors + escape</td><td>0</td><td>0</td><td>13</td><td>1</td></tr>
             </tbody>
           </table>
@@ -182,8 +183,8 @@
           0.5–2 Earth masses, 0.8–1.25 Earth radii, under 1% gas, under 10% bulk volatiles
           and the entire orbit in the <a href="/census#earth">main-sequence habitable zone</a>.
           It says nothing about surface water or life.</p>
-        <p>The <a href="/?scenario=discovery&amp;seed=189000001&amp;age=5.55&amp;view=analysis&amp;model=receding">moving edge</a>
-          gives the most pairs but also the most hot giants. We take Evolving rings
+        <p>The <a href="/?scenario=discovery&amp;seed=189000007&amp;age=5.55&amp;view=analysis&amp;model=receding&amp;physics=2">moving edge</a>
+          gives the most pairs and ties Corotation traps for the most hot giants. We take Evolving rings
           and Corotation traps forward separately to see whether their effects repeat.</p>
       </section>
       <section id="validation">
@@ -197,9 +198,9 @@
             <tbody>
               <tr><td>Standard</td><td>80 FGK</td><td>0</td><td>1</td><td>22</td><td>1</td></tr>
               <tr><td>Evolving rings</td><td>80 FGK</td><td>0</td><td>9</td><td>14</td><td>0</td></tr>
-              <tr><td>Corotation traps</td><td>80 FGK</td><td>15</td><td>1</td><td>7</td><td>7</td></tr>
-              <tr><td>Standard</td><td>40 M</td><td>0</td><td>0</td><td>10</td><td>1</td></tr>
-              <tr><td>Evolving rings</td><td>40 M</td><td>0</td><td>3</td><td>10</td><td>0</td></tr>
+              <tr><td>Corotation traps</td><td>80 FGK</td><td>12</td><td>1</td><td>7</td><td>9</td></tr>
+              <tr><td>Standard</td><td>40 M</td><td>1</td><td>0</td><td>9</td><td>1</td></tr>
+              <tr><td>Evolving rings</td><td>40 M</td><td>0</td><td>3</td><td>9</td><td>0</td></tr>
             </tbody>
           </table>
         </div>
@@ -207,16 +208,20 @@
           produces distant giants in Standard. Twelve different disks produce them
           with rings. That gives 12 hosts with rings
           (10%, 95% interval 5.8–16.7%) and one in Standard (0.8%, 0.1–4.6%).
-          <a href="/?scenario=discovery&amp;seed=210004890&amp;age=5.55&amp;view=analysis&amp;model=structured">Seed 210004890</a>
+          <a href="/?scenario=discovery&amp;seed=210004890&amp;age=5.55&amp;view=analysis&amp;model=structured&amp;physics=2">Seed 210004890</a>
           has both a distant giant and a planet that passes the Earth screen.</p>
         <p><strong>Migration builds compact groups.</strong> Corotation traps gives
-          <a href="/?scenario=discovery&amp;seed=210004887&amp;age=5.55&amp;view=analysis&amp;model=trapped">close pairs</a>
-          on 15 of 80 FGK disks (18.8%, 11.7–28.7%). Standard gives zero (upper limit
+          <a href="/?scenario=discovery&amp;seed=210004897&amp;age=5.55&amp;view=analysis&amp;model=trapped&amp;physics=2">close pairs</a>
+          on 12 of 80 FGK disks (15.0%, 8.8–24.4%). Standard gives zero (upper limit
           4.6%). None of the 80 produces five qualifying planets in either model.
-          The same change costs 17 Earth-screen hosts and adds two. Seven of 80 hosts
+          The same change costs 17 Earth-screen hosts and adds two. Nine of 80 hosts
           have a 1–2 Earth-radius planet on a 5–50 day orbit, compared with none in
           Standard. <a href="https://arxiv.org/abs/1304.0460">Petigura et al.</a>
           estimate 15.1% for their solar-type sample. The stellar selection and ages differ.</p>
+        <p>Among the 40 M dwarfs, Standard gives one close pair.
+          <a href="/?scenario=discovery&amp;seed=210004904&amp;age=5.55&amp;view=analysis&amp;physics=2">Explore seed 210004904 ↗</a>.
+          Evolving rings gives none. A single pair in a small sample tells us
+          little about the underlying frequency.</p>
         <h3>How close is a match to the surveys?</h3>
         <p>For a comparison with the <a href="https://arxiv.org/abs/2105.11584">California Legacy Survey</a>,
           we count planets with projected masses of 30–6,000 Earth masses and match
@@ -227,8 +232,8 @@
           <table class="audit-table">
             <thead><tr><th>Planets per 100 stars</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
             <tbody>
-              <tr><td>Standard</td><td>11.9 ± 4.4</td><td>2.1 ± 2.1</td></tr>
-              <tr><td>Evolving rings</td><td>1.5 ± 1.0</td><td>11.5 ± 3.7</td></tr>
+              <tr><td>Standard</td><td>11.85 ± 4.33</td><td>2.07 ± 2.07</td></tr>
+              <tr><td>Evolving rings</td><td>1.45 ± 0.97</td><td>11.50 ± 3.66</td></tr>
               <tr><td>Survey</td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
             </tbody>
           </table>
@@ -240,14 +245,13 @@
         <p><strong>Standard remains the default.</strong> Evolving rings brings the outer
           rate closer to the survey but leaves too few giants at 2–8 AU. Corotation traps
           produces more hot giants and more systems with overlapping radial ranges
-          (41 versus 25 of 80). The <a href="/balance">migration and dust study</a> tests weaker
+          (37 versus 24 of 80). The <a href="/balance">migration and dust study</a> tests weaker
           rings, giant inertia and two migration strengths on 120 more FGK disks.</p>
         <h3>Earth and the Solar System</h3>
-        <p>In Standard, 32 of 120 stars pass the Earth screen (26.7%, 19.6–35.2%).
+        <p>In Standard, 31 of 120 stars pass the Earth screen (25.8%, 18.8–34.3%).
           Requiring a candidate whose radial range stays clear of every other counted
-          planet leaves 24. That extra filter reduces the M dwarf count from ten
-          to three. Neither cut guarantees orbital stability.
-          <a href="/?scenario=discovery&amp;seed=210004884&amp;age=5.55&amp;view=analysis">Inspect a candidate system</a>.</p>
+          planet leaves 22. That extra filter reduces the M dwarf count from nine to one. Neither cut guarantees orbital stability.
+          <a href="/?scenario=discovery&amp;seed=210004884&amp;age=5.55&amp;view=analysis&amp;physics=2">Inspect a candidate system</a>.</p>
         <p>Among 36 stars within 10% of the Sun’s mass, no Standard system meets
           the <a href="/census#solar">broad Solar System definition</a> or the stricter
           eight-planet match at 5.55 Myr. For zero of 36, the 95% Wilson upper limit
@@ -279,8 +283,8 @@
             <thead><tr><th>Model</th><th>Myr</th><th>Original giants</th><th>All giants</th><th>Original hosts</th><th>All hosts</th></tr></thead>
             <tbody>
               <tr><td>Standard</td><td>1.85</td><td>67</td><td>67</td><td>50</td><td>50</td></tr>
-              <tr><td>Standard</td><td>5.55</td><td>37</td><td>46</td><td>24</td><td>26</td></tr>
-              <tr><td>Standard</td><td>22.2</td><td>34</td><td>49</td><td>24</td><td>28</td></tr>
+              <tr><td>Standard</td><td>5.55</td><td>38</td><td>47</td><td>25</td><td>27</td></tr>
+              <tr><td>Standard</td><td>22.2</td><td>29</td><td>43</td><td>21</td><td>26</td></tr>
               <tr><td>Evolving rings</td><td>5.55</td><td>14</td><td>14</td><td>12</td><td>12</td></tr>
               <tr><td>Evolving rings</td><td>22.2</td><td>14</td><td>14</td><td>12</td><td>12</td></tr>
             </tbody>
@@ -290,17 +294,18 @@
           systems. Original giants retain the same body ID. Original hosts retain at
           least one of their original distant giants. A planet can leave the band
           and return between measurements.</p>
-        <p>At 22.2 Myr, 34 of the 67 original Standard giants meet the distant cut.
-          Another 31 have moved inside 8 AU. Only two original IDs have left the
-          bound chart, which can also happen in a merger. These systems cover
-          349–1,060 years of orbital motion. In
-          <a href="/?scenario=discovery&amp;seed=210000454&amp;age=1.85&amp;view=analysis">seed 210000454</a>,
-          body 139 qualifies at 1.85 Myr. At
-          <a href="/?scenario=discovery&amp;seed=210000454&amp;age=22.2&amp;view=analysis">22.2 Myr</a>
-          only body 135 qualifies. A host count alone hides the change.</p>
+        <p>At 22.2 Myr, <strong>29 of the 67 original Standard giants</strong>
+          meet the distant cut. Another 36 have moved inside 8 AU. Two original
+          IDs are missing from the bound chart. These disks span only 360–1,060
+          years of orbital motion.</p>
+        <p>In <a href="/?scenario=discovery&amp;seed=210000398&amp;age=5.55&amp;view=analysis&amp;physics=2">seed 210000398 at 5.55 Myr</a>,
+          bodies 140 and 141 are both distant giants. At 14.77 Myr they merge.
+          Open <a href="/?scenario=discovery&amp;seed=210000398&amp;age=22.2&amp;view=analysis&amp;physics=2">the same system at 22.2 Myr</a>
+          and inspect body 140’s formation history. The star still hosts a
+          distant giant even though one of the original IDs has disappeared.</p>
         <p>We separately follow all twelve Evolving rings hosts in the fresh 5.55 Myr
           sample. All 14 giants still qualify at 22.2 Myr.
-          <a href="/?scenario=discovery&amp;seed=210004890&amp;age=22.2&amp;view=analysis&amp;model=structured">Body 140 in seed 210004890</a>
+          <a href="/?scenario=discovery&amp;seed=210004890&amp;age=22.2&amp;view=analysis&amp;model=structured&amp;physics=2">Body 140 in seed 210004890</a>
           grows from 71 to 93 Earth masses while moving from 9.85 to 8.76 AU.
           The initial ages and selection differ, so these rows cannot establish
           that rings improve the survival rate.</p>
@@ -308,27 +313,26 @@
         <p>Accreto advances formation faster than orbital motion. To test stability we
           take seven selected systems from the <a href="/growth#time">formation study</a>
           at the cutoff of gas torques and pass their positions and velocities to
-          <a href="/stability">independent REBOUND integrations</a>. Two of seven
-          keep all bodies of at least 0.12 Earth masses through 10,000 orbital years
+          <a href="/stability">independent REBOUND integrations</a>. One of seven keeps all bodies of at least 0.12 Earth masses through 10,000 orbital years
           in all three calculations.</p>
-        <p>With just the bodies of at least 30 Earth masses, three of six systems reach
-          a million years in the adaptive solver. All three calculations reach that
-          endpoint for only one system. In this very case, including the smaller planets
-          gives the adaptive solver a collision after about 2,579 years. The choice
-          of which bodies to keep can change the conclusion.</p>
+        <p>With just the bodies of at least 30 Earth masses, the same two of
+          six systems reach a million years in all three calculations. For
+          183000241, including the smaller planets gives the adaptive solver
+          a contact after 2,235 years. In 183000397 the outcome also depends on
+          the <a href="/stability#tolerance">numerical tolerance</a>.</p>
       </section>
       <section id="interiors">
         <h2>How much does the atmosphere matter?</h2>
-        <p>In <a href="/?scenario=discovery&amp;seed=189000039&amp;age=5.55&amp;view=analysis&amp;model=evolution">Interiors + escape</a>,
+        <p>In <a href="/?scenario=discovery&amp;seed=189000039&amp;age=5.55&amp;view=analysis&amp;model=evolution&amp;physics=2">Interiors + escape</a>,
           select a planet and open <strong>Planet record</strong>. Area shows the mass
           fractions. The surviving branch records delivered water and gas removed by
           impacts and high-energy radiation. Compare its periods with the Solar System
           or Kepler-11. The gold marker identifies the selected body.</p>
-        <p>Across the 48 comparison disks, 371 bodies meet the mass threshold in both
-          models with matching IDs. The radius changes by over 1% for 44 of them and
+        <p>Across the 48 comparison disks, 372 bodies meet the mass threshold in both
+          models with matching IDs. The radius changes by over 1% for 46 of them and
           over 5% for one. The same 13 stars meet the Earth screen. The total recorded
-          XUV loss on surviving chart branches is 0.0515 Earth masses in Standard
-          and 0.00347 in the experiment. Mergers can change the surviving branch,
+          XUV loss on surviving chart branches is 0.0501 Earth masses in Standard
+          and 0.00348 in the experiment. Mergers can change the surviving branch,
           so those totals exclude losses recorded only on other branches.</p>
         <details>
           <summary>Why this cannot establish the radius valley</summary>
@@ -352,7 +356,7 @@
           <a href="/data/frontiers-inventory.csv" download>Interiors ↓</a> ·
           <a href="/data/frontiers-signals.csv" download>Signals ↓</a> ·
           <a href="/data/frontiers-survey.json" download>Chart data ↓</a></p>
-        <p>The tables cover 5,084 distinct seeds, 5,834 snapshots and 53,896 body records. The early screen uses 5,004 consecutive
+        <p>The tables cover 5,084 distinct seeds, 5,834 snapshots and 53,888 body records. The early screen uses 5,004 consecutive
           Discovery seeds, 210000000–210005003. The final 120 supply the independent
           5.55 Myr test. The other 80 seeds come from the development panels of 12, 20
           and 48 disks. Replays, ages and model variants of the same seed are paired.
@@ -362,7 +366,7 @@
           and history of a retained ID. Bound chart bodies start at 0.015 Earth masses.
           The interior table covers the 48 comparison and 120 validation disks. The
           signal table covers counted planets in the validation sample.</p>
-        <p>The headless runner uses the browser’s WebAssembly. Seven Firefox replays across
+        <p>The headless runner uses the browser’s WebAssembly. Eight Firefox replays across
           Standard and all six experiments match their <a href="/census#data">numeric fingerprints</a>
           exactly with variable frame intervals, changing speed and both 3D and Analysis
           playback. The 120 overlapping Standard

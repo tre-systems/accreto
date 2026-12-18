@@ -4,6 +4,7 @@ import { basename, join, resolve } from 'node:path';
 
 const out = resolve(process.argv[2] ?? 'dist');
 const articles = ['physics', 'census', 'growth', 'frontiers', 'balance', 'stability'];
+const guides = [...articles, ...articles.map(page => 'archive/2026-12-15/' + page)];
 const immutable = [];
 const read = file => readFileSync(join(out, file), 'utf8');
 const write = (file, content) => writeFileSync(join(out, file), content);
@@ -67,7 +68,7 @@ const appHead = read('index.html').split('\n')
   .filter(line => /name="apple-mobile-web-app-title"|rel="(apple-touch-icon|icon|manifest)"/.test(line))
   .map(line => line.trim()).join('\n    ');
 const css = asset('article.css');
-for (const page of [...articles, '404']) {
+for (const page of [...guides, '404']) {
   const file = page + '.html';
   const changes = [
     ['<link rel="icon" type="image/svg+xml" href="/favicon.svg" />', appHead],
@@ -86,8 +87,8 @@ const appAssets = [
   ...manifest.icons.map(icon => icon.src),
 ];
 const required = new Set(['robots.txt', 'sitemap.xml', 'og-card.png', ...manifest.screenshots.map(s => s.src)]);
-for (const file of [...articles.map(page => page + '.html'), ...immutable.filter(f => f.endsWith('.js'))]) {
-  for (const [path] of read(file).matchAll(/data\/[\w.-]+\.(?:csv|json)/g)) required.add(path);
+for (const file of [...guides.map(page => page + '.html'), ...immutable.filter(f => f.endsWith('.js'))]) {
+  for (const [path] of read(file).matchAll(/(?:archive\/[\d-]+\/)?data\/[\w.-]+\.(?:csv|json)/g)) required.add(path);
 }
 for (const file of required) {
   if (!existsSync(join(out, file))) throw Error(`Missing ${file} in ${out}`);
@@ -97,7 +98,7 @@ for (const file of required) {
 const offline = new Map([
   ['/', 'index.html'],
   ...articles.map(page => ['/' + page, page + '.html']),
-  ...[...immutable, 'data/solar-reference.csv', 'data/exoplanet-reference.csv',
+  ...[...immutable.filter(file => !file.startsWith('archive/')), 'data/solar-reference.csv', 'data/exoplanet-reference.csv',
     'data/growth-tracks.json', 'data/frontiers-survey.json', 'data/balance-chart.json']
     .map(file => ['/' + file, file]),
   ...appAssets.map(path => [path, path]),
@@ -110,7 +111,7 @@ rewrite('sw.js', [
 ]);
 
 // Only exact asset paths get immutable caching. Keep HTML and data revalidatable.
-const paths = articles.flatMap(page => [page, page + '/', page + '.html']);
+const paths = guides.flatMap(page => [page, page + '/', page + '.html']);
 write('_headers', [
   read('_headers').trimEnd(),
   ...paths.map(path => `/${path}\n  Cache-Control: no-cache`),

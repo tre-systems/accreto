@@ -113,6 +113,7 @@ async function replay(app, params, play, background) {
     ['slow-pilot', '210004887', false, 'moderate-drift'], ['pilot', '210004885', true, 'partial'],
     ['pilot', '210004884', false, 'faint-rings'], ['fine', '183000241', true, 'standard'],
   ] : frontiers ? [
+    ['holdout', '210004904', true, 'standard'],
     ['screen', '210000002', false, 'standard'], ['migration', '183000013', true, 'gradient'],
     ['compare', '189000001', true, 'structured'], ['compare', '189000000', false, 'trapped'],
     ['compare', '189000001', false, 'balanced'], ['compare', '189000001', true, 'evolution'],
@@ -121,17 +122,18 @@ async function replay(app, params, play, background) {
     ['check', '189000001', true, 'ring'], ['drift', '183000013', false, 'free'],
     ['check', '189000025', false, 'coupled'], ['wide', '183000265', true, 'standard'],
   ] : [
+    ['holdout', '183000031', true], ['holdout', '183000062', false], ['holdout', '183000047', true],
     ['holdout', '183000000', true], ['holdout', '183000002', false],
     ['solar', '186000000', true], ['control', '183000000', false],
   ];
   for (const [phase, seed, render, profile] of cases) {
     const row = rows.find(r => r.phase === phase && r.seed === seed &&
-      (phase === 'fine' ? +r.post === 26 : +r.age === (phase === 'screen' ? 1.85 : 5.55)) &&
+      (phase === 'fine' ? Math.abs(+r.post - 26) < 1e-9 : +r.age === (phase === 'screen' ? 1.85 : 5.55)) &&
       (!growth || r.profile === profile));
     if (!row) throw Error('Missing ' + phase + ' ' + seed);
     log.textContent += (profile ?? phase) + ' ' + seed + ' · ' + (render ? '3D' : 'analysis');
     app.load_scenario_with_seed(row.scenario ?? 'discovery', seed);
-    app.set_physics_version('1');
+    app.set_physics_version('2');
     if (growth) {
       app.set_formation_model(profile);
       if (balance) {

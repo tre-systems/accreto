@@ -38,7 +38,8 @@
       <a href="#data">Data ↓</a>
     </nav>
     <header class="hero">
-      <p class="eyebrow">Migration and dust · 15 December 2026</p>
+      <p class="eyebrow">Migration and dust · 18 December 2026</p>
+      <div class="edition"><strong>Physics V2</strong> <a href="/archive/2026-12-15/balance">Original edition ↗</a></div>
       <h1>Where do the giants grow?</h1>
       <p class="lede">A ring of gas can slow drifting pebbles. How much material stays in the outer disk, and how much reaches the inner planets?</p>
       <nav class="toc" aria-label="Study sections">
@@ -51,10 +52,10 @@
       <section id="validation">
         <h2>Where the pebbles collect</h2>
         <p>Follow <strong>seed 230000076</strong> to 5.55 million years (Myr).
-          In <a href="/?scenario=discovery&amp;seed=230000076&amp;age=5.55&amp;view=analysis">Standard</a>,
-          two giants orbit at 3.09 and 7.11 AU. With
-          <a href="/?scenario=discovery&amp;seed=230000076&amp;age=5.55&amp;view=analysis&amp;model=moderate">moderate rings and giant inertia</a>,
-          one orbits at 3.35 AU and another at 11.58 AU. The star and starting
+          In <a href="/?scenario=discovery&amp;seed=230000076&amp;age=5.55&amp;view=analysis&amp;physics=2">Standard</a>,
+          two of the giants orbit at 3.09 and 7.11 AU. With
+          <a href="/?scenario=discovery&amp;seed=230000076&amp;age=5.55&amp;view=analysis&amp;model=moderate&amp;physics=2">moderate rings and giant inertia</a>,
+          two orbit at 3.35 and 11.58 AU. The star and starting
           disk are identical. One AU is the mean Earth–Sun distance.</p>
         <p>At 1.85 Myr, moderate rings with inertia raise the median pebble mass
           at 8–32 AU from 4.57 to <strong>14.53 Earth masses</strong> across 120 fresh disks.
@@ -81,12 +82,12 @@
           <table class="audit-table" id="hosts">
             <thead><tr><th>At 5.55 Myr</th><th>2–8 AU</th><th>8–32 AU</th><th>Pairs</th><th>Hot</th><th>Earth</th><th>Overlap</th></tr></thead>
             <tbody>
-              <tr><td>Standard</td><td>13</td><td>0</td><td>0</td><td>2</td><td>26</td><td>39</td></tr>
+              <tr><td>Standard</td><td>13</td><td>0</td><td>0</td><td>2</td><td>26</td><td>42</td></tr>
               <tr><td>Weak + inertia</td><td>14</td><td>0</td><td>0</td><td>0</td><td>24</td><td>46</td></tr>
-              <tr><td>Moderate + inertia</td><td>10</td><td>4</td><td>0</td><td>0</td><td>26</td><td>36</td></tr>
-              <tr><td>Strong rings</td><td>1</td><td>16</td><td>0</td><td>0</td><td>21</td><td>29</td></tr>
-              <tr><td>Corotation × 0.5</td><td>3</td><td>5</td><td>19</td><td>6</td><td>12</td><td>64</td></tr>
-              <tr><td>Corotation × 0.3</td><td>3</td><td>7</td><td>12</td><td>2</td><td>19</td><td>69</td></tr>
+              <tr><td>Moderate + inertia</td><td>10</td><td>4</td><td>0</td><td>0</td><td>25</td><td>36</td></tr>
+              <tr><td>Strong rings</td><td>1</td><td>16</td><td>0</td><td>0</td><td>21</td><td>30</td></tr>
+              <tr><td>Corotation × 0.5</td><td>3</td><td>5</td><td>19</td><td>5</td><td>12</td><td>63</td></tr>
+              <tr><td>Corotation × 0.3</td><td>3</td><td>7</td><td>9</td><td>2</td><td>19</td><td>66</td></tr>
             </tbody>
           </table>
         </div>
@@ -99,27 +100,26 @@
           <p>Earth requires 0.5–2 Earth masses, 0.8–1.25 Earth radii, less than 1% gas
             and less than 10% water by mass, with the full orbit inside the model’s
             conservative habitable zone. This screen cannot establish surface conditions.
-            The two counts of 26 hide substantial change. Twelve stars lose a qualifying
-            planet and twelve gain one when switching from Standard to moderate rings with inertia.</p>
+            Switching from Standard to moderate rings with inertia changes the count
+            from 26 to 25. Twelve stars lose a qualifying planet and eleven gain one.</p>
           <p>Overlap counts stars where the outer reach of an orbit meets or exceeds
             the inner reach of its neighbour, considering planets from 0.12 Earth masses.
             Inclination, the orientation of the orbits and the timing of conjunctions
             all matter. Overlap alone cannot predict a collision.</p>
         </details>
-        <p><strong>Slower migration changes the mix.</strong> With corotation, reducing
-          the strength from 0.5 to 0.3 takes the hot count from six to two. The number of
-          compact systems drops from 19 to 12 and radial overlap stays common. Across
-          all six settings, no fresh disk has both a qualifying close pair and a
-          distant giant at 5.55 Myr. Standard remains the default.</p>
+        <p>With corotation, reducing migration strength from 0.5 to 0.3 takes
+          the hot-giant count from five to two. The number of close-pair hosts
+          falls from 19 to nine. Radial overlap stays common. Across all six settings,
+          no fresh disk hosts both a qualifying close pair and a distant giant at
+          5.55 Myr. Standard remains the default.</p>
         <details>
           <summary>Which planets actually move inward?</summary>
-          <p>With corotation at 0.5, 62 individual planets qualify for the
-            close group at 5.55 Myr. For 34, the same ID has an orbit of at least
-            50 days at 1.85 Myr. The other 28 are absent from the early chart.
-            At 0.3, 33 of 46 cross that boundary, one is already inside and
-            12 lack an early match. This counts changes in orbital period,
-            which can also come from encounters. The chart omits bodies below
-            0.015 Earth masses and excludes unbound or unresolved orbits.</p>
+          <p>With corotation at 0.5, 60 planets meet the close cut at 5.55 Myr.
+            At 1.85 Myr, 33 of those IDs have periods of 50 days or longer and the
+            other 27 are absent from the chart. At 0.3, 28 of 39 cross the period
+            boundary and 11 lack an early match. Encounters can also change periods.
+            The chart omits bodies below 0.015 Earth masses and excludes unbound
+            or unresolved orbits.</p>
         </details>
         <details>
           <summary>How strong is the evidence for a change?</summary>
@@ -128,7 +128,7 @@
             At 2–8 AU six stars gain a giant and nine lose their last one.
             The exact two-sided McNemar probabilities are 0.125 and 0.607.
             Slowing the corotation model gives one new hot-giant host and
-            removes five (p = 0.219). These comparisons count only stars whose
+            removes four (p = 0.375). These comparisons count only stars whose
             classification changes. They are exploratory and unadjusted for
             multiple comparisons. The data leave considerable uncertainty
             about the size and even the direction of these effects.</p>
@@ -146,7 +146,7 @@
               <tbody>
                 <tr><td>Standard</td><td>10.57 ± 3.07</td><td>0 observed</td></tr>
                 <tr><td>Weak + inertia</td><td>11.24 ± 3.14</td><td>0 observed</td></tr>
-                <tr><td>Moderate + inertia</td><td>6.92 ± 2.18</td><td>2.75 ± 1.37</td></tr>
+                <tr><td>Moderate + inertia</td><td>6.92 ± 2.18</td><td>2.76 ± 1.38</td></tr>
                 <tr><td>Strong rings</td><td>0.83 ± 0.83</td><td>12.63 ± 3.13</td></tr>
                 <tr><td>Corotation × 0.5</td><td>2.17 ± 1.25</td><td>4.35 ± 2.04</td></tr>
                 <tr><td>Corotation × 0.3</td><td>2.18 ± 1.25</td><td>5.44 ± 2.18</td></tr>
@@ -237,8 +237,8 @@
           the change in its velocity happens there. <strong>After gas → Fine steps</strong>
           budgets extra calculations for that passage. It takes effect after the
           first completed tick at or below 0.3% gas. Playback can slow down.
-          Compare <a href="/?scenario=discovery&amp;seed=183000241&amp;age=4.6657&amp;view=analysis">standard steps</a>
-          and <a href="/?scenario=discovery&amp;seed=183000241&amp;age=4.6657&amp;view=analysis&amp;fine=1">fine steps</a>
+          Compare <a href="/?scenario=discovery&amp;seed=183000241&amp;age=4.6657&amp;view=analysis&amp;physics=2">standard steps</a>
+          and <a href="/?scenario=discovery&amp;seed=183000241&amp;age=4.6657&amp;view=analysis&amp;fine=1&amp;physics=2">fine steps</a>
           26 orbital years after the same cutoff.</p>
         <p>For a lone giant at 0.072 AU, Newtonian gravity predicts a fixed
           direction of closest approach. After 1,000 periods at eccentricity 0.2,
@@ -250,22 +250,25 @@
         <p>We give <a href="https://arxiv.org/abs/1409.4779">IAS15</a> the same
           positions and velocities as the browser at gas cutoff. For each system
           we find the largest positional difference and the largest fractional
-          difference in semi-major axis among matched planets. Each cell is the
-          median of seven system maxima.</p>
+          difference in semi-major axis among matched planets. Each cell gives the median of the system maxima. All seven systems reach
+          the first two checkpoints. Two IAS15 runs stop at contact before 26 years,
+          so the last row covers five systems.</p>
         <div class="table-wrap">
           <table class="audit-table">
             <thead><tr><th>Orbital years</th><th>Position · standard</th><th>Position · fine</th><th>Axis · standard</th><th>Axis · fine</th></tr></thead>
             <tbody>
-              <tr><td>0.26</td><td>2.31 × 10⁻⁶ AU</td><td>1.29 × 10⁻⁶ AU</td><td>0.00000265%</td><td>0.00000074%</td></tr>
-              <tr><td>2.6</td><td>2.16 × 10⁻⁵ AU</td><td>1.38 × 10⁻⁵ AU</td><td>0.0000691%</td><td>0.0000482%</td></tr>
-              <tr><td>26</td><td>0.468 AU</td><td>0.481 AU</td><td>2.06%</td><td>3.76%</td></tr>
+              <tr><td>0.26</td><td>2.31 × 10⁻⁶ AU</td><td>1.29 × 10⁻⁶ AU</td><td>0.00000094%</td><td>0.00000074%</td></tr>
+              <tr><td>2.6</td><td>2.11 × 10⁻⁵ AU</td><td>1.16 × 10⁻⁵ AU</td><td>0.0000144%</td><td>0.0000195%</td></tr>
+              <tr><td>26</td><td>0.388 AU</td><td>0.446 AU</td><td>5.03%</td><td>7.96%</td></tr>
             </tbody>
           </table>
         </div>
         <p>All seven position comparisons improve at 0.26 years. At 26 years
-          five improve, yet the median of the maxima rises. Only two systems
-          improve on the maximum axis difference. Smaller steps help the isolated
-          orbit but cannot guarantee a closer trajectory through encounters.</p>
+          two of the five improve on position and two on orbit size. In the
+          unbraked case we can match ten planets at standard resolution and
+          eleven with fine steps. The medians cover different sets of bodies.
+          Smaller steps help the isolated orbit but cannot guarantee closer
+          agreement through encounters.</p>
         <details>
           <summary>What does Fine steps change?</summary>
           <p>For a single star, the base step targets 64 samples per
@@ -278,7 +281,7 @@
           <p>All seven starting states agree exactly between modes. IAS15 uses fixed
             masses and direct gravity between all bodies. Accreto still evolves
             masses, omits interactions between the smallest bodies in large systems,
-            and records one collision in the ring case. These physical and numerical
+            and allows planets to merge. These physical and numerical
             differences both contribute to the offsets. See the
             <a href="/stability#handoff">full reference comparison</a>.</p>
         </details>
@@ -305,18 +308,18 @@
           <table class="audit-table" id="events">
             <thead><tr><th>Calculation</th><th>Contact</th><th>Beyond 500 AU</th><th>Reached 10,000 yr</th></tr></thead>
             <tbody>
-              <tr><td>MERCURIUS · 40</td><td>19</td><td>0</td><td>1</td></tr>
-              <tr><td>MERCURIUS · 80</td><td>16</td><td>1</td><td>3</td></tr>
-              <tr><td>IAS15</td><td>19</td><td>0</td><td>1</td></tr>
+              <tr><td>MERCURIUS · 40</td><td>17</td><td>0</td><td>3</td></tr>
+              <tr><td>MERCURIUS · 80</td><td>17</td><td>1</td><td>2</td></tr>
+              <tr><td>IAS15</td><td>15</td><td>0</td><td>5</td></tr>
             </tbody>
           </table>
         </div>
         <p>No system reaches 10,000 years without an event in all three calculations.
-          Seed 210000238 with moderate rings makes contact near year 170 in the
-          coarser calculation and year 6,414 in IAS15. The finer hybrid calculation
-          reaches 10,000 years. A single collision date is unreliable.</p>
+          For seed 210000238 with moderate rings the two hybrid runs find first
+          contact at 54 and 496 years. IAS15 finds contact at 2,123 years.
+          A single collision date is unreliable.</p>
         <h3>Does a collision involve the distant planet?</h3>
-        <p>At the default IAS15 tolerance, all four selected moderate systems
+        <p>At the default IAS15 tolerance, three of the four selected moderate systems
           register a contact within 10,000 years. In each case, two other bodies
           touch. To see what happens next, we repeat the integrations using
           <a href="https://rebound.hanno-rein.de/collisions/">perfect mergers</a>
@@ -324,23 +327,23 @@
           This approximation dissipates energy and omits debris and glancing rebounds.</p>
         <p>All four distant planets keep their original mass and remain in the
           8–32 AU band at 10,000 years. At a tighter tolerance, the same four
-          qualify even though seed 230000059 now has no contact and the first
-          collision in 230000076 involves a different pair.</p>
+          qualify. The system without a contact changes from 230000136 to
+          230000059 and the first collision in 230000076 involves a different pair.</p>
         <h3>Follow the same four giants for 100,000 years</h3>
         <p>We continue through mergers, retaining all planets above the initial
           0.12 Earth-mass threshold. At both tolerances, <strong>all four original
           giants remain bound in the distant band</strong> with unchanged mass.
           The largest change in semi-major axis between cutoff and the endpoint
-          is 0.50%. The two calculations can disagree on the number of mergers
+          is 0.34%. The two calculations can disagree on the number of mergers
           elsewhere in the system.</p>
         <div class="table-wrap">
           <table class="audit-table" id="continuations">
             <thead><tr><th>Seed</th><th>Cutoff (AU)</th><th>Default (AU)</th><th>Tighter (AU)</th><th>Mergers</th></tr></thead>
             <tbody>
               <tr><td>230000059</td><td>12.036</td><td>12.034</td><td>12.035</td><td>2 / 1</td></tr>
-              <tr><td>230000076</td><td>11.414</td><td>11.357</td><td>11.392</td><td>3 / 3</td></tr>
-              <tr><td>230000130</td><td>9.451</td><td>9.433</td><td>9.451</td><td>4 / 5</td></tr>
-              <tr><td>230000136</td><td>9.192</td><td>9.189</td><td>9.192</td><td>1 / 1</td></tr>
+              <tr><td>230000076</td><td>11.410</td><td>11.390</td><td>11.372</td><td>6 / 4</td></tr>
+              <tr><td>230000130</td><td>9.461</td><td>9.452</td><td>9.450</td><td>5 / 4</td></tr>
+              <tr><td>230000136</td><td>9.192</td><td>9.192</td><td>9.190</td><td>2 / 1</td></tr>
             </tbody>
           </table>
         </div>
@@ -350,19 +353,17 @@
           same simplified collision physics. The result does not establish a
           population survival rate or stability over billions of years.</p>
         <h3>What if we keep just the giants?</h3>
-        <p>Twelve of the 20 systems have at least two planets of 30 Earth masses
-          or more. Restarting with only those bodies, seven reach 100,000 years
-          in all three calculations. Removing smaller planets changes the dynamics.
+        <p>Twelve of the 20 systems have at least two planets of 30 Earth masses or
+          more. Restarting with only those bodies, nine reach 100,000 years in
+          all three calculations. Removing smaller planets changes the dynamics.
           For example, both versions of 230000076 reach 100,000 years in this
-          reduced test, while the larger sets of planets encounter contact
-          within 4,300 years in all three calculations. In Standard 210000151,
-          the adaptive giant-only run passes 10,000 years with all six giants
-          bound, then crosses the 500 AU boundary near year 97,054.</p>
-        <p class="fine">Numerical checks matter even for an apparent survivor. In
-          the moderate model of 210000151 the finer hybrid run reaches 100,000
-          years with a fractional energy change of about 0.95%. The coarser and
-          adaptive runs cross 500 AU. Reaching the endpoint alone is weak evidence
-          for the eventual architecture.</p>
+          reduced test. With smaller planets included, all six calculations find
+          contact within 4,400 years.</p>
+        <p class="fine">A completed run can still have a large numerical error. In the moderate
+          model of 210000151 the coarser hybrid run reaches 100,000 years with
+          a <strong>10.7% change in total energy</strong>. The finer run changes by
+          less than 0.000005% and IAS15 by less than 0.000000001%. We count
+          the endpoint but cannot rely on the coarse trajectory.</p>
       </section>
       <section id="data">
         <h2>Methods and replays</h2>
@@ -373,7 +374,7 @@
           230000000–230000179. Five settings give 600 runs. The slower migration
           follow-up reuses these 120 stars, so it is exploratory. Fourteen
           numerical controls bring the total to <strong>990 runs across 158 distinct seeds</strong>.</p>
-        <p>Downloads include 1,966 snapshots and 18,787 body records.
+        <p>Downloads include 1,966 snapshots and 18,775 body records.
           Each system row has a browser replay. Join both tables by row number
           and track IDs within the same run. Host intervals describe sampling
           variation within the model. They exclude model uncertainty and the
@@ -392,7 +393,7 @@
             <a href="/data/balance-mergers.csv" download>Merger runs</a></li>
         </ul>
         <p>Headless runs use the release WebAssembly. All 120 Standard fingerprints at
-          5.55 Myr match a separate reference build. Six Firefox checks across 3D
+          5.55 Myr match the independent native run. Six Firefox checks across 3D
           and Analysis, including the fine-step replay, match the headless
           <a href="/census#data">numeric fingerprints</a> exactly at varying frame
           intervals and speeds. The largest sampled mass discrepancy is below

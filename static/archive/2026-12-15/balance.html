@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <title>Archive · Where do the giants grow? · Accreto</title>
+    <meta name="description" content="Compare the same 120 disks as dust rings and migration change. Follow individual giant planets and test their orbits after the gas clears." />
+    <link rel="canonical" href="https://accreto.tre.systems/balance" />
+    <meta name="theme-color" content="#05070d" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/article.css" />
+    <style>
+      #compare { font-variant-numeric:tabular-nums }
+      #compare { margin:1.5rem 0 2rem; font-size:.91rem }
+      #metric { font:inherit; color:var(--head); border:1px solid var(--border); border-radius:8px; padding:0 10px; height:44px; width:100%; background:#0c1326 }
+      #keys { display:flex; align-items:center; gap:1em; flex-wrap:wrap; margin:1.1em 0 .65em; font-size:.88em }
+      #scale { color:var(--ink-dim); margin-right:auto }
+      #key-a, #bars > div > div > div:first-child { color:var(--gold) }
+      #key-b, #bars > div > div > div:last-child { color:var(--cyan) }
+      #bars > div { display:grid; grid-template-columns:9.5em 1fr; gap:1em; align-items:center; min-height:3.45em; border-top:1px solid var(--border) }
+      #bars > div > div > div { display:flex; align-items:center; margin-right:3.8em; height:1.45em; position:relative }
+      #bars i { height:.5em; border-radius:3px; background:currentColor }
+      #bars i + span { position:absolute; right:-3.8em }
+      .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+      @media (max-width:540px) {
+        #bars > div { grid-template-columns:7em 1fr; gap:.6em; font-size:.92em; line-height:1.25 }
+        #scale { width:100% }
+        #keys { row-gap:.35em }
+      }
+    </style>
+    <script type="module" src="/archive/2026-12-15/balance.js"></script>
+  </head>
+  <body class="study">
+    <nav class="top">
+      <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
+      <span class="spacer"></span>
+      <a href="/archive/2026-12-15/frontiers">Surveys</a>
+      <a href="#data">Data ↓</a>
+    </nav>
+    <header class="hero">
+      <p class="eyebrow">Migration and dust · 15 December 2026</p>
+      <div class="edition"><strong>Original edition</strong> <a href="/balance">Read V2 →</a></div>
+      <p class="archive-note">These figures and downloads preserve the original results. Replays open the current simulator with V1 rules and may differ. <a href="https://github.com/tre-systems/accreto/tree/d588a31d286714444c3773a56fbd4d48dab56c66">Archived solver ↗</a></p>
+      <h1>Where do the giants grow?</h1>
+      <p class="lede">A ring of gas can slow drifting pebbles. How much material stays in the outer disk, and how much reaches the inner planets?</p>
+      <nav class="toc" aria-label="Study sections">
+        <a href="#validation">Compare disks</a><a href="#physics">Migration</a>
+        <a href="#tracking">Track giants</a><a href="#precision">Fine steps</a>
+        <a href="#stability">Long orbits</a><a href="#data">Methods</a>
+      </nav>
+    </header>
+    <main>
+      <section id="validation">
+        <h2>Where the pebbles collect</h2>
+        <p>Follow <strong>seed 230000076</strong> to 5.55 million years (Myr).
+          In <a href="/?scenario=discovery&amp;seed=230000076&amp;age=5.55&amp;view=analysis">Standard</a>,
+          two giants orbit at 3.09 and 7.11 AU. With
+          <a href="/?scenario=discovery&amp;seed=230000076&amp;age=5.55&amp;view=analysis&amp;model=moderate">moderate rings and giant inertia</a>,
+          one orbits at 3.35 AU and another at 11.58 AU. The star and starting
+          disk are identical. One AU is the mean Earth–Sun distance.</p>
+        <p>At 1.85 Myr, moderate rings with inertia raise the median pebble mass
+          at 8–32 AU from 4.57 to <strong>14.53 Earth masses</strong> across 120 fresh disks.
+          At 2–8 AU it falls from 10.02 to 5.90. Both measurements exclude solids
+          already in planets.</p>
+        <figure id="compare" hidden>
+          <select id="metric" aria-label="Compare the same 120 disks">
+            <option value="pebbles">Pebble mass · 1.85 Myr</option>
+            <option value="early">Giant hosts · 1.85 Myr</option>
+            <option value="late" selected>Giant hosts · 5.55 Myr</option>
+            <option value="inner">Close pairs and hot giants · 5.55 Myr</option>
+          </select>
+          <div id="keys"><span id="scale"></span><span id="key-a"></span><span id="key-b"></span></div>
+          <div id="bars" aria-live="polite"></div>
+          <figcaption>Each row uses the same 120 stars. A star can count in both bars.
+            Corotation uses moderate rings and inertia at the indicated migration strength.</figcaption>
+        </figure>
+        <h3>Which stars host giants?</h3>
+        <p>Strong rings give 16 stars a giant at 8–32 AU and only one a giant at
+          2–8 AU. Moderate rings with inertia retain more of the middle population.
+          Just four stars then host distant giants. The 95% Wilson interval is 1.3–8.3%,
+          compared with 0–3.1% for zero in Standard.</p>
+        <div class="table-wrap">
+          <table class="audit-table" id="hosts">
+            <thead><tr><th>At 5.55 Myr</th><th>2–8 AU</th><th>8–32 AU</th><th>Pairs</th><th>Hot</th><th>Earth</th><th>Overlap</th></tr></thead>
+            <tbody>
+              <tr><td>Standard</td><td>13</td><td>0</td><td>0</td><td>2</td><td>26</td><td>39</td></tr>
+              <tr><td>Weak + inertia</td><td>14</td><td>0</td><td>0</td><td>0</td><td>24</td><td>46</td></tr>
+              <tr><td>Moderate + inertia</td><td>10</td><td>4</td><td>0</td><td>0</td><td>26</td><td>36</td></tr>
+              <tr><td>Strong rings</td><td>1</td><td>16</td><td>0</td><td>0</td><td>21</td><td>29</td></tr>
+              <tr><td>Corotation × 0.5</td><td>3</td><td>5</td><td>19</td><td>6</td><td>12</td><td>64</td></tr>
+              <tr><td>Corotation × 0.3</td><td>3</td><td>7</td><td>12</td><td>2</td><td>19</td><td>69</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fine">The first two columns count hosts of 30–6,000 Earth-mass planets
+          by semi-major axis, including the lower edge of each bin. Pairs require at least
+          two planets of 1–4.5 Earth radii with periods under 50 days. Hot giants exceed
+          0.1 Jupiter masses and orbit in under ten days. A pair can be far from resonance.</p>
+        <details>
+          <summary>What do Earth and overlap mean?</summary>
+          <p>Earth requires 0.5–2 Earth masses, 0.8–1.25 Earth radii, less than 1% gas
+            and less than 10% water by mass, with the full orbit inside the model’s
+            conservative habitable zone. This screen cannot establish surface conditions.
+            The two counts of 26 hide substantial change. Twelve stars lose a qualifying
+            planet and twelve gain one when switching from Standard to moderate rings with inertia.</p>
+          <p>Overlap counts stars where the outer reach of an orbit meets or exceeds
+            the inner reach of its neighbour, considering planets from 0.12 Earth masses.
+            Inclination, the orientation of the orbits and the timing of conjunctions
+            all matter. Overlap alone cannot predict a collision.</p>
+        </details>
+        <p><strong>Slower migration changes the mix.</strong> With corotation, reducing
+          the strength from 0.5 to 0.3 takes the hot count from six to two. The number of
+          compact systems drops from 19 to 12 and radial overlap stays common. Across
+          all six settings, no fresh disk has both a qualifying close pair and a
+          distant giant at 5.55 Myr. Standard remains the default.</p>
+        <details>
+          <summary>Which planets actually move inward?</summary>
+          <p>With corotation at 0.5, 62 individual planets qualify for the
+            close group at 5.55 Myr. For 34, the same ID has an orbit of at least
+            50 days at 1.85 Myr. The other 28 are absent from the early chart.
+            At 0.3, 33 of 46 cross that boundary, one is already inside and
+            12 lack an early match. This counts changes in orbital period,
+            which can also come from encounters. The chart omits bodies below
+            0.015 Earth masses and excludes unbound or unresolved orbits.</p>
+        </details>
+        <details>
+          <summary>How strong is the evidence for a change?</summary>
+          <p>Each seed is its own control. With moderate rings and inertia,
+            four stars gain a distant giant and none lose one relative to Standard.
+            At 2–8 AU six stars gain a giant and nine lose their last one.
+            The exact two-sided McNemar probabilities are 0.125 and 0.607.
+            Slowing the corotation model gives one new hot-giant host and
+            removes five (p = 0.219). These comparisons count only stars whose
+            classification changes. They are exploratory and unadjusted for
+            multiple comparisons. The data leave considerable uncertainty
+            about the size and even the direction of these effects.</p>
+        </details>
+        <details>
+          <summary>How do those numbers compare with a real survey?</summary>
+          <p>The <a href="https://arxiv.org/abs/2105.11584">California Legacy Survey</a>
+            estimates 14.1 planets per 100 stars at 2–8 AU and 8.9 at 8–32 AU for
+            projected masses of 30–6,000 Earth masses. Applying that mass cut to
+            the simulations and averaging over random viewing angles gives these
+            counts per 100 stars, with one standard error across stars.</p>
+          <div class="table-wrap">
+            <table class="audit-table">
+              <thead><tr><th>Model</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
+              <tbody>
+                <tr><td>Standard</td><td>10.57 ± 3.07</td><td>0 observed</td></tr>
+                <tr><td>Weak + inertia</td><td>11.24 ± 3.14</td><td>0 observed</td></tr>
+                <tr><td>Moderate + inertia</td><td>6.92 ± 2.18</td><td>2.75 ± 1.37</td></tr>
+                <tr><td>Strong rings</td><td>0.83 ± 0.83</td><td>12.63 ± 3.13</td></tr>
+                <tr><td>Corotation × 0.5</td><td>2.17 ± 1.25</td><td>4.35 ± 2.04</td></tr>
+                <tr><td>Corotation × 0.3</td><td>2.18 ± 1.25</td><td>5.44 ± 2.18</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>The survey includes M dwarfs and much older systems. These Discovery draws
+            span 0.70–1.35 solar masses. A zero count still permits a nonzero underlying
+            rate. See the <a href="/archive/2026-12-15/frontiers#validation">comparison with a matched stellar mix</a>.
+            The simulated rates here describe young model systems only.</p>
+        </details>
+      </section>
+      <section id="physics">
+        <h2>What changes in the disk?</h2>
+        <p><strong>Rings slow the flow of solids.</strong> In two temporary bands,
+          the gas transports angular momentum less efficiently. Gas can pile up
+          and change the pressure gradient that drives pebble drift. The peaks
+          develop and fade, so some pebbles can still pass through.
+          <a href="https://arxiv.org/abs/2402.11584">Transient traps</a> and
+          <a href="https://arxiv.org/abs/2604.11925">leakage through rings</a>
+          motivate the experiment. The model leaves planets free to cross a ring.</p>
+        <p><strong>Giant inertia slows migration.</strong> A depleted disk has less gas
+          available to exchange angular momentum with a massive planet. The inertia
+          option reduces the gap-opening part of the migration rate in either direction
+          as the planet outweighs nearby gas. <a href="https://arxiv.org/abs/1411.3190">Hydrodynamic calculations</a>
+          find a dependence on local disk mass and substantial departures from the
+          speed of the gas. The factor here is an experimental approximation.</p>
+        <p><strong>Corotation can reverse the drift of a smaller planet.</strong>
+          Gas near its orbit turns around relative to the planet and exchanges
+          angular momentum with it. The <a href="https://arxiv.org/abs/1007.4964">diffusive torque</a>
+          option uses the local temperature and gas slopes. It also removes
+          Standard’s spacing brake. These two changes act together.</p>
+        <details>
+          <summary>Reproduce the settings</summary>
+          <p>In Nebula &amp; Star choose a model, set Migration and apply the settings.
+            With one band at its maximum and no overlap, the local gas transport
+            coefficient is divided by 1 + A. Weak rings use A = 0.5, moderate rings
+            use 1 and strong rings (Evolving rings) use 2. The centers, widths
+            and lifetimes share the same random draws for each seed.
+            Gas and vapor use the same coefficient. The dust turbulence parameter
+            stays fixed.</p>
+          <p>Giant inertia multiplies only the Type II term by B/(B + M),
+            where M is planet mass and B = 4πΣr² uses the local gas surface
+            density before gap depletion. Weak + inertia and Moderate + inertia
+            combine the two effects. Strong rings use the original drift law.
+            Moderate + corotation adds the low-mass torque and removes the brake.
+            Migration is 0.5 unless marked 0.3. Changing it scales both migration
+            terms. The strength of a ring alone cannot explain differences between
+            models that also change the torque.</p>
+        </details>
+      </section>
+      <section id="tracking">
+        <h2>Does the same planet stay far out?</h2>
+        <p>A second group of 16 disks starts with a selection rule. Each has a
+          distant giant at 1.85 Myr in Standard. We follow each model’s own early
+          giants by body ID to 5.55 Myr. The right column counts stars, including
+          any that grow a new distant giant. This selected sample measures
+          retention in unusually productive disks.</p>
+        <div class="table-wrap">
+          <table class="audit-table" id="retention">
+            <thead><tr><th>Model</th><th>Early giants</th><th>Still at 8–32 AU</th><th>Inside 8 AU</th><th>Late distant hosts</th></tr></thead>
+            <tbody>
+              <tr><td>Standard</td><td>21</td><td>12</td><td>9</td><td>10</td></tr>
+              <tr><td>Giant inertia</td><td>21</td><td>14</td><td>7</td><td>12</td></tr>
+              <tr><td>Weak rings</td><td>20</td><td>14</td><td>6</td><td>13</td></tr>
+              <tr><td>Weak + inertia</td><td>20</td><td>14</td><td>6</td><td>13</td></tr>
+              <tr><td>Moderate + inertia</td><td>23</td><td>20</td><td>3</td><td>15</td></tr>
+              <tr><td>Strong rings</td><td>16</td><td>16</td><td>0</td><td>15</td></tr>
+              <tr><td>Corotation × 0.5</td><td>23</td><td>18</td><td>5</td><td>16</td></tr>
+              <tr><td>Corotation × 0.3</td><td>23</td><td>19</td><td>4</td><td>16</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Inertia alone leaves two more early giants out wide. At weak ring
+          strength it leaves the count unchanged. The moderate combination keeps
+          20 of 23 in the distant band and gives all 16 stars at least one giant at
+          2–8 AU. Strong rings keep all their early giants far out but only 13 stars
+          have a giant in the middle band. Motion across 8 AU can reflect
+          gravitational scattering or changing orbital elements as well as gas torque.</p>
+        <p>The <a href="#validation">fresh sample</a> tells a different story.
+          Only two early giants qualify at 8–32 AU with the moderate combination.
+          One stays there. Three other stars join it by 5.55 Myr. Counting hosts
+          at one age alone would miss this distinction.</p>
+      </section>
+      <section id="precision">
+        <h2>Can we follow a fast orbit more accurately?</h2>
+        <p>A planet spends little time near the star on an eccentric orbit. Much of
+          the change in its velocity happens there. <strong>After gas → Fine steps</strong>
+          budgets extra calculations for that passage. It takes effect after the
+          first completed tick at or below 0.3% gas. Playback can slow down.
+          Compare <a href="/?scenario=discovery&amp;seed=183000241&amp;age=4.6657&amp;view=analysis">standard steps</a>
+          and <a href="/?scenario=discovery&amp;seed=183000241&amp;age=4.6657&amp;view=analysis&amp;fine=1">fine steps</a>
+          26 orbital years after the same cutoff.</p>
+        <p>For a lone giant at 0.072 AU, Newtonian gravity predicts a fixed
+          direction of closest approach. After 1,000 periods at eccentricity 0.2,
+          numerical rotation falls from <strong>7.32° to 0.29°</strong>. At
+          eccentricity 0.6 it falls from 4.86° to 0.059°. The control starts
+          at closest approach and rounds each base step count up to a whole
+          number per orbit. Masses stay fixed.</p>
+        <h3>Seven systems with other planets</h3>
+        <p>We give <a href="https://arxiv.org/abs/1409.4779">IAS15</a> the same
+          positions and velocities as the browser at gas cutoff. For each system
+          we find the largest positional difference and the largest fractional
+          difference in semi-major axis among matched planets. Each cell is the
+          median of seven system maxima.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Orbital years</th><th>Position · standard</th><th>Position · fine</th><th>Axis · standard</th><th>Axis · fine</th></tr></thead>
+            <tbody>
+              <tr><td>0.26</td><td>2.31 × 10⁻⁶ AU</td><td>1.29 × 10⁻⁶ AU</td><td>0.00000265%</td><td>0.00000074%</td></tr>
+              <tr><td>2.6</td><td>2.16 × 10⁻⁵ AU</td><td>1.38 × 10⁻⁵ AU</td><td>0.0000691%</td><td>0.0000482%</td></tr>
+              <tr><td>26</td><td>0.468 AU</td><td>0.481 AU</td><td>2.06%</td><td>3.76%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>All seven position comparisons improve at 0.26 years. At 26 years
+          five improve, yet the median of the maxima rises. Only two systems
+          improve on the maximum axis difference. Smaller steps help the isolated
+          orbit but cannot guarantee a closer trajectory through encounters.</p>
+        <details>
+          <summary>What does Fine steps change?</summary>
+          <p>For a single star, the base step targets 64 samples per
+            <a href="https://web.mit.edu/wisdom/www/wisdom-pericenter.pdf">effective pericentre period</a>,
+            P(1 − e)<sup>3/2</sup>/√(1 + e), in place of 32 per local circular period.
+            The base interval is bounded between 0.00006 and 0.014 years before
+            rounding and encounter subdivision. Inside 0.5 AU of each star a
+            speed-dependent check can shorten it further. Stellar softening
+            for a single star falls from 10⁻⁴ to 10⁻⁸ AU. The test combines both changes.</p>
+          <p>All seven starting states agree exactly between modes. IAS15 uses fixed
+            masses and direct gravity between all bodies. Accreto still evolves
+            masses, omits interactions between the smallest bodies in large systems,
+            and records one collision in the ring case. These physical and numerical
+            differences both contribute to the offsets. See the
+            <a href="/archive/2026-12-15/stability#handoff">full reference comparison</a>.</p>
+        </details>
+      </section>
+      <section id="stability">
+        <h2>What survives after the gas clears?</h2>
+        <p>Accreto accelerates the evolution of a disk relative to the orbits.
+          A display reading of 5.55 Myr does not mean 5.55 million years of
+          gravitational motion. We take positions and velocities from the browser
+          model at gas cutoff and continue them with
+          <a href="https://rebound.hanno-rein.de/">REBOUND</a> in orbital years.</p>
+        <p>We compare Standard with moderate rings and inertia on ten seeds.
+          Six are the first three from each exploratory group. The other four are
+          <em>every</em> fresh disk with a distant giant in the moderate model at
+          5.55 Myr. All four of those giants are present at cutoff. For seed
+          230000136 the cutoff is earlier than 5.55 Myr. For the other three it is later.</p>
+        <h3>First contact</h3>
+        <p>For each of the 20 systems we keep all planets from 0.12 Earth masses.
+          We stop at first detected surface contact, passage beyond 500 AU or
+          10,000 years. Two hybrid calculations use 40 and 80 steps per shortest
+          initial orbit, with extra resolution during encounters. The third uses
+          adaptive IAS15. These are three calculations of the same systems.</p>
+        <div class="table-wrap">
+          <table class="audit-table" id="events">
+            <thead><tr><th>Calculation</th><th>Contact</th><th>Beyond 500 AU</th><th>Reached 10,000 yr</th></tr></thead>
+            <tbody>
+              <tr><td>MERCURIUS · 40</td><td>19</td><td>0</td><td>1</td></tr>
+              <tr><td>MERCURIUS · 80</td><td>16</td><td>1</td><td>3</td></tr>
+              <tr><td>IAS15</td><td>19</td><td>0</td><td>1</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>No system reaches 10,000 years without an event in all three calculations.
+          Seed 210000238 with moderate rings makes contact near year 170 in the
+          coarser calculation and year 6,414 in IAS15. The finer hybrid calculation
+          reaches 10,000 years. A single collision date is unreliable.</p>
+        <h3>Does a collision involve the distant planet?</h3>
+        <p>At the default IAS15 tolerance, all four selected moderate systems
+          register a contact within 10,000 years. In each case, two other bodies
+          touch. To see what happens next, we repeat the integrations using
+          <a href="https://rebound.hanno-rein.de/collisions/">perfect mergers</a>
+          at contact. The merged body conserves mass, linear momentum and volume.
+          This approximation dissipates energy and omits debris and glancing rebounds.</p>
+        <p>All four distant planets keep their original mass and remain in the
+          8–32 AU band at 10,000 years. At a tighter tolerance, the same four
+          qualify even though seed 230000059 now has no contact and the first
+          collision in 230000076 involves a different pair.</p>
+        <h3>Follow the same four giants for 100,000 years</h3>
+        <p>We continue through mergers, retaining all planets above the initial
+          0.12 Earth-mass threshold. At both tolerances, <strong>all four original
+          giants remain bound in the distant band</strong> with unchanged mass.
+          The largest change in semi-major axis between cutoff and the endpoint
+          is 0.50%. The two calculations can disagree on the number of mergers
+          elsewhere in the system.</p>
+        <div class="table-wrap">
+          <table class="audit-table" id="continuations">
+            <thead><tr><th>Seed</th><th>Cutoff (AU)</th><th>Default (AU)</th><th>Tighter (AU)</th><th>Mergers</th></tr></thead>
+            <tbody>
+              <tr><td>230000059</td><td>12.036</td><td>12.034</td><td>12.035</td><td>2 / 1</td></tr>
+              <tr><td>230000076</td><td>11.414</td><td>11.357</td><td>11.392</td><td>3 / 3</td></tr>
+              <tr><td>230000130</td><td>9.451</td><td>9.433</td><td>9.451</td><td>4 / 5</td></tr>
+              <tr><td>230000136</td><td>9.192</td><td>9.189</td><td>9.192</td><td>1 / 1</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fine">The final two axes use IAS15 tolerances of 10⁻⁹ and 10⁻¹⁰.
+          Merger counts follow the same order. The sample contains only four systems,
+          selected for having a distant giant at 5.55 Myr. Both tolerances use the
+          same simplified collision physics. The result does not establish a
+          population survival rate or stability over billions of years.</p>
+        <h3>What if we keep just the giants?</h3>
+        <p>Twelve of the 20 systems have at least two planets of 30 Earth masses
+          or more. Restarting with only those bodies, seven reach 100,000 years
+          in all three calculations. Removing smaller planets changes the dynamics.
+          For example, both versions of 230000076 reach 100,000 years in this
+          reduced test, while the larger sets of planets encounter contact
+          within 4,300 years in all three calculations. In Standard 210000151,
+          the adaptive giant-only run passes 10,000 years with all six giants
+          bound, then crosses the 500 AU boundary near year 97,054.</p>
+        <p class="fine">Numerical checks matter even for an apparent survivor. In
+          the moderate model of 210000151 the finer hybrid run reaches 100,000
+          years with a fractional energy change of about 0.95%. The coarser and
+          adaptive runs cross 500 AU. Reaching the endpoint alone is weak evidence
+          for the eventual architecture.</p>
+      </section>
+      <section id="data">
+        <h2>Methods and replays</h2>
+        <p>The exploratory groups contain 16 early distant-giant hosts and
+          16 FGK stars from the <a href="/archive/2026-12-15/frontiers#validation">population study</a>
+          chosen by seed order without a planet cut. Eight settings per seed
+          give 256 runs. The fresh panel contains all 120 FGK draws among seeds
+          230000000–230000179. Five settings give 600 runs. The slower migration
+          follow-up reuses these 120 stars, so it is exploratory. Fourteen
+          numerical controls bring the total to <strong>990 runs across 158 distinct seeds</strong>.</p>
+        <p>Downloads include 1,966 snapshots and 18,787 body records.
+          Each system row has a browser replay. Join both tables by row number
+          and track IDs within the same run. Host intervals describe sampling
+          variation within the model. They exclude model uncertainty and the
+          effects of testing multiple settings.</p>
+        <ul>
+          <li><a href="/archive/2026-12-15/data/balance.csv" download>Systems and replay links</a> ·
+            <a href="/archive/2026-12-15/data/balance-bodies.csv" download>Planets</a> ·
+            <a href="/archive/2026-12-15/data/balance-chart.json" download>Comparison chart</a></li>
+          <li><a href="/archive/2026-12-15/data/balance-fine.json" download>Fine-step states</a> ·
+            <a href="/archive/2026-12-15/data/stability-controls.csv" download>Standard-step offsets</a> ·
+            <a href="/archive/2026-12-15/data/balance-precision.csv" download>Fine-step offsets</a></li>
+          <li><a href="/archive/2026-12-15/data/balance-disks.json" download>Exploratory cutoff states</a> ·
+            <a href="/archive/2026-12-15/data/balance-disks.csv" download>Gravity runs</a></li>
+          <li><a href="/archive/2026-12-15/data/balance-followup.json" download>Four paired cutoff comparisons</a> ·
+            <a href="/archive/2026-12-15/data/balance-followup.csv" download>Gravity runs</a> ·
+            <a href="/archive/2026-12-15/data/balance-mergers.csv" download>Merger runs</a></li>
+        </ul>
+        <p>Headless runs use the release WebAssembly. All 120 Standard fingerprints at
+          5.55 Myr match a separate reference build. Six Firefox checks across 3D
+          and Analysis, including the fine-step replay, match the headless
+          <a href="/archive/2026-12-15/census#data">numeric fingerprints</a> exactly at varying frame
+          intervals and speeds. The largest sampled mass discrepancy is below
+          2 × 10⁻¹⁰ Earth masses. See the
+          <a href="https://github.com/tre-systems/accreto/blob/d41d6422083ba00282c027ca8dcd0a7b0e229f32/studies/README.md#reproducing-the-migration-and-dust-study">reproduction instructions</a>.</p>
+      </section>
+    </main>
+    <footer><a href="/">Open Accreto</a> · <a href="/archive/2026-12-15/frontiers">Population study</a> · <a href="/archive/2026-12-15/stability">Orbit tests</a></footer>
+  </body>
+</html>

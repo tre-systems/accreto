@@ -47,6 +47,7 @@ test('every published census fingerprint and Earth-like host can be recovered fr
     const params = url.searchParams;
     assert.equal(params.get('scenario'), s.scenario);
     assert.equal(params.get('view'), 'analysis');
+    assert.equal(params.get('physics'), '2');
     assert.equal(+params.get('seed'), s.seed);
     assert.equal(+params.get('age'), s.age);
     if (['pilot', 'control', 'trial', 'trial-check'].includes(s.phase)) {

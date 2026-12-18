@@ -46,7 +46,8 @@
     </nav>
 
     <header class="hero">
-      <p class="eyebrow">Physics guide</p>
+      <p class="eyebrow">Physics guide · 18 December 2026</p>
+      <div class="edition"><strong>Physics V2</strong> <a href="/archive/2026-12-15/physics">Original edition ↗</a></div>
       <h1>How planets form in Accreto</h1>
       <p class="lede">A rocky core has a limited time to capture gas. What determines whether it becomes a giant before the disk clears?</p>
       <nav class="toc" aria-label="Article sections">
@@ -63,10 +64,10 @@
     <main>
       <div class="note key" id="experiment">
         <span class="tag">Try it · Change the supply of solids</span>
-        <p>Start at <a href="/?scenario=solar-analog&amp;seed=20260101&amp;z=0.50" target="_blank" rel="noopener">half solar metallicity ↗</a>.
+        <p>Start at <a href="/?scenario=solar-analog&amp;seed=20260101&amp;z=0.50&amp;physics=2" target="_blank" rel="noopener">half solar metallicity ↗</a>.
           Pause near 5 million years (Myr). In <strong>Compare</strong>, pin the system,
           choose 1.5× solar and select <strong>Run to age</strong>. The seed, star and gas
-          disk stay fixed. You can also <a href="/?scenario=solar-analog&amp;seed=20260101&amp;z=1.50" target="_blank" rel="noopener">open the second disk ↗</a>.</p>
+          disk stay fixed. You can also <a href="/?scenario=solar-analog&amp;seed=20260101&amp;z=1.50&amp;physics=2" target="_blank" rel="noopener">open the second disk ↗</a>.</p>
         <p>Which disk grows a giant first? Follow the most massive planet in
           <strong>Discover</strong> and check <strong>Formation history</strong> for gas
           capture. Use <strong>Repeat original</strong> as a control. Replays omit manual encounters.</p>
@@ -703,7 +704,10 @@
           solid material to reach pebble isolation. V1 adds up the iron, rock and water first.
           Rounding can leave that sum just below the limit and keep the core heated for
           another step. Even this small change can alter gas capture and later impacts.
-          New systems use V2. Seed links without a version open in V1. To compare the two,
+          New systems and all five studies use V2. The
+          <a href="/archive/2026-12-15/physics">original guide and studies</a>
+          keep their own charts and downloads. Seed links without a version open in V1.
+          To compare the two,
           change <strong>Physics</strong> in the controls and apply it to the same seed.
           Shared links include the version and settings. They start from birth and omit
           any later interventions such as a stellar flyby. V1 preserves the isolation
@@ -938,7 +942,7 @@
           </li>
         </ul>
         <h3 id="analysis">Reading the orbital plots</h3>
-        <p>Open <a href="/?scenario=hot-jupiter&amp;seed=20260303&amp;view=analysis">Hot Jupiter in Analysis</a>
+        <p>Open <a href="/?scenario=hot-jupiter&amp;seed=20260303&amp;view=analysis&amp;physics=2">Hot Jupiter in Analysis</a>
           or press <kbd>X</kbd>. Pause as a giant crosses the green band. Select it and
           enable <strong>All orbital ranges</strong>. Which neighbours can reach the same distances?</p>
         <ul>
@@ -970,7 +974,7 @@
 
         <h3 id="post-migration">What happens after the gas clears?</h3>
         <p>
-          Try the <a href="/?scenario=hot-jupiter&amp;seed=20260303&amp;view=analysis">Hot Jupiter experiment</a>.
+          Try the <a href="/?scenario=hot-jupiter&amp;seed=20260303&amp;view=analysis&amp;physics=2">Hot Jupiter experiment</a>.
           Watch the eccentricities as the giants migrate. When gas torques stop,
           gravity can still bring bodies together, scatter them or leave them on
           separate orbits. Accreto follows four times as much orbital motion per
@@ -988,25 +992,23 @@
           <table class="audit-table">
             <thead><tr><th>At 40 Myr</th><th>Gas giants</th><th>Giant mergers</th><th>Impacts after cutoff</th><th>Multiple gas giants</th></tr></thead>
             <tbody>
-              <tr><td>Browser settings</td><td>9</td><td>12</td><td>2</td><td>3/6</td></tr>
-              <tr><td>Half step throughout</td><td>9</td><td>10</td><td>0</td><td>3/6</td></tr>
-              <tr><td>Half step after cutoff</td><td>9</td><td>12</td><td>5</td><td>3/6</td></tr>
+              <tr><td>Browser settings</td><td>9</td><td>12</td><td>0</td><td>3/6</td></tr>
+              <tr><td>Half step throughout</td><td>8</td><td>13</td><td>1</td><td>2/6</td></tr>
+              <tr><td>Half step after cutoff</td><td>9</td><td>12</td><td>0</td><td>3/6</td></tr>
             </tbody>
           </table>
         </div>
         <p>
-          <strong>Before gas cutoff, the totals hide important differences.</strong>
-          Halving the step from the start changes the giant count in two disks
-          by cutoff. A third disk retains two giants with a different set of
-          body IDs. These differences persist at 40&nbsp;Myr. A merger keeps
+          <strong>Three disks have different giant counts at gas cutoff</strong>
+          when we halve the orbital step from the start. One gains a giant and
+          two lose one. These differences persist at 40&nbsp;Myr. A merger keeps
           one parent’s ID, so matching IDs alone cannot establish identical histories.
         </p>
         <p>
           <strong>After cutoff, all nine giant IDs agree</strong> between the
           two runs that share their starting state. The largest difference in
-          a giant’s semi-major axis is about 2.3% of its standard value. The
-          largest eccentricity difference is 0.048. The two runs also disagree
-          on impacts involving smaller bodies. Each covers just 1,261–1,308
+          a giant’s semi-major axis is about 1.9% of its standard value. The
+          largest eccentricity difference is 0.049. Neither run records an impact after cutoff, but the standard run records one more ejection. Each covers just 1,256–1,321
           orbital years after cutoff. That is too short to establish long-term
           stability, and six disks cannot give a population rate.
         </p>
@@ -1014,15 +1016,15 @@
         <details>
           <summary>How sensitive is the formation phase?</summary>
           <p>
-            At 10&nbsp;Myr the same six disks contain 14, 16 and 14 giants
+            At 10&nbsp;Myr the same six disks contain 14, 13 and 13 giants
             at the standard, half and quarter orbital steps. Halving only the disk
-            interval gives 13 giants. Shortening the disk interval also changes
+            interval gives 15 giants. Shortening the disk interval also changes
             how orbital steps round to a whole number inside each update.
           </p>
           <p>
             In twelve additional Hot Jupiter disks, halving the orbital step
-            changes the giant count in four systems at 10&nbsp;Myr. The total
-            goes from 26 to 28. Individual formation histories remain sensitive
+            changes the giant count in three systems at 10&nbsp;Myr. The total
+            goes from 27 to 28. Individual formation histories remain sensitive
             to resolution even when <a href="#s02">isolated orbits</a> are precise.
           </p>
           <p>
@@ -1055,30 +1057,30 @@
             <table class="audit-table">
               <thead><tr><th>Hot Jupiter at 40 Myr</th><th>All impacts</th><th>Impacts after cutoff</th><th>Giant mergers</th><th>Multiple gas giants</th></tr></thead>
               <tbody>
-                <tr><td>Physical radii</td><td>147</td><td>4</td><td>14</td><td>2/6</td></tr>
-                <tr><td>Enlarged radii</td><td>269</td><td>4</td><td>14</td><td>1/6</td></tr>
-                <tr><td>Shorter clock</td><td>144</td><td>1</td><td>14</td><td>2/6</td></tr>
-                <tr><td>Half orbital step</td><td>129</td><td>1</td><td>11</td><td>4/6</td></tr>
+                <tr><td>Physical radii</td><td>122</td><td>1</td><td>13</td><td>4/6</td></tr>
+                <tr><td>Enlarged radii</td><td>252</td><td>1</td><td>13</td><td>2/6</td></tr>
+                <tr><td>Shorter clock</td><td>122</td><td>1</td><td>13</td><td>4/6</td></tr>
+                <tr><td>Half orbital step</td><td>128</td><td>2</td><td>12</td><td>3/6</td></tr>
               </tbody>
             </table>
           </div>
           <p>
             <strong>Every disk has fewer impacts with physical radii.</strong>
-            The total falls by 45%, yet both sets have 14 giant mergers.
-            Even the four impacts after cutoff occur in different disks.
-            Halving the orbital step changes the number of systems with multiple
-            giants from two to four. The survival count has yet to converge.
-            Six disks can reveal this sensitivity but cannot measure how often
-            real systems retain multiple giants.
+            The total falls by 52%, yet both sets have 13 giant mergers.
+            The one post-cutoff impact occurs in a different disk in each set.
+            With physical radii, halving the orbital step changes the number
+            of systems with multiple giants from four to three. Six disks can
+            reveal this sensitivity but cannot measure how often real systems
+            retain multiple giants.
           </p>
           <p>
-            The longer orbital history catches four impacts after the gas cutoff
-            across two disks, compared with one on the shorter clock. From 40 to
-            100&nbsp;Myr with physical radii in this control, each system completes
-            another 3,373 years of orbital motion without further impacts, ejections
-            or losses to the star. The innermost giants still range from 0.032 to
-            0.073&nbsp;AU. This short stretch of orbital motion cannot establish
-            long-term stability or rule out later planet formation.
+            Both clocks record one post-cutoff impact by 40&nbsp;Myr in the
+            same disk, seed 20276141. Extending the physical-radii runs from
+            40 to 100&nbsp;Myr adds 3,373 years of orbital motion per disk.
+            We see one more impact and one more ejection across all six disks.
+            The innermost giants range from 0.039 to 0.072&nbsp;AU at the end.
+            This short stretch of orbital motion cannot establish long-term
+            stability or rule out later planet formation.
             <a href="/data/post-migration.csv" download>Download the matched runs (CSV)</a>.
           </p>
 
@@ -1156,15 +1158,15 @@
           <table class="audit-table">
             <thead><tr><th>Hot Jupiter at 40 Myr</th><th>Median inner giant (AU)</th><th>Multiple gas giants</th><th>Giant mergers</th></tr></thead>
             <tbody>
-              <tr><td>Reference</td><td>0.0680</td><td>1/6</td><td>14</td></tr>
-              <tr><td>Quarter migration strength</td><td>0.0720</td><td>4/6</td><td>10</td></tr>
-              <tr><td>Physical contact radii</td><td>0.0720</td><td>0/6</td><td>14</td></tr>
-              <tr><td>Half ordinary gas damping rate</td><td>0.0718</td><td>2/6</td><td>12</td></tr>
-              <tr><td>Wider torque taper</td><td>0.0900</td><td>0/6</td><td>14</td></tr>
-              <tr><td>Twice the orbital time</td><td>0.0719</td><td>0/6</td><td>17</td></tr>
-              <tr><td>Half disk and orbital steps</td><td>0.0723</td><td>0/6</td><td>14</td></tr>
-              <tr><td>Tangential control</td><td>0.0718</td><td>0/6</td><td>15</td></tr>
-              <tr><td>Control with half steps</td><td>0.0463</td><td>0/6</td><td>13</td></tr>
+              <tr><td>Reference</td><td>0.0720</td><td>0/6</td><td>13</td></tr>
+              <tr><td>Quarter migration strength</td><td>0.0619</td><td>2/6</td><td>13</td></tr>
+              <tr><td>Physical contact radii</td><td>0.0723</td><td>1/6</td><td>11</td></tr>
+              <tr><td>Half ordinary gas damping rate</td><td>0.0721</td><td>0/6</td><td>15</td></tr>
+              <tr><td>Wider torque taper</td><td>0.0896</td><td>2/6</td><td>13</td></tr>
+              <tr><td>Twice the orbital time</td><td>0.0719</td><td>1/6</td><td>17</td></tr>
+              <tr><td>Half disk and orbital steps</td><td>0.0723</td><td>0/6</td><td>13</td></tr>
+              <tr><td>Tangential control</td><td>0.0716</td><td>0/6</td><td>15</td></tr>
+              <tr><td>Control with half steps</td><td>0.0458</td><td>0/6</td><td>14</td></tr>
             </tbody>
           </table>
         </div>
@@ -1198,10 +1200,10 @@
           <table class="audit-table">
             <thead><tr><th>Exterior solids (M⊕)</th><th>One giant</th><th>Two giants</th></tr></thead>
             <tbody>
-              <tr><td>114 orbital years · enlarged radii</td><td>22.33</td><td>21.16</td></tr>
-              <tr><td>114 orbital years · physical radii</td><td>24.29</td><td>24.01</td></tr>
-              <tr><td>1,140 orbital years · enlarged radii</td><td>13.06</td><td>12.67</td></tr>
-              <tr><td>1,140 orbital years · physical radii</td><td>22.72</td><td>22.92</td></tr>
+              <tr><td>114 orbital years · enlarged radii</td><td>22.30</td><td>21.21</td></tr>
+              <tr><td>114 orbital years · physical radii</td><td>24.25</td><td>23.92</td></tr>
+              <tr><td>1,140 orbital years · enlarged radii</td><td>13.85</td><td>11.67</td></tr>
+              <tr><td>1,140 orbital years · physical radii</td><td>23.40</td><td>22.85</td></tr>
             </tbody>
           </table>
         </div>
@@ -1210,8 +1212,8 @@
           each radius grows by a factor of up to 14, capped at 25% of its Hill
           radius. At 8% gas or less, the limits become 34 and 34%. Neither cap
           shrinks the physical surface. In the longer one-giant runs,
-          the giant takes up 11.66&nbsp;M⊕ with enlarged encounter radii and
-          2.09&nbsp;M⊕ with physical contact. This sensitivity exceeds the mean
+          the giant takes up 10.87&nbsp;M⊕ with enlarged encounter radii and
+          1.33&nbsp;M⊕ with physical contact. This sensitivity exceeds the mean
           difference from adding a companion. Even the longer run compresses
           orbital time by a factor of 100. These experiments test the model’s
           assumptions and do not reproduce the published dynamics.
@@ -1236,7 +1238,7 @@
             the grid. The orbital sweep spans 0.114&nbsp;Myr on the gas-force clock.
             The default step targets at least 48 steps per innermost orbit with
             refinement near a giant. At 96 steps the short one-giant run with
-            enlarged radii averages 22.33&nbsp;M⊕ exterior. One additional control
+            enlarged radii averages 22.30&nbsp;M⊕ exterior. One additional control
             seed uses 4,087 planetesimals and the tangential prescription.
           </p>
           <p>
@@ -1990,9 +1992,9 @@
           <table class="audit-table">
             <thead><tr><th>Migration</th><th>Gas giant</th><th>Giant &lt;0.1 AU</th><th>HZ by axis</th><th>Full orbit in HZ</th></tr></thead>
             <tbody>
-              <tr><td>0.5×</td><td>354</td><td>32</td><td>488</td><td>468</td></tr>
-              <tr><td>1×</td><td>330</td><td>178</td><td>422</td><td>381</td></tr>
-              <tr><td>2×</td><td>309</td><td>230</td><td>372</td><td>336</td></tr>
+              <tr><td>0.5×</td><td>357</td><td>30</td><td>484</td><td>468</td></tr>
+              <tr><td>1×</td><td>330</td><td>178</td><td>421</td><td>388</td></tr>
+              <tr><td>2×</td><td>310</td><td>230</td><td>368</td><td>338</td></tr>
             </tbody>
           </table>
         </div>
@@ -2004,8 +2006,8 @@
         </p>
         <p>
           Going from 0.5× to 2× raises the fraction with a close giant by
-          19.8 ± 1.2 percentage points and lowers the fraction with a full HZ orbit
-          by 13.2 ± 1.4 points. These paired changes do not establish that a giant
+          20.0 ± 1.2 percentage points and lowers the fraction with a full HZ orbit
+          by 13.0 ± 1.4 points. These paired changes do not establish that a giant
           removed a terrestrial planet. Migration affects smaller bodies too.
           The ± values are one standard error from within-disk differences,
           computed separately for the 668 FGK-like and 334 M-dwarf hosts and
@@ -2014,16 +2016,14 @@
           the chosen starting distributions and observational selection.
         </p>
         <p>
-          The median HZ stock in pebbles and small bodies is 0.178, 0.259
-          and 0.271&nbsp;M⊕ at 0.5×, 1× and 2× respectively. The stronger
+          The median HZ stock in pebbles and small bodies is 0.178, 0.267 and 0.279&nbsp;M⊕ at 0.5×, 1× and 2× respectively. The stronger
           migration runs have fewer systems with a qualifying planet, yet
           their median stock is higher. A snapshot cannot tell us how much
           of that material will assemble into planets.
         </p>
         <p>
           At 1×, 178 systems have a close giant with radial cavity damping
-          and 179 with the tangential control. Three systems gain this outcome
-          and four lose it. Similar totals can conceal changes in individual disks.
+          and 176 with the tangential control. Switching from tangential to radial damping gives four systems a close giant and removes it in two others. Similar totals can conceal changes in individual disks.
         </p>
         <details>
           <summary>Host, metallicity and disk mass at 1× migration</summary>
@@ -2031,12 +2031,12 @@
             <table class="audit-table">
               <thead><tr><th>Group</th><th>Disks</th><th>Gas giant</th><th>Giant &lt;0.1 AU</th><th>HZ by axis</th><th>Full orbit in HZ</th></tr></thead>
               <tbody>
-                <tr><td>FGK-like</td><td>668</td><td>301</td><td>163</td><td>217</td><td>193</td></tr>
-                <tr><td>M dwarfs</td><td>334</td><td>29</td><td>15</td><td>205</td><td>188</td></tr>
-                <tr><td>Below solar metallicity</td><td>520</td><td>91</td><td>63</td><td>274</td><td>252</td></tr>
-                <tr><td>Solar metallicity or above</td><td>482</td><td>239</td><td>115</td><td>148</td><td>129</td></tr>
-                <tr><td>Disk multiplier &lt;1</td><td>610</td><td>100</td><td>44</td><td>300</td><td>273</td></tr>
-                <tr><td>Disk multiplier ≥1</td><td>392</td><td>230</td><td>134</td><td>122</td><td>108</td></tr>
+                <tr><td>FGK-like</td><td>668</td><td>302</td><td>161</td><td>215</td><td>194</td></tr>
+                <tr><td>M dwarfs</td><td>334</td><td>28</td><td>17</td><td>206</td><td>194</td></tr>
+                <tr><td>Below solar metallicity</td><td>520</td><td>92</td><td>62</td><td>274</td><td>254</td></tr>
+                <tr><td>Solar metallicity or above</td><td>482</td><td>238</td><td>116</td><td>147</td><td>134</td></tr>
+                <tr><td>Disk multiplier &lt;1</td><td>610</td><td>100</td><td>44</td><td>298</td><td>279</td></tr>
+                <tr><td>Disk multiplier ≥1</td><td>392</td><td>230</td><td>134</td><td>123</td><td>109</td></tr>
               </tbody>
             </table>
           </div>
@@ -2065,7 +2065,7 @@
           Solar System comparisons, Earth-sized planets and links to replay individual systems.
         </p>
         <p>
-          The survey calibration, occurrence and timestep tables below use the
+          The V2 native runs for survey calibration, occurrence and timestep tests use the
           <a href="#migration-trials">reference dynamics</a> with tangential damping in the inner cavity.
           Add <code>--control</code> after the argument separator to reproduce them.
           The <a href="#migration-audit">paired migration audit</a> tests the
@@ -2095,7 +2095,7 @@
                   for these host fractions are 49.5–77.9% and 0.9–23.6%.
                   Across increasing metallicity
                   bins (boundaries at 0.71 and 1.41 times solar), the FGK counts are 0/7,
-                  13/18 and 13/15. In this sample, 18 of 40 FGK systems host a gas giant
+                  13/18 and 13/15. In this sample, 17 of 40 FGK systems host a gas giant
                   inside 0.12&nbsp;AU. These close-in giants fall outside both distance
                   bands in the survey comparison below.</td>
               </tr>
@@ -2108,14 +2108,13 @@
               </tr>
               <tr>
                 <td>Is there a radius gap?</td>
-                <td>Among 68 planets with periods below 100 days and radii from 0.5 to 6&nbsp;R⊕,
-                  the 1.3–1.6, 1.6–2.0 and 2.0–2.5&nbsp;R⊕ bins contain 3, 1 and 0 planets.
+                <td>Among 62 planets with periods below 100 days and radii from 0.5 to 6&nbsp;R⊕,
+                  the 1.3–1.6, 1.6–2.0 and 2.0–2.5&nbsp;R⊕ bins contain 1, 1 and 2 planets.
                   These sparse counts do not establish the observed gap <a href="#r45">[45]</a>.</td>
               </tr>
               <tr>
                 <td>Does playback change the result?</td>
-                <td>At 25&nbsp;Myr, Solar System Analog seed 20260101 yields the same 9 planet
-                  records and 34 impacts at 0.30×, 1× and 4× in the native benchmark.
+                <td>At 25&nbsp;Myr, Solar System Analog seed 20260101 yields the same 6 planet records and 41 impacts at 0.30×, 1× and 4× in the native benchmark.
                   This tests repeatability within one build. GPU dust and visual effects
                   can vary between frames.</td>
               </tr>
@@ -2127,7 +2126,7 @@
           A star with three giants contributes three planets to the count. To compare with radial
           velocity measurements we average over random viewing directions and count planets
           with projected mass <var>M</var> sin <var>i</var> between 30 and 6,000&nbsp;M⊕.
-          The table shows planets per 100 stars. Add <code>-- --sensitivity</code> to the
+          The table shows planets per 100 stars. Add <code>-- --sensitivity --control</code> to the
           population command to repeat the same 60 systems at half their initial disk mass,
           with a floor of 0.30 minimum-mass solar nebulae.
         </p>
@@ -2135,15 +2134,15 @@
           <table class="audit-table">
             <thead><tr><th>Planets per 100 stars</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
             <tbody>
-              <tr><td>Model at 45 Myr</td><td>43.0 ± 10.1</td><td>18.0 ± 7.0</td></tr>
-              <tr><td>Same seeds, lighter disks</td><td>9.0 ± 4.2</td><td>1.4 ± 1.4</td></tr>
+              <tr><td>Model at 45 Myr</td><td>36.7 ± 8.8</td><td>20.3 ± 8.2</td></tr>
+              <tr><td>Same seeds, lighter disks</td><td>10.6 ± 5.0</td><td>1.7 ± 1.5</td></tr>
               <tr><td>California Legacy Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
             </tbody>
           </table>
         </div>
         <p>
-          Halving the disk mass lowers the projected counts by 34.0 ± 9.1 and
-          16.5 ± 6.2 planets per 100 stars for these seeds. Each difference compares
+          Halving the disk mass lowers the projected counts by 26.2 ± 7.7 and
+          18.6 ± 7.1 planets per 100 stars for these seeds. Each difference compares
           the same star and seed. The simulation uncertainties give one standard error.
           Each star contributes its total projected count, including zero. We estimate the
           <a href="https://online.stat.psu.edu/stat506/Lesson06">variance within each host group</a>
@@ -2156,7 +2155,7 @@
         </p>
         <h3 id="calibration">How Discovery draws a disk</h3>
         <p>
-          <a href="/?scenario=discovery&amp;seed=60000000">Open a Discovery seed ↗</a> or
+          <a href="/?scenario=discovery&amp;seed=60000000&amp;physics=2">Open a Discovery seed ↗</a> or
           choose <strong>Draw a new disk</strong> in the simulator. About two thirds of draws
           use FGK-like hosts and one third use M dwarfs. The stellar, metallicity, lifetime
           and viscosity distributions follow the benchmark above. The reference draw
@@ -2175,8 +2174,11 @@
         </p>
         <p>
           The <code>--host-mix</code> experiment compares the fixed multiplier with 1.0
-          on that second group of seeds. It also shows how the result depends on which
-          stars we include. In the
+          on that second group of seeds. On the 120 calibration stars, 1.00 has the lowest score
+          (0.1461 versus 0.2476 for 0.85). On the 180 new stars, 1.00 yields
+          28.6 and 15.6 projected planets per 100 stars in the two bands.
+          The 0.85 draw gives 22.5 and 10.1, closer to both survey estimates.
+          The preferred multiplier depends on the sample. In the
           <a href="https://vizier.cds.unistra.fr/viz-bin/VizieR-3?-source=J/ApJS/255/8/table2">California Legacy Survey stellar catalogue</a>,
           121 of 719 stars have catalogued masses below 0.60&nbsp;M☉. Using that share
           matches a single mass split. The models still cover a narrower range in stellar mass.
@@ -2184,7 +2186,7 @@
         <h3 id="audit">How does the reference population compare on fresh seeds?</h3>
         <p>
           With the disk multiplier fixed at 0.85, 180 independent reference systems
-          (seeds 120000000–120000179) yield 1,096 planets at 45&nbsp;Myr.
+          (seeds 120000000–120000179) yield 1,081 planets at 45&nbsp;Myr.
           For the comparison below, only planets in the survey’s projected mass range
           count. Every host contributes, including stars with no giants.
         </p>
@@ -2192,8 +2194,8 @@
           <table class="audit-table">
             <thead><tr><th>Planets per 100 stars</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
             <tbody>
-              <tr><td>Reference · 120 FGK, 60 M</td><td>26.1 ± 4.5</td><td>3.7 ± 1.9</td></tr>
-              <tr><td>Same stars, survey host weights</td><td>31.5 ± 5.4</td><td>4.7 ± 2.4</td></tr>
+              <tr><td>Reference · 120 FGK, 60 M</td><td>27.1 ± 4.5</td><td>3.8 ± 1.9</td></tr>
+              <tr><td>Same stars, survey host weights</td><td>32.8 ± 5.5</td><td>4.7 ± 2.4</td></tr>
               <tr><td>Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
             </tbody>
           </table>
@@ -2209,11 +2211,11 @@
         <p>
           Run <code>cargo run --release --example population_benchmark -- --audit --control</code>
           to check this sample and three seeds for each of the ten presets. Add
-          <code>--per-star</code> for a CSV of individual Discovery results. Presets stay
+          <code>--per-star</code> to export the <a href="/data/population-audit.csv" download>per-star results (CSV)</a>. Presets stay
           outside the population statistics. The checks sample the disk, orbits, body
           properties, water inventory and moon periods. They also compare the final chart
           with the planet census. Across all 210 runs the mass budget monitor
-          records a maximum discrepancy of about 1.4 × 10<sup>−10</sup>&nbsp;M⊕.
+          records a maximum discrepancy of about 2.0 × 10<sup>−10</sup>&nbsp;M⊕.
           This checks how accurately the model tracks mass transfers. It cannot
           establish long-term orbital stability.
         </p>
@@ -2228,9 +2230,9 @@
           <table class="audit-table">
             <thead><tr><th>Mean per system</th><th>Default</th><th>Quarter steps</th><th>Paired change</th></tr></thead>
             <tbody>
-              <tr><td>Surviving mass (M⊕)</td><td>25.55</td><td>24.13</td><td>−1.41 ± 0.94</td></tr>
-              <tr><td>Planets</td><td>4.46</td><td>4.96</td><td>+0.50 ± 0.43</td></tr>
-              <tr><td>Impacts</td><td>27.83</td><td>25.12</td><td>−2.71 ± 1.49</td></tr>
+              <tr><td>Surviving mass (M⊕)</td><td>25.27</td><td>24.33</td><td>−0.94 ± 0.94</td></tr>
+              <tr><td>Planets</td><td>4.21</td><td>4.62</td><td>+0.42 ± 0.34</td></tr>
+              <tr><td>Impacts</td><td>26.71</td><td>25.12</td><td>−1.58 ± 1.32</td></tr>
             </tbody>
           </table>
         </div>
@@ -2238,7 +2240,7 @@
           Each change is the finer result minus the default for the same seed, averaged
           before rounding. The ± value is one standard error across the 24 differences.
           Increases and decreases can cancel. Ignoring the sign, the average differences
-          are 3.62&nbsp;M⊕, 1.50 planets and 6.21 impacts. A particular system can have a
+          are 3.57&nbsp;M⊕, 1.25 planets and 5.25 impacts. A particular system can have a
           different history even when the averages look similar.
         </p>
         <p>

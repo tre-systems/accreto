@@ -482,9 +482,10 @@ def check(browser, base, downloads):
     print("Post-gas clocks, collision count and mobile layout passed", late)
 
     # A published replay with fourteen planets exercises both lineup layouts.
-    browser.get(base + "?scenario=discovery&seed=189000001&model=ring&age=5.55&view=analysis")
+    browser.get(base + "?scenario=discovery&seed=189000001&model=ring&age=5.55&view=analysis&physics=2")
     wait.until(lambda _: element("analysis-play").get_attribute("aria-label") == "Resume simulation")
     assert element("analysis-time").text.startswith("5.55 Myr · 78.0 orbital yr")
+    assert element("physics-version").get_property("value") == "2"
     click("analysis-back")
     assert check_speed() == 0.3
     ActionChains(browser).send_keys("v").perform()

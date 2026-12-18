@@ -20,12 +20,16 @@ test('the seven exports preserve the complete single-star cutoff and both clocks
   assert.equal(states.size, 7);
   const rows = table('stability-controls');
   assert.equal(rows.length, 21);
-  assert.equal(records.reduce((n, r) => n + r.cutoff.particles.length, 0), 969);
-  assert.equal(rows.filter(r => r.target_years === 26).reduce((n, r) => n + r.matched, 0), 98);
-  const peak = years => Math.max(...rows.filter(r => r.target_years === years).map(r => r.max_da * 100));
-  assert.equal(peak(2.6).toFixed(5), '0.00131');
-  assert.equal(peak(26).toFixed(2), '9.43');
+  assert.equal(records.reduce((n, r) => n + r.cutoff.particles.length, 0), 968);
+  assert.equal(rows.filter(r => r.target_years === .26).reduce((n, r) => n + r.matched, 0), 98);
+  const completed = rows.filter(r => r.status === 'reached');
+  assert.equal(completed.length, 19);
+  assert.equal(completed.filter(r => r.target_years === 26).reduce((n, r) => n + r.matched, 0), 67);
+  const peak = years => Math.max(...completed.filter(r => r.target_years === years).map(r => r.max_da * 100));
+  assert.equal(peak(2.6).toFixed(3), '0.243');
+  assert.equal(peak(26).toFixed(2), '30.57');
   for (const { cutoff: s, controls } of records) {
+    assert.equal(s.physics_version, '2');
     assert.ok(s.gas_fraction <= .003 && s.post_gas_years === 0);
     assert.ok(Math.abs(s.age_myr * 2.6 / .185 - s.orbital_years) < 1e-8);
     assert.equal(s.earth_solar, 3.0034896e-6);
@@ -49,15 +53,23 @@ test('the seven exports preserve the complete single-star cutoff and both clocks
       assert.ok(Math.abs(actual.orbital_years - s.orbital_years - years) < 1e-9);
       assert.ok(Math.abs(actual.age_myr - s.age_myr - years * .185 / 2.6 / 4) < 1e-9);
       const r = comparison[i];
-      assert.equal(r.status, 'reached');
+      assert.equal(actual.physics_version, '2');
       assert.equal(r.particles, s.particles.length);
       assert.equal(r.target_years, years);
       assert.equal(r.accreto_impacts, actual.impacts_since_cutoff);
       assert.equal(r.initial_planets, s.particles.filter(b => b.mass_me >= .12).length);
+      if (r.status !== 'reached') {
+        assert.equal(r.status, 'contact');
+        assert.equal(years, 26);
+        assert.ok([183000265, 183000460].includes(r.seed));
+        assert.ok(r.years > 2.6 && r.years < years);
+        for (const field of ['matched', 'max_da', 'median_da', 'energy_error']) assert.equal(r[field], '');
+        continue;
+      }
       assert.equal(r.years, actual.post_gas_years);
-      assert.equal(r.matched, r.initial_planets);
+      assert.equal(r.matched, r.initial_planets - (s.profile === 'free' && years === 26 ? 1 : 0));
       assert.ok(r.max_da >= r.median_da && r.median_da >= 0);
-      assert.ok(r.energy_error < 1.1e-13);
+      assert.ok(r.energy_error < 3.4e-14);
     }
   }
 });
@@ -103,6 +115,7 @@ test('each study replay stops at the exported gas torque cutoff', () => {
   for (const [, href] of links) {
     const params = new URL(href.replaceAll('&amp;', '&'), 'https://accreto.tre.systems').searchParams;
     assert.equal(params.get('view'), 'analysis');
+    assert.equal(params.get('physics'), '2');
     assert.equal(params.get('scenario'), 'discovery');
     const id = params.get('seed') + '/' + (params.get('model') || 'standard');
     assert.ok(Math.abs(+params.get('age') - states.get(id).age_myr) < 1e-10);
@@ -166,5 +179,38 @@ test('the four-model orbit comparison keeps its own cutoffs and particle sets', 
       assert.equal(cells[j + 3], { reached: time, contact: 'Contact · ' + time, distance: '500 AU · ' + time }[r.status]);
       if (r.status === 'reached') assert.equal(r.years, 10000);
     }
+  }
+});
+
+test('IAS15 tolerance trials start with the published default and display first events', () => {
+  const runs = table('stability-tolerances');
+  const defaults = [...table('stability-adaptive'), ...table('stability-matched')]
+    .filter(r => r.min_me === .12 && r.target_years === 10000 && r.steps_per_period === '');
+  assert.equal(runs.length, 28);
+  const groups = Object.groupBy(runs, key);
+  assert.equal(Object.keys(groups).length, 7);
+  for (const [id, rows] of Object.entries(groups)) {
+    assert.deepEqual(rows.map(r => r.epsilon), [1e-9, 1e-10, 1e-11, 1e-12]);
+    const original = defaults.find(r => key(r) === id);
+    assert.equal(rows[0].status, original.status);
+    assert.equal(rows[0].years, original.years);
+    for (const r of rows) {
+      assert.ok(r.years > 0 && r.years <= 10000);
+      if (r.status === 'reached') {
+        assert.equal(r.years, 10000);
+        assert.ok(Number.isFinite(r.energy) && r.energy >= 0);
+      } else {
+        assert.equal(r.status, 'contact');
+        assert.equal(r.energy, '');
+      }
+    }
+  }
+  const section = read('stability.html').split('<section id="tolerance">')[1].split('</section>')[0];
+  const lines = [...section.matchAll(/<tr><td>(\d+)<\/td>(.*?)<\/tr>/g)];
+  assert.equal(lines.length, 4);
+  for (const [, seed, line] of lines) {
+    const cells = [...line.matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map(m => m[1]);
+    assert.deepEqual(cells, groups[seed + '/standard'].map(r =>
+      (r.status === 'contact' ? 'Contact · ' : '') + Math.round(r.years).toLocaleString('en-US') + ' yr'));
   }
 });

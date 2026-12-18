@@ -7,6 +7,10 @@ async function showTracks() {
   const response = await fetch('/data/growth-tracks.json');
   if (!response.ok) return;
   const { ages, systems } = await response.json();
+  // Keep the 8 AU boundary and all measured giants on the same scale at every age.
+  const limit = Math.max(16, ...systems.flatMap(s => s.frames.flat().map(([, a]) => 4 * Math.ceil(a / 4))));
+  figure.style.setProperty('--wide-edge', (800 / limit) + '%');
+  document.getElementById('axis-limit').textContent = limit + ' AU';
   const rows = systems.map(({ seed, original, frames }) => {
     const row = document.createElement('div');
     row.className = 'track-row';
@@ -18,9 +22,10 @@ async function showTracks() {
     row.append(link, rail, axis);
     panel.append(row);
     return i => {
+      axis.textContent = 'Absent';
       const points = frames[i].map(([id, a, mass]) => {
         const dot = document.createElement('i');
-        dot.style.left = (100 * a / 16) + '%';
+        dot.style.left = (100 * a / limit) + '%';
         dot.title = '#' + id + ' · ' + a.toFixed(2) + ' AU · ' + mass.toFixed(1) + ' Earth masses';
         if (id === original) {
           dot.className = 'tracked';
@@ -29,7 +34,7 @@ async function showTracks() {
         return dot;
       });
       rail.replaceChildren(...points);
-      link.href = '/?' + new URLSearchParams({ scenario: 'discovery', seed, physics: '1', age: ages[i], view: 'analysis' });
+      link.href = '/?' + new URLSearchParams({ scenario: 'discovery', seed, physics: '2', age: ages[i], view: 'analysis' });
       link.setAttribute('aria-label', 'Replay seed ' + seed + ' at ' + ages[i] + ' Myr');
     };
   });

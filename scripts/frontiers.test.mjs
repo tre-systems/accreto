@@ -77,7 +77,7 @@ test('the screen, development disks and validation panel retain their design', (
       if (s.profile !== 'standard') params.set('model', s.profile);
       if (s.phase === 'moderate') params.set('mig', '0.2');
       assert.equal(s.migration, s.phase === 'moderate' ? .2 : s.star < .6 ? 1 : .5);
-      assert.equal(s.replay, 'https://accreto.tre.systems/?' + params);
+      assert.equal(s.replay, 'https://accreto.tre.systems/?' + params + '&physics=2');
       urls.add(s.replay);
     }
   }
@@ -179,8 +179,8 @@ test('formation and validation tables count hosts using the same cuts', () => {
     }
   }
   const standard = phase('holdout').filter(s => s.profile === 'standard');
-  assert.equal(standard.filter(s => s.earth).length, 32);
-  assert.equal(standard.filter(s => s.separated).length, 24);
+  assert.equal(standard.filter(s => s.earth).length, 31);
+  assert.equal(standard.filter(s => s.separated).length, 22);
   assert.equal(standard.filter(s => s.star >= .9 && s.star <= 1.1).length, 36);
   assert.ok(standard.every(s => !s.eight && !s.solar));
 });
@@ -210,7 +210,7 @@ test('follow-ups include every eligible system and distinguish retained IDs from
         if (same.length) hosts++;
         if (now.length) any++;
       }
-      if (profile === 'standard' && age === 22.2) assert.deepEqual([kept, inside, absent], [34, 31, 2]);
+      if (profile === 'standard' && age === 22.2) assert.deepEqual([kept, inside, absent], [29, 36, 2]);
       expected.push([profile === 'standard' ? 'Standard' : 'Evolving rings', age, kept, total, hosts, any].map(String));
     }
   }

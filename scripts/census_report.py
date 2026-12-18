@@ -139,6 +139,7 @@ def rows(paths):
             for line in f:
                 entry = json.loads(line)
                 job, c = entry["job"], entry["config"]
+                assert c["physics_version"] == "2"
                 phase = job.get("phase", "pilot")
                 for s in entry["results"]:
                     if phase == "pilot" and s["age"] != 5.55:
@@ -370,7 +371,8 @@ def export(data, name="census", replay=replay_url):
             ]
         )
         for i, row in enumerate(data, 1):
-            systems.writerow({"row": i, **{k: row[k] for k in keys}, "replay": replay(row)})
+            url = replay(row)
+            systems.writerow({"row": i, **{k: row[k] for k in keys}, "replay": url and url + "&physics=2"})
             for b in row["bodies"]:
                 bodies.writerow([i, *b[:8], int(b.hz), int(b.full)])
 

@@ -184,11 +184,37 @@ def write(name, rows):
             )
 
 
+def tolerances():
+    """Restart the adaptive solver from each selected state at four error tolerances."""
+    records = json.loads((DATA / "stability-states.json").read_text())
+    states = [r["cutoff"] for r in records if r["cutoff"]["seed"] in {"183000241", "183000265", "183000397"}]
+    states.extend(r["cutoff"] for r in json.loads((DATA / "stability-matched.json").read_text()))
+    for state in sorted(states, key=lambda s: (s["seed"], s["profile"])):
+        for epsilon in [1e-9, 1e-10, 1e-11, 1e-12]:
+            sim = simulation(state, THRESHOLD, 0)
+            sim.ri_ias15.epsilon = epsilon
+            initial = sim.energy()
+            status = integrate(sim, 10_000)
+            yield dict(
+                seed=state["seed"],
+                profile=state["profile"],
+                epsilon=epsilon,
+                status=status,
+                years=sim.t,
+                energy=abs(sim.energy() / initial - 1) if status == "reached" else "",
+            )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("export", "controls", "long", "adaptive", "matched"))
+    parser.add_argument("mode", choices=("export", "controls", "long", "adaptive", "matched", "tolerances"))
     parser.add_argument("source", type=Path, nargs="?")
     args = parser.parse_args()
+    if args.mode == "tolerances":
+        if args.source:
+            parser.error("tolerances uses both published state files")
+        write("stability-tolerances.csv", tolerances())
+        return
     if args.mode == "matched":
         if args.source:
             records = [json.loads(line) for line in args.source.read_text().splitlines()]

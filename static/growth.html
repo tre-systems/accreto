@@ -14,13 +14,14 @@
       #tracks[hidden] { display:none }
       .track-row, .track-scale { display:grid; grid-template-columns:7em 1fr 5.5em; gap:.75em; align-items:center; min-height:2.5em }
       .track-row span { text-align:right; color:var(--gold) }
-      .track-rail { position:relative; height:1.8em; background:linear-gradient(to right,transparent 50%,#79d6ff0c 50%) }
+      .track-rail { position:relative; height:1.8em; background:linear-gradient(to right,transparent var(--wide-edge),#79d6ff0c var(--wide-edge)) }
       .track-rail::before, .track-rail::after { content:""; position:absolute; inset:50% 0 auto; border-top:1px solid var(--border) }
-      .track-rail::after { inset:0 auto 0 50%; border-left:1px dashed #79d6ff99 }
+      .track-rail::after { inset:0 auto 0 var(--wide-edge); border-left:1px dashed #79d6ff99 }
       .track-rail i { position:absolute; top:50%; transform:translate(-50%,-50%); width:7px; height:7px; background:var(--blue); border-radius:50%; z-index:1 }
       .track-rail .tracked { background:var(--gold); box-shadow:0 0 0 2px var(--bg); width:11px; height:11px; z-index:2 }
       .track-scale { color:var(--ink-dim) }
-      .track-scale div { display:flex; justify-content:space-between }
+      .track-scale div { position:relative; display:flex; justify-content:space-between }
+      .track-scale .edge { position:absolute; left:var(--wide-edge); transform:translateX(-50%) }
       #track-age { width:100%; margin:0; accent-color:var(--cyan); min-height:36px }
       #track-label { color:var(--cyan); text-align:right }
       @media (max-width:540px) {
@@ -37,7 +38,8 @@
       <a href="/data/growth.csv" download>Results ↓</a>
     </nav>
     <header class="hero">
-      <p class="eyebrow">Formation experiments · 15 December 2026</p>
+      <p class="eyebrow">Formation experiments · 18 December 2026</p>
+      <div class="edition"><strong>Physics V2</strong> <a href="/archive/2026-12-15/growth">Original edition ↗</a></div>
       <h1>Which planets last?</h1>
       <p class="lede">Compact groups and distant giants are rare in Standard. Do they fail to form, or do they disappear?</p>
       <nav class="toc" aria-label="Study sections">
@@ -52,8 +54,7 @@
           Only one hosts an Earth-like candidate. Standard produces no close pairs
           and 13 such hosts.</p>
         <p>Farther out, a pressure ring raises the distant-giant count from five to
-          20 hosts among the same 336 F, G and K stars (FGK). Four of the five
-          Standard giants still orbit beyond 8 AU at 55.5 million years (Myr).</p>
+          20 hosts among the same 336 F, G and K stars (FGK). Four of the five Standard giants orbit beyond 8 AU at 55.5 million years (Myr).</p>
         <p>That much growth spans fewer than 3,000 orbital years in the 18 comparison
           systems. See the <a href="/stability">independent orbit tests</a> for longer
           integrations and the <a href="/frontiers">survey study</a> for detectability.</p>
@@ -84,8 +85,9 @@
         <p>At 5.55 Myr the narrower annulus nearly triples the number of
           short-period bodies. Every one is smaller than Earth. The cost is fewer
           <a href="/census#earth">Earth-like candidates</a> farther out. In eight M-dwarf
-          disks, the same four settings give two, one, zero and zero qualifying close planets
-          respectively. Neither group produces a pair.</p>
+          disks, the same four settings give zero, two, zero and one qualifying close planets
+          respectively. Both annulus planets orbit
+          <a href="/?scenario=discovery&amp;seed=183000014&amp;age=5.55&amp;view=analysis&amp;model=annulus&amp;physics=2">the same M dwarf ↗</a>.</p>
         <details>
           <summary>How do the starting rings differ?</summary>
           <p><a href="https://arxiv.org/abs/2301.04680">Batygin &amp; Morbidelli</a>
@@ -110,9 +112,9 @@
           Here we leave the cavity prescription alone.</p>
         <p>On 12 of the FGK pilot seeds, one tenth of the linear migration rate
           produces no pairs. The full rate produces two pair hosts. Removing a rule
-          that slows closely spaced neighbours raises that to four. The most compact
-          example has <a href="/?scenario=discovery&amp;seed=183000013&amp;age=5.55&amp;view=analysis&amp;model=free">five close planets ↗</a>.
-          That matches Kepler-11 on one count alone.</p>
+          that slows closely spaced neighbours raises that to three. The most compact
+          example has <a href="/?scenario=discovery&amp;seed=183000013&amp;age=5.55&amp;view=analysis&amp;model=free&amp;physics=2">six close planets ↗</a>.
+          Counting planets alone tells us little about their arrangement.</p>
         <h3>Does the result repeat on fresh disks?</h3>
         <p>Each row uses the same 48 new FGK seeds at 5.55 Myr. The first count is
           planets. The other columns count stars, including those with at least two
@@ -123,10 +125,10 @@
             <thead><tr><th>Model</th><th>Close planets</th><th>2+ hosts</th><th>3+ hosts</th><th>Earth-like hosts</th></tr></thead>
             <tbody>
               <tr><td>Standard</td><td>0</td><td>0</td><td>0</td><td>13</td></tr>
-              <tr><td>Linear Type I</td><td>20</td><td>6</td><td>0</td><td>1</td></tr>
-              <tr><td>Linear without brake</td><td>30</td><td>7</td><td>2</td><td>1</td></tr>
-              <tr><td>Pressure ring</td><td>0</td><td>0</td><td>0</td><td>14</td></tr>
-              <tr><td>Ring + unbraked Type I</td><td>32</td><td>7</td><td>3</td><td>1</td></tr>
+              <tr><td>Linear Type I</td><td>19</td><td>6</td><td>0</td><td>1</td></tr>
+              <tr><td>Linear without brake</td><td>28</td><td>7</td><td>3</td><td>1</td></tr>
+              <tr><td>Pressure ring</td><td>1</td><td>0</td><td>0</td><td>14</td></tr>
+              <tr><td>Ring + unbraked Type I</td><td>33</td><td>9</td><td>4</td><td>1</td></tr>
             </tbody>
           </table>
         </div>
@@ -137,8 +139,8 @@
         <p>For a narrower comparison, <a href="https://arxiv.org/abs/1304.0460">Petigura et al.</a>
           estimate 15.1% of Sun-like stars host a planet of 1–2 Earth radii with a
           5–50 day period. Forty test stars have estimated temperatures of 4,100–6,100 K.
-          Host counts in table order are 0, 5, 11, 0 and 10 out of 40.
-          The linear model reaches 12.5% on this measure, yet leaves few Earth-like
+          Host counts in table order are 0, 3, 9, 1 and 9 out of 40.
+          The linear model reaches 7.5% on this measure, yet leaves few Earth-like
           candidates. We do not simulate Kepler’s target selection, transit search or
           the evolution of young envelopes to field-star ages.</p>
         <details>
@@ -171,7 +173,7 @@
             <output id="track-label" for="track-age"></output>
           </div>
           <div id="track-rows"></div>
-          <div class="track-scale" aria-hidden="true"><span>Seed</span><div><span>0</span><span>8</span><span>16</span></div><span>Orbit (AU)</span></div>
+          <div class="track-scale" aria-hidden="true"><span>Seed</span><div><span>0</span><span class="edge">8</span><span id="axis-limit">20 AU</span></div><span>Orbit (AU)</span></div>
           <figcaption>Gold marks the original distant giant. Blue marks other giants in the
             same system. The dashed line is 8 AU. Move the slider through seven measured
             ages and choose a seed to replay that snapshot. Positions show semi-major axes.</figcaption>
@@ -180,18 +182,18 @@
           <table class="audit-table">
             <thead><tr><th>Seed · original ID</th><th>5.55 Myr</th><th>22.2 Myr</th><th>55.5 Myr</th></tr></thead>
             <tbody>
-              <tr><td>183000210 · #140</td><td>11.26 AU</td><td>6.61 AU</td><td>6.38 AU</td></tr>
+              <tr><td>183000210 · #140</td><td>11.25 AU</td><td>6.89 AU</td><td>17.43 AU</td></tr>
               <tr><td>183000241 · #139</td><td>10.42 AU</td><td>10.43 AU</td><td>10.42 AU</td></tr>
-              <tr><td>183000265 · #139</td><td>8.78 AU</td><td>8.78 AU</td><td>8.79 AU</td></tr>
-              <tr><td>183000397 · #139</td><td>9.01 AU</td><td>8.99 AU</td><td>8.27 AU</td></tr>
-              <tr><td>183000460 · #140</td><td>11.31 AU</td><td>14.05 AU</td><td>14.66 AU</td></tr>
+              <tr><td>183000265 · #139</td><td>8.78 AU</td><td>8.78 AU</td><td>8.81 AU</td></tr>
+              <tr><td>183000397 · #139</td><td>9.01 AU</td><td>9.00 AU</td><td>9.09 AU</td></tr>
+              <tr><td>183000460 · #140</td><td>11.31 AU</td><td>9.80 AU</td><td>5.84 AU</td></tr>
             </tbody>
           </table>
         </div>
-        <p>All five IDs are still present on bound orbits at 55.5 Myr. Four remain
-          in the distance band. In seed 183000210, body 140 moves inward and two other
-          giants move beyond 8 AU. In 183000397 a second giant enters the band.
-          Counting only systems with a distant giant would hide both changes.</p>
+        <p>At 55.5 Myr all five IDs remain bound and four are in the band.
+          In 183000210, body 140 moves inside 8 AU and later returns to 17.43 AU.
+          In 183000460, body 140 moves inside 8 AU and body 137 takes its
+          place in the distant group. Counting only stars would hide that exchange.</p>
         <p>Four out of five gives a 95% Wilson interval of 38–96% for retention in this
           band. This is a small, selected sample. It suggests a shortage of early distant
           giants in this model. It cannot establish how often real giants survive.</p>
@@ -209,14 +211,14 @@
         <p>We therefore test the ring alone on <strong>all 336 FGK seeds</strong>,
           including the other 300. The result is 24 distant giants around 20 stars
           (6.0% of stars), compared with five around five (1.5%). Earth-like host
-          counts change little overall, from 93 to 96, though 16 seeds gain a candidate
-          where there was none and 13 lose their last one.</p>
+          counts change little overall, from 92 to 96, though 16 seeds gain a candidate
+          where there was none and 12 lose their last one.</p>
         <div class="table-wrap">
           <table class="audit-table">
             <thead><tr><th>Giants per 100 stars</th><th>Standard</th><th>FGK rings</th><th>Paired change</th><th>Survey</th></tr></thead>
             <tbody>
-              <tr><td>2–8 AU</td><td>17.39 ± 2.88</td><td>14.26 ± 2.32</td><td>−3.13 ± 1.07</td><td>14.1 (+2.0, −1.8)</td></tr>
-              <tr><td>8–32 AU</td><td>1.04 ± 0.48</td><td>5.30 ± 1.24</td><td>+4.27 ± 1.01</td><td>8.9 (+3.0, −2.4)</td></tr>
+              <tr><td>2–8 AU</td><td>17.30 ± 2.88</td><td>14.40 ± 2.33</td><td>−2.90 ± 1.10</td><td>14.1 (+2.0, −1.8)</td></tr>
+              <tr><td>8–32 AU</td><td>1.04 ± 0.48</td><td>5.30 ± 1.25</td><td>+4.27 ± 1.01</td><td>8.9 (+3.0, −2.4)</td></tr>
             </tbody>
           </table>
         </div>
@@ -225,15 +227,15 @@
           The outer estimate still falls below its central value. The ring also
           removes the only FGK hot-Jupiter host in this cohort. On the 48 fresh seeds
           just one disk produces a distant giant with a ring and none do in Standard.
-          Compare <a href="/?scenario=discovery&amp;seed=189000001&amp;age=5.55&amp;view=analysis">the smooth disk</a>
-          with <a href="/?scenario=discovery&amp;seed=189000001&amp;age=5.55&amp;view=analysis&amp;model=ring">the same seed with a ring</a>.</p>
-        <h3>Same count, different planets</h3>
+          Compare <a href="/?scenario=discovery&amp;seed=189000001&amp;age=5.55&amp;view=analysis&amp;physics=2">the smooth disk</a>
+          with <a href="/?scenario=discovery&amp;seed=189000001&amp;age=5.55&amp;view=analysis&amp;model=ring&amp;physics=2">the same seed with a ring</a>.</p>
+        <h3>Which giants stay in the band?</h3>
         <p>We follow all 20 ring systems with distant giants to 22.2 Myr. All 24
-          original IDs remain bound. Of those, 22 qualify at 11.1 Myr and 19 at
-          22.2 Myr. The other five have moved inside 8 AU. Five additional bodies
-          now qualify, bringing the total back to 24 across 19 stars.
-          Compare <a href="/?scenario=discovery&amp;seed=183000210&amp;age=5.55&amp;view=analysis&amp;model=ring">seed 183000210 at 5.55 Myr</a>
-          and <a href="/?scenario=discovery&amp;seed=183000210&amp;age=22.2&amp;view=analysis&amp;model=ring">at 22.2 Myr</a>.
+          original IDs remain bound. Of those, 22 qualify at 11.1 Myr and 18 at
+          22.2 Myr. The other six have moved inside 8 AU. Five additional bodies
+          now qualify, bringing the total to 23 across 19 stars.
+          Compare <a href="/?scenario=discovery&amp;seed=183000210&amp;age=5.55&amp;view=analysis&amp;model=ring&amp;physics=2">seed 183000210 at 5.55 Myr</a>
+          and <a href="/?scenario=discovery&amp;seed=183000210&amp;age=22.2&amp;view=analysis&amp;model=ring&amp;physics=2">at 22.2 Myr</a>.
           Both original giants in that band move inward.</p>
         <p class="fine">Only systems with an early distant giant enter this follow-up.
           The counts measure retention in those systems. Estimating the later population
@@ -266,22 +268,22 @@
           <table class="audit-table">
             <thead><tr><th>Model age</th><th>Orbital years</th><th>Median minimum spacing</th><th>Overlap hosts</th><th>Earth-like hosts</th></tr></thead>
             <tbody>
-              <tr><td>5.55 Myr</td><td>78–131</td><td>2.55</td><td>8/18</td><td>6/18</td></tr>
-              <tr><td>11.1 Myr</td><td>156–443</td><td>2.44</td><td>9/18</td><td>3/18</td></tr>
-              <tr><td>22.2 Myr</td><td>501–1,067</td><td>2.83</td><td>9/18</td><td>2/18</td></tr>
-              <tr><td>55.5 Myr</td><td>2,373–2,939</td><td>4.39</td><td>9/18</td><td>3/18</td></tr>
+              <tr><td>5.55 Myr</td><td>78–131</td><td>2.76</td><td>8/18</td><td>4/18</td></tr>
+              <tr><td>11.1 Myr</td><td>156–443</td><td>2.98</td><td>9/18</td><td>2/18</td></tr>
+              <tr><td>22.2 Myr</td><td>501–1,067</td><td>3.40</td><td>10/18</td><td>3/18</td></tr>
+              <tr><td>55.5 Myr</td><td>2,373–2,939</td><td>4.98</td><td>11/18</td><td>3/18</td></tr>
             </tbody>
           </table>
         </div>
         <p>All 18 disks pass the gas torque cutoff by 22.2 Myr. From there to 55.5 Myr,
-          12 systems experience 19 more impacts. Six of the nine systems with overlapping
-          orbital ranges at 22.2 Myr have a later impact. So do six of the nine without
-          overlap. The impact can involve any bodies in the system. A single snapshot
-          offers little guidance here.</p>
-        <p>At 5.55 Myr four pilot systems have close pairs in the unbraked experiment.
-          Two still qualify at 22.2 Myr, and only one has at least two of the same
-          qualifying IDs. In <a href="/?scenario=discovery&amp;seed=183000013&amp;age=22.2&amp;view=analysis&amp;model=free">seed 183000013 at 22.2 Myr</a>,
-          three of the five original close planets still qualify and a fourth joins them.
+          12 systems experience 27 more impacts. Eight of the ten systems with overlapping
+          orbital ranges at 22.2 Myr have a later impact. So do four of the eight without
+          overlap. These small groups include impacts involving any bodies. We cannot
+          use overlap at one instant to predict which planets will collide.</p>
+        <p>At 5.55 Myr three pilot systems have close pairs in the unbraked experiment.
+          Two still qualify at 22.2 Myr, and both retain at least two of their original
+          qualifying IDs. A different disk gains a pair. In <a href="/?scenario=discovery&amp;seed=183000013&amp;age=22.2&amp;view=analysis&amp;model=free&amp;physics=2">seed 183000013 at 22.2 Myr</a>,
+          three of the six original close planets still qualify and a fourth joins them.
           Planets can leave the sample by growing, migrating or merging.</p>
         <details>
           <summary>Read the spacing in Analysis</summary>
@@ -300,12 +302,12 @@
         <h3>Does a shorter timestep change the conclusion?</h3>
         <p>We halve the formation step and target orbital interval from the start,
           keeping the same ratio of clocks and adaptive encounter handling.
-          At 22.2 Myr the same four out of five original standard giants remain distant
-          at both resolutions. Yet body 140 in seed 183000460 is at 14.05 AU with the
-          regular step and 10.33 AU with the shorter step. The total number of distant
-          giants across these five systems changes from five to six.</p>
-        <p>Three of four compact pilot systems still produce pairs at 5.55 Myr with
-          shorter steps. The five-planet example falls to four. These nine selected
+          At 22.2 Myr four of the five original Standard giants are distant with
+          the regular step and all five with the shorter step. Both resolutions
+          give six distant giants in total. In 183000210 the original giant orbits
+          at 6.89 AU with the regular step and 11.86 AU with the shorter step.</p>
+        <p>All four disks in the compact pilot follow-up produce pairs at 5.55 Myr with
+          shorter steps. Seed 183000013 goes from six close planets to four. These nine selected
           comparisons test sensitivity. They cannot establish numerical convergence
           or survival over a star’s lifetime.</p>
       </section>

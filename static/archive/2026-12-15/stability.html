@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <title>Archive · Do the planets stay together? · Accreto orbital stability</title>
+    <meta name="description" content="Replay seven disks at gas dispersal. Compare Accreto with direct gravitational integrations and find out why long-term stability is difficult to establish." />
+    <link rel="canonical" href="https://accreto.tre.systems/stability" />
+    <meta name="theme-color" content="#05070d" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/article.css" />
+  </head>
+  <body class="study">
+    <nav class="top">
+      <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
+      <span class="spacer"></span>
+      <a href="/archive/2026-12-15/frontiers">Research</a>
+      <a href="#data">Data ↓</a>
+    </nav>
+    <header class="hero">
+      <p class="eyebrow">Orbital stability · 15 December 2026</p>
+      <div class="edition"><strong>Original edition</strong> <a href="/stability">Read V2 →</a></div>
+      <p class="archive-note">These figures and downloads preserve the original results. Replays open the current simulator with V1 rules and may differ. <a href="https://github.com/tre-systems/accreto/tree/d588a31d286714444c3773a56fbd4d48dab56c66">Archived solver ↗</a></p>
+      <h1>Do the planets stay together?</h1>
+      <p class="lede">All 13 planets in one test system stay bound for 10,000 years. During that time, at least one orbit more than doubles in size.</p>
+      <nav class="toc" aria-label="Study sections">
+        <a href="#handoff">First 26 years</a><a href="#planets">10,000 years</a>
+        <a href="#matched">One disk</a><a href="#giants">One million years</a><a href="#data">Methods</a>
+      </nav>
+    </header>
+    <main>
+      <section>
+        <h2>How much time passes?</h2>
+        <p>In the <a href="/archive/2026-12-15/growth#time">formation experiments</a>, 55.5 million years
+          of growth can span fewer than 3,000 orbital years. We export the planets at
+          gas cutoff and follow their orbits with <a href="https://arxiv.org/abs/1110.4876">REBOUND</a>.
+          From here on, every year measures planetary motion.</p>
+        <p>All three calculations for seed 183000397 agree on the planet count and
+          the expansion of an orbit. They disagree on how far the planet moves.</p>
+        <p class="fine">Seven selected cases come from six seeds. A separate comparison
+          varies the formation model on another seed. This sample cannot establish
+          a population survival rate.</p>
+      </section>
+      <section id="handoff">
+        <h2>Do the calculations agree at first?</h2>
+        <p>We follow all five Standard systems with <a href="/archive/2026-12-15/growth#wide">early distant giants</a>,
+          a second version of seed 183000210 with a pressure ring, and the example
+          with five close planets under unbraked migration. Select a seed to replay
+          the disk until gas torques switch off. Each disk reaches that point at
+          a different model age, measured in millions of years (Myr). The longer
+          REBOUND calculations run offline.</p>
+        <p>At the cutoff we give <a href="https://arxiv.org/abs/1409.4779">IAS15</a>,
+          an adaptive gravitational integrator, every simulated body with its actual
+          mass, radius, position and velocity. Across the seven cases that includes
+          969 bodies in addition to the stars. We compare the same 98 planets of at
+          least 0.12 Earth masses by ID. We measure orbit size by the semi-major
+          axis, half the long diameter of the instantaneous orbital ellipse.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Replay seed</th><th>Cutoff age (Myr)</th><th>Planets</th><th>Largest axis difference at 26 yr</th></tr></thead>
+            <tbody>
+              <tr><td><a href="/?scenario=discovery&amp;seed=183000210&amp;age=16.41875&amp;view=analysis">183000210 ↗</a></td><td>16.419</td><td>15</td><td>5.25%</td></tr>
+              <tr><td><a href="/?scenario=discovery&amp;seed=183000241&amp;age=4.2032&amp;view=analysis">183000241 ↗</a></td><td>4.203</td><td>15</td><td>0.00375%</td></tr>
+              <tr><td><a href="/?scenario=discovery&amp;seed=183000265&amp;age=4.5917&amp;view=analysis">183000265 ↗</a></td><td>4.592</td><td>15</td><td>0.00691%</td></tr>
+              <tr><td><a href="/?scenario=discovery&amp;seed=183000397&amp;age=4.90435&amp;view=analysis">183000397 ↗</a></td><td>4.904</td><td>13</td><td>0.00136%</td></tr>
+              <tr><td><a href="/?scenario=discovery&amp;seed=183000460&amp;age=9.4017&amp;view=analysis">183000460 ↗</a></td><td>9.402</td><td>15</td><td>9.35%</td></tr>
+              <tr><td><a href="/?scenario=discovery&amp;seed=183000210&amp;age=16.48905&amp;view=analysis&amp;model=ring">183000210 · ring ↗</a></td><td>16.489</td><td>14</td><td>2.06%</td></tr>
+              <tr><td><a href="/?scenario=discovery&amp;seed=183000013&amp;age=5.31135&amp;view=analysis&amp;model=free">183000013 · unbraked ↗</a></td><td>5.311</td><td>11</td><td>9.43%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>After 2.6 years the largest difference in semi-major axis is
+          <strong>0.00131%</strong> relative to IAS15. After 26 years it reaches
+          <strong>9.43%</strong>. In the unbraked example the median difference
+          across the eleven planets is only 0.036%. A few orbits can diverge
+          while most still agree closely. The <a href="/archive/2026-12-15/balance#precision">fine-step test</a>
+          repeats all seven comparisons with extra resolution near the star.</p>
+        <details>
+          <summary>Why do the orbits diverge?</summary>
+          <p>REBOUND holds masses and radii fixed and calculates unsoftened Newtonian
+            gravity between every pair. Accreto continues growth and atmospheric loss,
+            slightly softens stellar gravity and skips mutual forces between the smallest
+            bodies in a large disk. Accreto records one impact in the ring case within
+            26 years. IAS15 detects none in that interval. The comparison combines
+            differences in the physics, numerical steps and treatment of encounters.</p>
+          <p>The absolute fractional change in total energy stays below
+            1.1 × 10<sup>−13</sup> at the 21 IAS15 checkpoints over 26 years.</p>
+        </details>
+      </section>
+      <section id="planets">
+        <h2>What happens over 10,000 years?</h2>
+        <p>We restart at the same cutoff and include only planets of at least
+          0.12 Earth masses. Omitting the smaller bodies removes 0.12–0.25 Earth
+          masses per system in total. This makes longer integrations practical and
+          changes the forces. We use
+          <a href="https://arxiv.org/abs/1903.04972">MERCURIUS</a>, which switches
+          to adaptive integration during close encounters. We run it twice, using
+          40 and 80 base steps per shortest initial orbit. An independent check
+          uses adaptive IAS15 throughout.</p>
+        <p>Three systems reach 10,000 years at both step sizes. The other four
+          have contacts. In the compact example, the first contact occurs after
+          about 30 years with the coarser step, 781 with the finer one and 69 with
+          IAS15. Only seeds 183000265 and 183000397 reach 10,000 years with all
+          their counted planets bound in all three runs.</p>
+        <p class="fine">Each column shows the last checkpoint or the first detected
+          stop, in years. A contact means two model surfaces overlap.
+          We stop at that point and make no prediction about what survives the contact.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Seed</th><th>40 steps</th><th>80 steps</th><th>Adaptive IAS15</th></tr></thead>
+            <tbody>
+              <tr><td>183000210</td><td>Contact · 255 yr</td><td>Contact · 352 yr</td><td>Contact · 665 yr</td></tr>
+              <tr><td>183000241</td><td class="complete">10,000 yr</td><td class="complete">10,000 yr</td><td>Contact · 2,579 yr</td></tr>
+              <tr><td>183000265</td><td class="complete">10,000 yr</td><td class="complete">10,000 yr</td><td class="complete">10,000 yr</td></tr>
+              <tr><td>183000397</td><td class="complete">10,000 yr</td><td class="complete">10,000 yr</td><td class="complete">10,000 yr</td></tr>
+              <tr><td>183000460</td><td>Contact · 174 yr</td><td>Contact · 608 yr</td><td>Contact · 92 yr</td></tr>
+              <tr><td>183000210 · ring</td><td>Contact · 1,609 yr</td><td>Contact · 257 yr</td><td>Contact · 159 yr</td></tr>
+              <tr><td>183000013 · unbraked</td><td>Contact · 30 yr</td><td>Contact · 781 yr</td><td>Contact · 69 yr</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section id="matched">
+        <h2>Does the choice of disk model matter?</h2>
+        <p>For a separate comparison we take
+          <a href="/archive/2026-12-15/frontiers#physics">one disk with four different formation outcomes</a>.
+          Each version of seed 189000009 evolves in Accreto until its own gas torque
+          cutoff. We then integrate bodies of at least 0.12 Earth masses with the same
+          three calculations. The runs start at different model ages.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Model</th><th>Cutoff (Myr)</th><th>Planets</th><th>40 steps</th><th>80 steps</th><th>Adaptive IAS15</th></tr></thead>
+            <tbody>
+              <tr><td>Standard</td><td>13.155</td><td>8</td><td class="complete">10,000 yr</td><td>Contact · 2,652 yr</td><td>Contact · 1,976 yr</td></tr>
+              <tr><td>Evolving rings</td><td>12.967</td><td>6</td><td>Contact · 9,718 yr</td><td>Contact · 3,750 yr</td><td>Contact · 737 yr</td></tr>
+              <tr><td>Corotation traps</td><td>13.183</td><td>5</td><td>Contact · 850 yr</td><td>Contact · 375 yr</td><td>Contact · 37 yr</td></tr>
+              <tr><td>Rings + traps</td><td>13.229</td><td>8</td><td>Contact · 237 yr</td><td>Contact · 98 yr</td><td>Contact · 42 yr</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>All three calculations find contact in each experimental model. For
+          Standard, the coarser step reaches 10,000 years while the finer step and
+          IAS15 find contact. Even the relative order can change. In the hybrid
+          calculations Rings + traps encounters contact first. In IAS15 it is
+          Corotation traps. This one disk illustrates sensitivity to the initial
+          planets and to how we integrate their orbits.</p>
+        <p><a href="/archive/2026-12-15/data/stability-matched.json" download>Four cutoff states ↓</a> ·
+          <a href="/archive/2026-12-15/data/stability-matched.csv" download>Matched integrations ↓</a></p>
+      </section>
+      <section id="giants">
+        <h2>Can giants coexist for a million years?</h2>
+        <p>For the longest test we isolate the giants by retaining only bodies with
+          at least 30 Earth masses at cutoff. We test the six cases that contain
+          giants. This cut removes 60–76 Earth masses per system, enough to alter
+          the dynamics considerably. Each calculation starts at cutoff.</p>
+        <p class="fine">A 500 AU stop means a body moves beyond that distance
+          from the centre of mass. That threshold alone cannot establish escape.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Seed</th><th>40 steps</th><th>80 steps</th><th>Adaptive IAS15</th></tr></thead>
+            <tbody>
+              <tr><td>183000210</td><td>500 AU · 4,047 yr</td><td>500 AU · 43,902 yr</td><td>500 AU · 80,032 yr</td></tr>
+              <tr><td>183000241</td><td class="complete">1,000,000 yr</td><td class="complete">1,000,000 yr</td><td class="complete">1,000,000 yr</td></tr>
+              <tr><td>183000265</td><td class="complete">1,000,000 yr</td><td>Contact · 334,872 yr</td><td class="complete">1,000,000 yr</td></tr>
+              <tr><td>183000397</td><td>Contact · 17,774 yr</td><td class="complete">1,000,000 yr</td><td class="complete">1,000,000 yr</td></tr>
+              <tr><td>183000460</td><td>Contact · 3,331 yr</td><td>500 AU · 480,436 yr</td><td>Contact · 576 yr</td></tr>
+              <tr><td>183000210 · ring</td><td>500 AU · 34,860 yr</td><td>500 AU · 26,292 yr</td><td>500 AU · 33,269 yr</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Each hybrid calculation reaches one million years in two of the six
+          cases. Only one case is common to both. IAS15 reaches the same
+          checkpoint in three cases. We count runs without a detected stop,
+          even if their orbits change considerably.</p>
+        <p>Seed 183000241 shows the closest agreement. Its three giants
+          remain bound after one million years in all three calculations. The
+          largest change in semi-major axis at that point is under 0.05% in
+          each run. Including the lower-mass planets changes the picture. IAS15
+          detects contact after just 2,579 years in the larger system.</p>
+        <p>In seed 183000265, the finer hybrid run stops at a
+          contact near year 335,000. The coarser run and IAS15 both reach one
+          million years. We cannot assign that system a reliable contact time.</p>
+        <p><strong>Energy provides a useful warning.</strong> The maximum fractional
+          energy change at a completed giant checkpoint reaches 0.28% with the
+          hybrid solver, in seed 183000397. Its one-million-year trajectory
+          deserves particular caution. In the same system, IAS15 limits the fractional
+          energy change to 1.2 × 10<sup>−10</sup> over one million years.
+          All four giants are still bound in that calculation. One axis is
+          more than seven times its starting value.</p>
+        <p>Even a very small energy change cannot establish a unique trajectory.
+          <a href="https://arxiv.org/abs/2001.04606">Hussain &amp; Tamayo</a> show how
+          tiny changes to initial conditions can shift instability times in compact
+          systems. In our experiments, omitting small bodies or changing the
+          timestep also changes which systems reach a checkpoint.</p>
+      </section>
+      <section id="data">
+        <h2>Data &amp; methods</h2>
+        <p><a href="/archive/2026-12-15/data/stability-states.json" download>Browser states ↓</a> ·
+          <a href="/archive/2026-12-15/data/stability-controls.csv" download>Short comparison ↓</a> ·
+          <a href="/archive/2026-12-15/data/stability.csv" download>Hybrid runs ↓</a> ·
+          <a href="/archive/2026-12-15/data/stability-adaptive.csv" download>Adaptive runs ↓</a></p>
+        <details>
+          <summary>Check the inputs and numerical limits</summary>
+          <p>The export uses the first complete disk tick with remaining gas
+            fraction at or below 0.003. We use host-relative positions in AU
+            and velocities in AU per year. The central star starts at the origin.
+            We add the planet masses in solar units, set G to 4π² and shift the
+            entire set into its centre-of-mass frame. Each planet keeps its
+            three-dimensional position and velocity. We omit illustrative moons
+            and visual dust.</p>
+          <p>REBOUND 4.6.0 uses its default IAS15 tolerance. In the adaptive
+            runs the initial step is one hundredth of the shortest initial
+            orbital period in the retained set. The giant tests sample at 10,000, 100,000 and
+            1,000,000 years. <a href="https://rebound.hanno-rein.de/collisions/">Direct contact detection</a>
+            checks for overlaps at discrete times and can miss a fast crossing.
+            The stop times are approximate. The calculations omit gas forces,
+            relativity, tides and stellar evolution.</p>
+          <p>The CSV files report fractional changes in host-relative osculating
+            semi-major axis. The short comparison uses IAS15 as its reference at
+            the same time. The longer runs use the starting axis. Energy error
+            is the absolute fractional change in total kinetic plus potential energy
+            at a completed checkpoint. The adaptive file records the initial
+            timestep and leaves the fixed step count blank. Interrupted runs omit the energy and
+            orbital measurements. See the
+            <a href="https://github.com/tre-systems/accreto/blob/d41d6422083ba00282c027ca8dcd0a7b0e229f32/scripts/stability.py">integration script</a>
+            and <a href="https://github.com/tre-systems/accreto/blob/d41d6422083ba00282c027ca8dcd0a7b0e229f32/scripts/stability.mjs">state exporter</a>.
+            <a href="https://github.com/tre-systems/accreto/blob/d41d6422083ba00282c027ca8dcd0a7b0e229f32/studies/README.md#reproducing-the-independent-orbit-tests">Reproduce the tests</a>.</p>
+        </details>
+      </section>
+    </main>
+    <footer><a href="/">Open Accreto</a> · <a href="/archive/2026-12-15/frontiers">Research</a> · <a href="/archive/2026-12-15/growth">Formation experiments</a></footer>
+  </body>
+</html>

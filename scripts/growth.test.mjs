@@ -72,7 +72,7 @@ test('formation controls match census fingerprints and the same initial disks', 
   }
   const counts = (list, fn) => list.filter(fn).length;
   for (const [profile, pairs, earths] of [
-    ['standard', 0, 13], ['linear', 6, 1], ['free', 7, 1], ['ring', 0, 14], ['coupled', 7, 1],
+    ['standard', 0, 13], ['linear', 6, 1], ['free', 7, 1], ['ring', 0, 14], ['coupled', 9, 1],
   ]) {
     const rs = check.filter(s => s.profile === profile);
     assert.equal(rs.length, 48);
@@ -93,7 +93,7 @@ test('the giant tracks follow the same IDs through changes in the population', (
     assert.ok(frames.every(frame => frame.some(([id]) => id === original)));
   }
   for (const [sample, age, hosts, retained, arrivals] of [
-    [ring, 22.2, 20, 19, 5], [systems.filter(s => s.phase === 'wide'), 55.5, 5, 4, 3],
+    [ring, 22.2, 20, 18, 5], [systems.filter(s => s.phase === 'wide'), 55.5, 5, 4, 1],
   ]) {
     const early = sample.filter(s => s.age === 5.55 && s.wide);
     assert.equal(early.length, hosts);
@@ -126,7 +126,7 @@ test('all browser settings and study links are reproducible, excluding numerical
     assert.equal(s.level, 0);
     const query = new URLSearchParams({ scenario: 'discovery', seed: s.seed, age: s.age, view: 'analysis' });
     if (s.profile !== 'standard') query.set('model', s.profile);
-    assert.equal(s.replay, origin + '/?' + query);
+    assert.equal(s.replay, origin + '/?' + query + '&physics=2');
     urls.add(s.replay);
   }
   assert.equal(urls.size, 1949);
@@ -149,17 +149,17 @@ test('late collisions and compact membership changes use matched systems and IDs
     impacts += s.impacts - start.impacts;
     if (s.impacts > start.impacts) groups[Number(start.overlap > 0)]++;
   }
-  assert.equal(impacts, 19);
-  assert.deepEqual(groups, [6, 6]);
+  assert.equal(impacts, 27);
+  assert.deepEqual(groups, [4, 8]);
   const early = at('drift', 5.55).filter(s => s.profile === 'free' && s.close >= 2);
-  assert.equal(early.length, 4);
+  assert.equal(early.length, 3);
   const compactIds = s => planets(s).filter(b => b.radius_re >= 1 && b.radius_re <= 4.5 &&
     365.25 * Math.sqrt(b.axis_au ** 3 / (s.star + 3.0034896e-6 * b.mass_me)) < 50).map(b => b.id);
   const follow = at('drift', 22.2);
-  assert.equal(follow.filter(s => s.close >= 2).length, 2);
+  assert.equal(follow.filter(s => s.close >= 2).length, 3);
   const kept = early.map(s => {
     const ids = compactIds(follow.find(t => t.seed === s.seed));
     return compactIds(s).filter(id => ids.includes(id)).length;
   });
-  assert.deepEqual(kept.sort(), [1, 1, 1, 3]);
+  assert.deepEqual(kept.sort(), [1, 2, 3]);
 });

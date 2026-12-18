@@ -31,7 +31,8 @@
       <a href="/data/census.csv" download>Results ↓</a>
     </nav>
     <header class="hero">
-      <p class="eyebrow">Planet census · 15 December 2026</p>
+      <p class="eyebrow">Planet census · 18 December 2026</p>
+      <div class="edition"><strong>Physics V2</strong> <a href="/archive/2026-12-15/census">Original edition ↗</a></div>
       <h1>Can Accreto make a Solar System?</h1>
       <p class="lede">Only one of 504 Discovery systems meets our broad Solar System test. How often do individual planets resemble Earth?</p>
       <nav class="toc" aria-label="Study sections">
@@ -45,8 +46,8 @@
         <h2>What 504 systems contain at 5.55 Myr</h2>
         <p class="fine"><a href="/growth">Explore compact systems and follow distant giants to 55.5 Myr ↗</a></p>
         <div class="results">
-          <div><strong>54.8%</strong><span>have an Earth-sized body in the habitable zone</span></div>
-          <div><strong>24.4%</strong><span>meet our stricter Earth-like test</span></div>
+          <div><strong>55.8%</strong><span>have an Earth-sized body in the habitable zone</span></div>
+          <div><strong>24.6%</strong><span>meet our stricter Earth-like test</span></div>
           <div><strong>0.2%</strong><span>meet our Solar System pattern</span></div>
         </div>
         <p>The one match orbits a star within 10% of the Sun’s mass, one of 168 in
@@ -57,7 +58,7 @@
           <p>At 5.55 million years (Myr) of model age, only 78–135 orbital years
           have elapsed. Just 51 disks have crossed the 0.3% gas cutoff for migration.
           In <a href="#time">54 systems followed to 22.2 Myr</a>, the number of stars
-          with Earth-like candidates falls from 13 to six.</p>
+          with Earth-like candidates falls from ten to six.</p>
         </div>
       </section>
       <section id="earth">
@@ -68,31 +69,31 @@
           <table class="audit-table">
             <thead><tr><th>Selection at 5.55 Myr</th><th>Systems</th><th>Share</th><th>95% interval</th></tr></thead>
             <tbody>
-              <tr><td>0.5–1.5 Earth radii, axis in zone</td><td>276/504</td><td>54.8%</td><td>50.4–59.1%</td></tr>
-              <tr><td>Solid world, whole orbit in zone</td><td>258/504</td><td>51.2%</td><td>46.8–55.5%</td></tr>
-              <tr><td>Earth-like mass, radius and composition</td><td>123/504</td><td>24.4%</td><td>20.9–28.3%</td></tr>
-              <tr><td>Tighter gas and water limits</td><td>117/504</td><td>23.2%</td><td>19.7–27.1%</td></tr>
+              <tr><td>0.5–1.5 Earth radii, axis in zone</td><td>281/504</td><td>55.8%</td><td>51.4–60.0%</td></tr>
+              <tr><td>Solid world, whole orbit in zone</td><td>255/504</td><td>50.6%</td><td>46.2–54.9%</td></tr>
+              <tr><td>Earth-like mass, radius and composition</td><td>124/504</td><td>24.6%</td><td>21.0–28.5%</td></tr>
+              <tr><td>Tighter gas and water limits</td><td>116/504</td><td>23.0%</td><td>19.6–26.9%</td></tr>
             </tbody>
           </table>
         </div>
-        <p>The third row counts 175 <strong>Earth-like candidates</strong> around 123 stars.
+        <p>The third row counts 176 <strong>Earth-like candidates</strong> around 124 stars.
           Each candidate stays inside the zone throughout its orbit and has 0.8–1.25 Earth radii,
           0.5–2 Earth masses, less than 1% gas and less than 10% water by mass. The last
           row tightens those fractions to 0.1% and 1%. These choices test sensitivity to our
           definition. Even a planet that passes every test could be dry or have an inhospitable atmosphere.</p>
         <p>Some of these orbits are crowded. Starting again from the third row, we
           exclude candidates whose range of distances from the star overlaps that of
-          another counted planet. This leaves <strong>90/504 systems (17.9%)</strong>
+          another counted planet. This leaves <strong>94/504 systems (18.7%)</strong>
           with at least one candidate. Overlapping ranges do not guarantee an encounter,
           and separate ranges do not prove stability.</p>
-        <p>On the third test, 93/336 FGK systems (27.7%) and
-          30/168 M-dwarf systems (17.9%) qualify. Limiting the sample to
+        <p>On the third test, 92/336 FGK systems (27.4%) and 32/168 M-dwarf systems (19.0%) qualify. Limiting the sample to
           stars within 10% of the Sun’s mass gives 45/168 (26.8%).
           The fixed Solar System preset gives 2/120. A favourable stellar mass alone
           does little to guarantee an Earth analogue.</p>
-        <p><a href="/?scenario=discovery&amp;seed=183000021&amp;age=11.1&amp;view=analysis">Replay two candidates at 11.1 Myr ↗</a>. Body 134 has
-          0.86 Earth masses and orbits at 0.99 AU. Its neighbour, body 133, is smaller and
-          takes a more eccentric path. Both qualify, and together they count as one host.</p>
+        <p><a href="/?scenario=discovery&amp;seed=183000021&amp;age=11.1&amp;view=analysis&amp;physics=2">Compare two planets at 11.1 Myr ↗</a>.
+          Body 134 has 0.86 Earth masses and orbits at 0.99 AU. Its neighbour,
+          body 135, also fits the size and orbit cuts, but water makes up about
+          59% of its mass. Only body 134 passes the composition test.</p>
         <details>
           <summary>How the habitable zone works</summary>
           <p>We use Accreto’s <a href="https://arxiv.org/abs/1404.5292">Kopparapu et al. (2014)</a>
@@ -112,8 +113,8 @@
           <table class="audit-table">
             <thead><tr><th>At 5.55 Myr</th><th>Discovery</th><th>Sun-mass subset</th><th>Solar preset</th></tr></thead>
             <tbody>
-              <tr><td>Mixed inner and outer planets</td><td>37/504</td><td>19/168</td><td>109/120</td></tr>
-              <tr><td>Broad Solar pattern</td><td>1/504</td><td>1/168</td><td>7/120</td></tr>
+              <tr><td>Mixed inner and outer planets</td><td>38/504</td><td>19/168</td><td>108/120</td></tr>
+              <tr><td>Broad Solar pattern</td><td>1/504</td><td>1/168</td><td>9/120</td></tr>
               <tr><td>Pattern with no large inner planets</td><td>0/504</td><td>0/168</td><td>0/120</td></tr>
               <tr><td>Pattern with an Earth-like planet</td><td>0/504</td><td>0/168</td><td>0/120</td></tr>
               <tr><td>Eight ordered counterparts</td><td>0/504</td><td>0/168</td><td>0/120</td></tr>
@@ -122,7 +123,7 @@
         </div>
         <p>Each column uses its own denominator. The middle column is the 0.90–1.10 solar-mass
           subset of Discovery. In the last column we vary only the starting seed of the Solar System preset.
-          Its broad match rate is 5.8% (95% interval 2.9–11.6%).
+          Its broad match rate is 7.5% (95% interval 4.0–13.6%).
           An extra check excludes any counted inner planet larger than two Earth radii.
           The Earth-like check is a separate restriction on the same broad pattern.</p>
         <p>In the <strong>mixed</strong> group, at least one small inner planet orbits alongside a
@@ -162,42 +163,41 @@
                 <circle cx="564.99" cy="40" r="4.92" fill="#79d6ff" stroke="#090f1d"><title>14.54 Earth masses at 19.189 AU</title></circle>
                 <circle cx="607.80" cy="40" r="5.05" fill="#79d6ff" stroke="#090f1d"><title>17.15 Earth masses at 30.070 AU</title></circle>
                 <text x="2" y="95" font-size="14" fill="#edf1ff">5.55 Myr</text><path d="M130 91h505" stroke="#35405d"/>
-                <circle cx="159.97" cy="91" r="3.17" fill="#79d6ff" stroke="#090f1d"><title>0.30 Earth masses at 0.274 AU</title></circle>
+                <circle cx="159.98" cy="91" r="3.17" fill="#79d6ff" stroke="#090f1d"><title>0.30 Earth masses at 0.274 AU</title></circle>
                 <circle cx="188.37" cy="91" r="3.42" fill="#79d6ff" stroke="#090f1d"><title>0.77 Earth masses at 0.369 AU</title></circle>
                 <circle cx="204.89" cy="91" r="3.62" fill="#79d6ff" stroke="#090f1d"><title>1.41 Earth masses at 0.439 AU</title></circle>
-                <circle cx="223.53" cy="91" r="3.98" fill="#79d6ff" stroke="#090f1d"><title>3.29 Earth masses at 0.534 AU</title></circle>
-                <circle cx="239.65" cy="91" r="4.06" fill="#79d6ff" stroke="#090f1d"><title>3.82 Earth masses at 0.632 AU</title></circle>
-                <circle cx="252.00" cy="91" r="4.10" fill="#79d6ff" stroke="#090f1d"><title>4.15 Earth masses at 0.719 AU</title></circle>
+                <circle cx="223.53" cy="91" r="3.99" fill="#79d6ff" stroke="#090f1d"><title>3.29 Earth masses at 0.534 AU</title></circle>
+                <circle cx="239.64" cy="91" r="4.06" fill="#79d6ff" stroke="#090f1d"><title>3.83 Earth masses at 0.632 AU</title></circle>
+                <circle cx="252.00" cy="91" r="4.11" fill="#79d6ff" stroke="#090f1d"><title>4.15 Earth masses at 0.719 AU</title></circle>
                 <circle cx="272.54" cy="91" r="4.09" fill="#79d6ff" stroke="#090f1d"><title>4.05 Earth masses at 0.892 AU</title></circle>
-                <circle cx="297.31" cy="91" r="4.01" fill="#79d6ff" stroke="#090f1d"><title>3.49 Earth masses at 1.157 AU</title></circle>
+                <circle cx="297.31" cy="91" r="4.02" fill="#79d6ff" stroke="#090f1d"><title>3.49 Earth masses at 1.157 AU</title></circle>
                 <circle cx="321.03" cy="91" r="4.07" fill="#79d6ff" stroke="#090f1d"><title>3.90 Earth masses at 1.484 AU</title></circle>
-                <circle cx="350.28" cy="91" r="6.64" fill="#ffc97a" stroke="#090f1d"><title>73.91 Earth masses at 2.017 AU</title></circle>
-                <circle cx="353.23" cy="91" r="4.90" fill="#79d6ff" stroke="#090f1d"><title>14.28 Earth masses at 2.080 AU</title></circle>
-                <circle cx="426.72" cy="91" r="7.11" fill="#ffc97a" stroke="#090f1d"><title>102.55 Earth masses at 4.498 AU</title></circle>
-                <circle cx="491.91" cy="91" r="5.17" fill="#79d6ff" stroke="#090f1d"><title>19.61 Earth masses at 8.914 AU</title></circle>
-                <circle cx="543.56" cy="91" r="4.47" fill="#79d6ff" stroke="#090f1d"><title>7.75 Earth masses at 15.325 AU</title></circle>
+                <circle cx="350.28" cy="91" r="6.70" fill="#ffc97a" stroke="#090f1d"><title>73.91 Earth masses at 2.017 AU</title></circle>
+                <circle cx="353.23" cy="91" r="4.93" fill="#79d6ff" stroke="#090f1d"><title>14.28 Earth masses at 2.080 AU</title></circle>
+                <circle cx="426.72" cy="91" r="7.18" fill="#ffc97a" stroke="#090f1d"><title>102.55 Earth masses at 4.498 AU</title></circle>
+                <circle cx="491.91" cy="91" r="5.20" fill="#79d6ff" stroke="#090f1d"><title>19.61 Earth masses at 8.914 AU</title></circle>
+                <circle cx="543.56" cy="91" r="4.48" fill="#79d6ff" stroke="#090f1d"><title>7.75 Earth masses at 15.325 AU</title></circle>
                 <circle cx="574.65" cy="91" r="3.88" fill="#79d6ff" stroke="#090f1d"><title>2.64 Earth masses at 21.237 AU</title></circle>
                 <text x="2" y="146" font-size="14" fill="#edf1ff">11.1 Myr</text><path d="M130 142h505" stroke="#35405d"/>
-                <circle cx="159.90" cy="142" r="3.17" fill="#79d6ff" stroke="#090f1d"><title>0.30 Earth masses at 0.274 AU</title></circle>
+                <circle cx="159.91" cy="142" r="3.17" fill="#79d6ff" stroke="#090f1d"><title>0.30 Earth masses at 0.274 AU</title></circle>
                 <circle cx="188.14" cy="142" r="3.42" fill="#79d6ff" stroke="#090f1d"><title>0.77 Earth masses at 0.368 AU</title></circle>
-                <circle cx="204.64" cy="142" r="3.62" fill="#79d6ff" stroke="#090f1d"><title>1.41 Earth masses at 0.438 AU</title></circle>
-                <circle cx="222.89" cy="142" r="3.99" fill="#79d6ff" stroke="#090f1d"><title>3.34 Earth masses at 0.530 AU</title></circle>
-                <circle cx="241.50" cy="142" r="4.11" fill="#79d6ff" stroke="#090f1d"><title>4.25 Earth masses at 0.644 AU</title></circle>
-                <circle cx="246.54" cy="142" r="4.07" fill="#79d6ff" stroke="#090f1d"><title>3.90 Earth masses at 0.679 AU</title></circle>
-                <circle cx="270.22" cy="142" r="4.10" fill="#79d6ff" stroke="#090f1d"><title>4.16 Earth masses at 0.871 AU</title></circle>
-                <circle cx="296.30" cy="142" r="4.03" fill="#79d6ff" stroke="#090f1d"><title>3.66 Earth masses at 1.145 AU</title></circle>
-                <circle cx="320.48" cy="142" r="4.16" fill="#79d6ff" stroke="#090f1d"><title>4.69 Earth masses at 1.476 AU</title></circle>
-                <circle cx="345.56" cy="142" r="4.92" fill="#79d6ff" stroke="#090f1d"><title>14.65 Earth masses at 1.920 AU</title></circle>
-                <circle cx="347.95" cy="142" r="6.64" fill="#ffc97a" stroke="#090f1d"><title>74.32 Earth masses at 1.968 AU</title></circle>
-                <circle cx="425.35" cy="142" r="7.11" fill="#ffc97a" stroke="#090f1d"><title>102.91 Earth masses at 4.434 AU</title></circle>
-                <circle cx="491.39" cy="142" r="5.17" fill="#79d6ff" stroke="#090f1d"><title>19.64 Earth masses at 8.865 AU</title></circle>
-                <circle cx="543.84" cy="142" r="4.47" fill="#79d6ff" stroke="#090f1d"><title>7.76 Earth masses at 15.371 AU</title></circle>
-                <circle cx="574.56" cy="142" r="3.88" fill="#79d6ff" stroke="#090f1d"><title>2.65 Earth masses at 21.217 AU</title></circle>
+                <circle cx="204.78" cy="142" r="3.62" fill="#79d6ff" stroke="#090f1d"><title>1.41 Earth masses at 0.438 AU</title></circle>
+                <circle cx="223.05" cy="142" r="3.99" fill="#79d6ff" stroke="#090f1d"><title>3.34 Earth masses at 0.531 AU</title></circle>
+                <circle cx="243.86" cy="142" r="4.37" fill="#79d6ff" stroke="#090f1d"><title>6.58 Earth masses at 0.660 AU</title></circle>
+                <circle cx="270.14" cy="142" r="4.11" fill="#79d6ff" stroke="#090f1d"><title>4.16 Earth masses at 0.870 AU</title></circle>
+                <circle cx="296.25" cy="142" r="4.04" fill="#79d6ff" stroke="#090f1d"><title>3.66 Earth masses at 1.144 AU</title></circle>
+                <circle cx="320.48" cy="142" r="4.17" fill="#79d6ff" stroke="#090f1d"><title>4.69 Earth masses at 1.476 AU</title></circle>
+                <circle cx="345.54" cy="142" r="4.95" fill="#79d6ff" stroke="#090f1d"><title>14.65 Earth masses at 1.919 AU</title></circle>
+                <circle cx="347.97" cy="142" r="6.70" fill="#ffc97a" stroke="#090f1d"><title>74.32 Earth masses at 1.969 AU</title></circle>
+                <circle cx="425.37" cy="142" r="7.19" fill="#ffc97a" stroke="#090f1d"><title>102.91 Earth masses at 4.435 AU</title></circle>
+                <circle cx="491.35" cy="142" r="5.20" fill="#79d6ff" stroke="#090f1d"><title>19.64 Earth masses at 8.862 AU</title></circle>
+                <circle cx="543.90" cy="142" r="4.48" fill="#79d6ff" stroke="#090f1d"><title>7.76 Earth masses at 15.379 AU</title></circle>
+                <circle cx="574.51" cy="142" r="3.88" fill="#79d6ff" stroke="#090f1d"><title>2.65 Earth masses at 21.205 AU</title></circle>
               </g>
             </svg>
           </div>
           <figcaption><strong>One disk, two verdicts.</strong> Compare seed 183000031 at
-            <a href="/?scenario=discovery&amp;seed=183000031&amp;age=5.55&amp;view=analysis">5.55 Myr ↗</a> and <a href="/?scenario=discovery&amp;seed=183000031&amp;age=11.1&amp;view=analysis">11.1 Myr ↗</a>.
+            <a href="/?scenario=discovery&amp;seed=183000031&amp;age=5.55&amp;view=analysis&amp;physics=2">5.55 Myr ↗</a> and <a href="/?scenario=discovery&amp;seed=183000031&amp;age=11.1&amp;view=analysis&amp;physics=2">11.1 Myr ↗</a>.
             The 74-Earth-mass planet moves from 2.02 to 1.97 AU, across the dotted gold line.
             That small change disqualifies the system even though the distant giant remains.
             Gold dots mark at least 30 Earth masses. Dot size increases with mass.
@@ -208,7 +208,7 @@
           The Earth–Moon barycentre supplies Earth’s orbit.
           <a href="/data/solar-reference.csv" download>Solar System data ↓</a></p>
         <h3>Can we make the preset more like home?</h3>
-        <p>Across 120 preset seeds, seven qualify at the early snapshot.
+        <p>Across 120 preset seeds, nine qualify at the early snapshot.
           In the first 18, three qualify early and none qualify at 11.1 Myr.
           We test five alternatives on the same first 12 seeds, reducing migration first,
           then also reducing disk mass. The table counts broad matches out of 12.</p>
@@ -234,12 +234,12 @@
         <p>We take the 0.90 disk with 0.10× migration and run it alongside the preset on
           12 fresh seeds. At 16.65 Myr all 24 disks are below the gas torque cutoff.
           The alternative keeps a small inner planet and a distant giant in all 12 systems,
-          compared with five on the preset. It produces zero hot Jupiters versus nine hosts
+          compared with eight on the preset. It produces zero hot Jupiters versus nine hosts
           on the preset. The counts here use true masses.</p>
         <p>Four alternative disks match the broad Solar pattern early. All four lose it.
           A different seed meets the test at 11.1 and 16.65 Myr. Compare
-          <a href="/?scenario=solar-analog&amp;seed=187000007&amp;age=16.65&amp;view=analysis">the preset ↗</a>
-          with <a href="/?scenario=solar-analog&amp;seed=187000007&amp;age=16.65&amp;d=0.9&amp;mig=0.1&amp;view=analysis">the lighter disk ↗</a>.
+          <a href="/?scenario=solar-analog&amp;seed=187000007&amp;age=16.65&amp;view=analysis&amp;physics=2">the preset ↗</a>
+          with <a href="/?scenario=solar-analog&amp;seed=187000007&amp;age=16.65&amp;d=0.9&amp;mig=0.1&amp;view=analysis&amp;physics=2">the lighter disk ↗</a>.
           The latter keeps giants near 2.54 and 4.98 AU, but several inner planets exceed
           six Earth radii. Neither setting gives an Earth-like candidate on these seeds.
           These 12 pairs show a change in migration outcomes, with little evidence of a
@@ -265,8 +265,8 @@
             </tbody>
           </table>
         </div>
-        <p><a href="/?scenario=discovery&amp;seed=183000345&amp;age=5.55&amp;view=analysis">Replay the hot Jupiter ↗</a>.
-          This 178-Earth-mass planet orbits at 0.088 AU. The comparison isolates one feature of
+        <p><a href="/?scenario=discovery&amp;seed=183000345&amp;age=5.55&amp;view=analysis&amp;physics=2">Replay the hot Jupiter ↗</a>.
+          This 181-Earth-mass planet orbits at 0.089 AU. The comparison isolates one feature of
           each named system. It allows extra planets and
           ignores viewing geometry. Matching two giants alone would tell us nothing about
           the resonances of GJ 876. TRAPPIST-1’s star, at about 0.09 solar masses,
@@ -286,10 +286,10 @@
             <tbody>
               <tr><td>Hot-Jupiter hosts · 336 FGK</td><td>0.29 ± 0.29%</td><td>1.20 ± 0.38%</td></tr>
               <tr><td>Jupiter analogue hosts · 336 FGK</td><td>5.46 ± 1.13%</td><td>6.2% (+2.8, −1.6)</td></tr>
-              <tr><td>Giants per 100 stars · 2–8 AU</td><td>17.4 ± 2.9</td><td>14.1 (+2.0, −1.8)</td></tr>
+              <tr><td>Giants per 100 stars · 2–8 AU</td><td>17.3 ± 2.9</td><td>14.1 (+2.0, −1.8)</td></tr>
               <tr><td>Giants per 100 stars · 8–32 AU</td><td>1.0 ± 0.5</td><td>8.9 (+3.0, −2.4)</td></tr>
               <tr><td>Kepler-like hosts · 318 stars</td><td>66.98 ± 2.64%</td><td>30 ± 3%</td></tr>
-              <tr><td>Small planets per M dwarf · 168 stars</td><td>0.88 ± 0.09</td><td>2.5 ± 0.2</td></tr>
+              <tr><td>Small planets per M dwarf · 168 stars</td><td>1.04 ± 0.10</td><td>2.5 ± 0.2</td></tr>
               <tr><td>Earth-sized bodies in zone per star · 297 stars</td><td>0.85 ± 0.06</td><td>0.37 or 0.60</td></tr>
             </tbody>
           </table>
@@ -349,8 +349,8 @@
           <table class="audit-table">
             <thead><tr><th>Disk factor</th><th>Migration</th><th>Hot hosts per 100</th><th>Giants 2–8 AU</th><th>Giants 8–32 AU</th></tr></thead>
             <tbody>
-              <tr><td>0.85</td><td>1×</td><td>17.3</td><td>34.4</td><td>14.3</td></tr>
-              <tr><td>0.85</td><td>0.5×</td><td>0</td><td>46.2</td><td>16.4</td></tr>
+              <tr><td>0.85</td><td>1×</td><td>17.3</td><td>32.3</td><td>16.4</td></tr>
+              <tr><td>0.85</td><td>0.5×</td><td>0</td><td>47.9</td><td>16.4</td></tr>
               <tr><td>0.85</td><td>0.25×</td><td>0</td><td>68.9</td><td>18.4</td></tr>
               <tr><td>0.60</td><td>1×</td><td>13.6</td><td>12.0</td><td>6.1</td></tr>
               <tr><td>0.60</td><td>0.5×</td><td>0</td><td>27.5</td><td>6.1</td></tr>
@@ -369,11 +369,11 @@
           <table class="audit-table">
             <thead><tr><th>Per 100 FGK stars</th><th>Reference</th><th>Test</th><th>Paired change ± 1 SE</th></tr></thead>
             <tbody>
-              <tr><td>Hot-Jupiter hosts</td><td>17.35</td><td>0.00</td><td>−17.35 ± 3.32</td></tr>
-              <tr><td>Jupiter analogue hosts</td><td>8.02</td><td>5.61</td><td>−2.41 ± 1.99</td></tr>
-              <tr><td>Giants 2–8 AU</td><td>31.91</td><td>13.22</td><td>−18.69 ± 4.33</td></tr>
-              <tr><td>Giants 8–32 AU</td><td>14.06</td><td>0.00</td><td>−14.06 ± 4.59</td></tr>
-              <tr><td>Earth-like hosts</td><td>15.00</td><td>29.17</td><td>+14.17 ± 4.47</td></tr>
+              <tr><td>Hot-Jupiter hosts</td><td>17.34</td><td>0.00</td><td>−17.34 ± 3.32</td></tr>
+              <tr><td>Jupiter analogue hosts</td><td>8.03</td><td>5.61</td><td>−2.42 ± 1.99</td></tr>
+              <tr><td>Giants 2–8 AU</td><td>32.72</td><td>13.23</td><td>−19.49 ± 4.68</td></tr>
+              <tr><td>Giants 8–32 AU</td><td>13.25</td><td>0.00</td><td>−13.25 ± 4.23</td></tr>
+              <tr><td>Earth-like hosts</td><td>14.17</td><td>29.17</td><td>+15.00 ± 4.37</td></tr>
             </tbody>
           </table>
         </div>
@@ -391,9 +391,9 @@
             <thead><tr><th>Systems out of 54</th><th>5.55 Myr</th><th>11.1 Myr</th><th>22.2 Myr</th></tr></thead>
             <tbody>
               <tr><td>Past gas torque cutoff</td><td>8</td><td>32</td><td>50</td></tr>
-              <tr><td>Earth-sized in zone by axis</td><td>30</td><td>27</td><td>26</td></tr>
-              <tr class="choice"><td>Earth-like candidate</td><td>13</td><td>7</td><td>6</td></tr>
-              <tr><td>Candidate with no radial overlap</td><td>9</td><td>2</td><td>3</td></tr>
+              <tr><td>Earth-sized in zone by axis</td><td>29</td><td>24</td><td>23</td></tr>
+              <tr class="choice"><td>Earth-like candidate</td><td>10</td><td>5</td><td>6</td></tr>
+              <tr><td>Candidate with no radial overlap</td><td>9</td><td>3</td><td>5</td></tr>
               <tr><td>Broad Solar pattern</td><td>1</td><td>0</td><td>0</td></tr>
             </tbody>
           </table>
@@ -403,12 +403,12 @@
           have experienced only 312–1,067 orbital years. The 24 matched FGK pairs stop at
           11.1 Myr. Both settings yield four Earth-like hosts at that age. The early
           difference does not persist in this subset.</p>
-        <p><a href="/?scenario=discovery&amp;seed=183000016&amp;age=22.2&amp;view=analysis">Replay a separated candidate ↗</a>.
+        <p><a href="/?scenario=discovery&amp;seed=183000016&amp;age=22.2&amp;view=analysis&amp;physics=2">Replay a separated candidate ↗</a>.
           Body 134 has 0.64 Earth masses and an almost circular orbit at 1.43 AU.
-          In another disk <a href="/?scenario=discovery&amp;seed=183000021&amp;age=22.2&amp;view=analysis">two Earth-like candidates ↗</a>
-          still qualify but orbit just 0.02 AU apart in semi-major axis.
-          The <a href="/?scenario=discovery&amp;seed=183000031&amp;age=22.2&amp;view=analysis">early Solar pattern ↗</a> still has a giant inside 2 AU.
-          A <a href="/?scenario=solar-analog&amp;seed=186000000&amp;age=22.2&amp;view=analysis">separate preset example ↗</a>
+          In another disk <a href="/?scenario=discovery&amp;seed=183000041&amp;age=22.2&amp;view=analysis&amp;physics=2">two Earth-like candidates ↗</a>
+          still qualify but orbit just 0.06 AU apart in semi-major axis.
+          The <a href="/?scenario=discovery&amp;seed=183000031&amp;age=22.2&amp;view=analysis&amp;physics=2">early Solar pattern ↗</a> still has a giant inside 2 AU.
+          A <a href="/?scenario=solar-analog&amp;seed=186000000&amp;age=22.2&amp;view=analysis&amp;physics=2">separate preset example ↗</a>
           retains four gas giants. This single preset run is outside the Discovery sample.</p>
       </section>
       <section id="data">
@@ -417,7 +417,7 @@
           <a href="/data/census-bodies.csv" download>Individual bodies ↓</a> ·
           <a href="https://github.com/tre-systems/accreto/blob/main/studies/README.md#reproducing-the-planet-census">Reproduce the study</a></p>
         <p>1,116 headless runs use 684 distinct seed numbers. The two tables contain
-          1,375 snapshots and 17,078 body measurements. Repeated settings
+          1,375 snapshots and 17,093 body measurements. Repeated settings
           and later snapshots do not add independent systems. The main sample includes
           every one of 504 fresh Discovery seeds. Each star remains in the denominator
           even when none of its planets passes a given test.
@@ -460,10 +460,11 @@
             runner loads the WebAssembly used by the site and skips graphics. The replay links
             start at 10× and pause automatically. Interventions such as a passing star change the result.
             A different release can also change the outcome.</p>
-          <p>Four Firefox replays use the real application frame loop with a mix of 30, 60
-            and 120 Hz frame intervals and two playback speeds. The 3D tests cover a Discovery
-            FGK star and a Solar preset. The Analysis tests cover an M dwarf and a reference disk.
-            All four match the batch SHA-256 checks at 5.55 Myr. The checks cover both clocks,
+          <p>Seven census replays in Firefox cover Discovery stars, a Solar preset and
+            a reference disk. We run each case twice, once in a background worker and
+            once on the main thread. The tests use the 3D and Analysis views, a mix of
+            30, 60 and 120 Hz frame intervals and two playback speeds. All seven match
+            the batch SHA-256 checks at 5.55 Myr on both paths. The checks cover both clocks,
             remaining gas, band edges, impact count, chart IDs, masses, radii, semi-major axes,
             eccentricities, water, gas and zone flags. They exclude camera and animation state.</p>
         </details>

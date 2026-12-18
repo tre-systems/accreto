@@ -23,7 +23,7 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 
 **Share Seed** saves the starting conditions and physics version in a link. It opens the share sheet on supported touch devices or copies the link. Manual encounters and comparisons stay in the current tab.
 
-New systems use **V2**. Seed links without a version open with the **V1** browser rules. To see how the [pebble isolation check](https://accreto.tre.systems/physics#versions) affects later encounters, compare the same disk at 5 Myr in [V1](https://accreto.tre.systems/?scenario=solar-analog&seed=20260103&physics=1&age=5) and [V2](https://accreto.tre.systems/?scenario=solar-analog&seed=20260103&physics=2&age=5). Open the controls to see the impact count. Under **Nebula & Star → Physics**, you can switch versions and apply the change to the same seed.
+New systems and all five studies use **V2**. The [original studies and downloads](https://accreto.tre.systems/archive/2026-12-15/census) remain available. Seed links without a version open with the **V1** browser rules. To see how the [pebble isolation check](https://accreto.tre.systems/physics#versions) affects later encounters, compare the same disk at 5 Myr in [V1](https://accreto.tre.systems/?scenario=solar-analog&seed=20260103&physics=1&age=5) and [V2](https://accreto.tre.systems/?scenario=solar-analog&seed=20260103&physics=2&age=5). Open the controls to see the impact count. Under **Nebula & Star → Physics**, you can switch versions and apply the change to the same seed.
 
 ## Explore a system
 

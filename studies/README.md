@@ -8,7 +8,7 @@ Run commands from the repository root with [the development tools](../CONTRIBUTI
 
 After `npm run build`, run `node scripts/check-replays.mjs native` and `node scripts/check-replays.mjs wasm`. CI checks the same [reference cases](../scripts/check-replays.mjs) on macOS, Linux and the release WebAssembly build. The checks compare planet and impact counts plus a fingerprint of both clocks, gas and pebble densities, stellar and live body trajectories, core and envelope masses and impact records. The fingerprint uses exact binary values, including bodies below the chart threshold. It excludes camera motion and GPU dust.
 
-The formation solver uses the pinned Rust `libm` functions for transcendental operations. New simulations use V2. Published study links with a seed and no `physics` parameter open with the V1 isolation rule. The census runner defaults to V1 for these plans. Set `"physics": "2"` on a job to study the current rule. For exact study states, use the [archived solver](#reproducing-the-independent-orbit-tests).
+The formation solver uses the pinned Rust `libm` functions for transcendental operations. The five studies, physics guide and census runner use V2. Replay links specify `physics=2`. Seed links without a version open with V1. For a separate V1 experiment set `"physics": "1"` on each job. The publication reports require V2 inputs.
 
 V1 represents the browser model with the component-sum isolation test. It cannot recreate every historical build or platform-specific native trajectory. V2 checks the amount of solids delivered against the mass still needed for isolation. Exact agreement on the reference cases tests reproducibility. It does not measure physical accuracy or convergence, and different inputs, step settings or manual encounters can change later outcomes.
 
@@ -41,7 +41,7 @@ Reports write to the working directory. Compare additional files with their name
 - Join system and body records on `row` for a single snapshot. Track a planet’s `id` only within the same run, matching phase, profile, level and seed.
 - `age` and `actual` are target and reached system ages in Myr. `years` counts orbital years. `post` and `hits` count orbital years and impacts since the gas fraction fell to 0.003. A blank `post` means gas remains above the cutoff.
 - Count rows with positive `hz_size`, `hz_full`, `earth`, `dry` or `separated` to count hosts. Summing a column counts planets. Projected host probabilities (`hot`, `jupiter`) differ from projected planet counts per star (`cls2`, `cls8`).
-- `replay` opens the initial conditions and pauses at the first step reaching the target age. [Example at 5.55 Myr](https://accreto.tre.systems/?scenario=discovery&seed=183000031&age=5.55&view=analysis). Use `model` for the profile, `d` and `mig` for disk and migration overrides, and `fine=1` for shorter post-gas steps. **Share Seed** omits the pause.
+- `replay` opens the initial conditions and pauses at the first step reaching the target age. [Example at 5.55 Myr](https://accreto.tre.systems/?scenario=discovery&seed=183000031&age=5.55&view=analysis&physics=2). Use `model` for the profile, `d` and `mig` for disk and migration overrides, and `fine=1` for shorter post-gas steps. **Share Seed** omits the pause.
 
 ### Check a replay in Firefox
 
@@ -112,35 +112,35 @@ uv run scripts/balance-mergers.py target/balance-followup.json
 
 The [stability study](https://accreto.tre.systems/stability) transfers browser states to REBOUND 4.6.0. Use `--verify` to replay each gas cutoff and check the short browser controls. The integrations read frozen states from `static/data` unless you supply a state file as the second argument. Compare outcomes and conservation errors across solvers. Numerical precision can shift encounter times.
 
-Exact verification requires the solver packaged with the study data. V1 preserves the isolation rule, but other numerical differences can move the gas cutoff and change the exported orbits. With full Git history available, build that solver in a separate directory and pass its package to the verifier. The commands leave the app build untouched.
+The [original edition](https://accreto.tre.systems/archive/2026-12-15/stability) has its own [frozen data](../static/archive/2026-12-15/data). For exact original orbits, use those Cartesian states. To regenerate them, run the [original verification instructions](https://github.com/tre-systems/accreto/blob/d41d6422083ba00282c027ca8dcd0a7b0e229f32/studies/README.md#reproducing-the-independent-orbit-tests) with the scripts and data from that source tree. The following commands use the current V2 solver.
 
 ```bash
-study=$(git log -1 --format=%H --diff-filter=A -- static/data/stability-states.json)
-source_dir=$(mktemp -d)
-git archive "$study" -- Cargo.toml Cargo.lock src package.json README.md LICENSE | tar -xf - -C "$source_dir"
-(cd "$source_dir" && npm run build:wasm)
+npm run build:wasm
 mkdir -p target
-node scripts/stability.mjs "$source_dir/pkg" --verify
-node scripts/stability.mjs "$source_dir/pkg" > target/stability.ndjson
+node scripts/stability.mjs --verify
+node scripts/stability.mjs > target/stability.ndjson
 uv run scripts/stability.py export target/stability.ndjson
 cmp stability-states.json static/data/stability-states.json
 uv run scripts/stability.py controls
 uv run scripts/stability.py long
 uv run scripts/stability.py adaptive
+uv run scripts/stability.py tolerances
 ```
+
+The tolerance test repeats three Standard cutoffs and all four matched cutoffs at IAS15 tolerances from 10⁻⁹ to 10⁻¹². Every run starts from the frozen state and stops at its first event or 10,000 years.
 
 The four-model experiment follows one seed from the population study. It integrates bodies of at least 0.12 Earth masses for up to 10,000 years from gas cutoff. Run `uv run scripts/stability.py matched` to use the frozen states directly.
 
 ```bash
-node scripts/stability.mjs "$source_dir/pkg" --matched > target/matched.ndjson
+node scripts/stability.mjs --matched > target/matched.ndjson
 uv run scripts/stability.py matched target/matched.ndjson
 cmp stability-matched.json static/data/stability-matched.json
-node scripts/stability.mjs "$source_dir/pkg" --matched --verify
+node scripts/stability.mjs --matched --verify
 ```
 
 ## Native benchmarks
 
-The [population audit](https://accreto.tre.systems/physics#audit) includes stars without giants. The [convergence tests](https://accreto.tre.systems/physics#convergence) compare matched seeds. Use `--control` to reproduce the reference dynamics where indicated.
+The [population audit](https://accreto.tre.systems/physics#audit) includes stars without giants. The [convergence tests](https://accreto.tre.systems/physics#convergence) compare matched seeds. Commands with `--control` reproduce the reference dynamics in the guide. Omit that option to use the simulator settings.
 
 ```bash
 cargo run --release --example population_benchmark -- --probe
@@ -149,23 +149,24 @@ cargo run --release --example population_benchmark -- --audit
 # Use the reference disk distribution and dynamics for the physics guide's audit
 cargo run --release --example population_benchmark -- --audit --control
 # Export one CSV row per Discovery draw with projected counts per 100 stars
-cargo run --release --example population_benchmark -- --audit --per-star > discovery.csv
+cargo run --release --example population_benchmark -- --audit --control --per-star > population-audit.csv
+cmp population-audit.csv static/data/population-audit.csv
 
 # Run 42 preset and 60 population simulations plus speed and deep-time checks
-cargo run --release --example population_benchmark
+cargo run --release --example population_benchmark -- --control
 
 # Repeat the same systems with lighter disks and compare three timestep resolutions
-cargo run --release --example population_benchmark -- --sensitivity
-cargo run --release --example convergence
+cargo run --release --example population_benchmark -- --sensitivity --control
+cargo run --release --example convergence -- --control
 # Compare disk and orbit refinement separately on matched seeds
-cargo run --release --example convergence -- --ensemble
+cargo run --release --example convergence -- --ensemble --control
 # Compare default and quarter steps for 24 additional compact systems
-cargo run --release --example convergence -- --compact
+cargo run --release --example convergence -- --compact --control
 # Test sensitivity to the stellar mass mix of the California Legacy Survey
-cargo run --release --example population_benchmark -- --host-mix
+cargo run --release --example population_benchmark -- --host-mix --control
 
 # Fit five disk multipliers on 120 seeds and test the best on 180 independent seeds
-cargo run --release --example population_benchmark -- --calibrate
+cargo run --release --example population_benchmark -- --calibrate --control
 ```
 
 ## Reproducing the migration experiments

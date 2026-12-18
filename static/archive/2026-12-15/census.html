@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <title>Archive · Can Accreto make a Solar System? · Planet census</title>
+    <meta name="description" content="A reproducible test of Accreto against the Solar System, the NASA Exoplanet Archive and exoplanet occurrence surveys. Explore the simulated planets and replay individual disks." />
+    <link rel="canonical" href="https://accreto.tre.systems/census" />
+    <meta name="theme-color" content="#05070d" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/article.css" />
+    <style>
+      .toc { max-width:52rem }
+      .results { display:grid; grid-template-columns:repeat(3,1fr); gap:1rem; margin:2rem 0 }
+      .results div { border-top:1px solid var(--border); padding-top:.75rem }
+      .results strong { display:block; font-size:clamp(1.6rem,5vw,2.5rem); color:var(--cyan); font-variant-numeric:tabular-nums }
+      .results span { display:block; line-height:1.45 }
+      #systems td:nth-child(2) { white-space:normal; min-width:14em }
+      .audit-table .choice { background:rgba(110,231,183,.06); color:var(--green) }
+      @media (max-width:540px) {
+        .results { gap:.65rem }
+        .results span { font-size:.8rem }
+      }
+    </style>
+  </head>
+  <body class="study">
+    <nav class="top">
+      <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
+      <span class="spacer"></span>
+      <a href="/archive/2026-12-15/physics">Physics</a>
+      <a href="/archive/2026-12-15/data/census.csv" download>Results ↓</a>
+    </nav>
+    <header class="hero">
+      <p class="eyebrow">Planet census · 15 December 2026</p>
+      <div class="edition"><strong>Original edition</strong> <a href="/census">Read V2 →</a></div>
+      <p class="archive-note">These figures and downloads preserve the original results. Replays open the current simulator with V1 rules and may differ. <a href="https://github.com/tre-systems/accreto/tree/d588a31d286714444c3773a56fbd4d48dab56c66">Archived solver ↗</a></p>
+      <h1>Can Accreto make a Solar System?</h1>
+      <p class="lede">Only one of 504 Discovery systems meets our broad Solar System test. How often do individual planets resemble Earth?</p>
+      <nav class="toc" aria-label="Study sections">
+        <a href="#earth">Earth-like planets</a><a href="#solar">Solar analogues</a>
+        <a href="#systems">Known systems</a><a href="#rates">Survey rates</a>
+        <a href="#trials">Experiments</a><a href="#data">Data &amp; methods</a>
+      </nav>
+    </header>
+    <main>
+      <section>
+        <h2>What 504 systems contain at 5.55 Myr</h2>
+        <p class="fine"><a href="/archive/2026-12-15/growth">Explore compact systems and follow distant giants to 55.5 Myr ↗</a></p>
+        <div class="results">
+          <div><strong>54.8%</strong><span>have an Earth-sized body in the habitable zone</span></div>
+          <div><strong>24.4%</strong><span>meet our stricter Earth-like test</span></div>
+          <div><strong>0.2%</strong><span>meet our Solar System pattern</span></div>
+        </div>
+        <p>The one match orbits a star within 10% of the Sun’s mass, one of 168 in
+          this sample. No system matches all eight planets. Giants at a few AU agree
+          best with surveys. Wider giants and compact groups of small planets are scarce.</p>
+        <div class="note warn">
+          <span class="tag">These systems are young</span>
+          <p>At 5.55 million years (Myr) of model age, only 78–135 orbital years
+          have elapsed. Just 51 disks have crossed the 0.3% gas cutoff for migration.
+          In <a href="#time">54 systems followed to 22.2 Myr</a>, the number of stars
+          with Earth-like candidates falls from 13 to six.</p>
+        </div>
+      </section>
+      <section id="earth">
+        <h2>How often does an Earth-like planet form?</h2>
+        <p>Start with size, which a transit can reveal, then add the model’s
+          orbital and composition tests. Each star counts once per row.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Selection at 5.55 Myr</th><th>Systems</th><th>Share</th><th>95% interval</th></tr></thead>
+            <tbody>
+              <tr><td>0.5–1.5 Earth radii, axis in zone</td><td>276/504</td><td>54.8%</td><td>50.4–59.1%</td></tr>
+              <tr><td>Solid world, whole orbit in zone</td><td>258/504</td><td>51.2%</td><td>46.8–55.5%</td></tr>
+              <tr><td>Earth-like mass, radius and composition</td><td>123/504</td><td>24.4%</td><td>20.9–28.3%</td></tr>
+              <tr><td>Tighter gas and water limits</td><td>117/504</td><td>23.2%</td><td>19.7–27.1%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The third row counts 175 <strong>Earth-like candidates</strong> around 123 stars.
+          Each candidate stays inside the zone throughout its orbit and has 0.8–1.25 Earth radii,
+          0.5–2 Earth masses, less than 1% gas and less than 10% water by mass. The last
+          row tightens those fractions to 0.1% and 1%. These choices test sensitivity to our
+          definition. Even a planet that passes every test could be dry or have an inhospitable atmosphere.</p>
+        <p>Some of these orbits are crowded. Starting again from the third row, we
+          exclude candidates whose range of distances from the star overlaps that of
+          another counted planet. This leaves <strong>90/504 systems (17.9%)</strong>
+          with at least one candidate. Overlapping ranges do not guarantee an encounter,
+          and separate ranges do not prove stability.</p>
+        <p>On the third test, 93/336 FGK systems (27.7%) and
+          30/168 M-dwarf systems (17.9%) qualify. Limiting the sample to
+          stars within 10% of the Sun’s mass gives 45/168 (26.8%).
+          The fixed Solar System preset gives 2/120. A favourable stellar mass alone
+          does little to guarantee an Earth analogue.</p>
+        <p><a href="/?scenario=discovery&amp;seed=183000021&amp;age=11.1&amp;view=analysis">Replay two candidates at 11.1 Myr ↗</a>. Body 134 has
+          0.86 Earth masses and orbits at 0.99 AU. Its neighbour, body 133, is smaller and
+          takes a more eccentric path. Both qualify, and together they count as one host.</p>
+        <details>
+          <summary>How the habitable zone works</summary>
+          <p>We use Accreto’s <a href="https://arxiv.org/abs/1404.5292">Kopparapu et al. (2014)</a>
+            main-sequence band for a one-Earth-mass planet, from the runaway to the maximum
+            greenhouse limit. For the Sun that spans about 0.95–1.68 AU. One astronomical unit
+            (AU) is roughly Earth’s distance from the Sun. Young stars can be brighter.</p>
+          <p>The first row checks the semi-major axis alone. The second also requires the
+            simulator’s solid-world flag and both orbital extremes inside the band.
+            The chart includes bound bodies down to 0.015 Earth masses. The solid-world flag
+            requires at least 0.12 Earth masses and a terrestrial, super-Earth or ocean-world classification.
+            This is a static orbital test. It cannot measure surface pressure, long-term climate or life.</p>
+        </details>
+      </section>
+      <section id="solar">
+        <h2>How close do we get to home?</h2>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>At 5.55 Myr</th><th>Discovery</th><th>Sun-mass subset</th><th>Solar preset</th></tr></thead>
+            <tbody>
+              <tr><td>Mixed inner and outer planets</td><td>37/504</td><td>19/168</td><td>109/120</td></tr>
+              <tr><td>Broad Solar pattern</td><td>1/504</td><td>1/168</td><td>7/120</td></tr>
+              <tr><td>Pattern with no large inner planets</td><td>0/504</td><td>0/168</td><td>0/120</td></tr>
+              <tr><td>Pattern with an Earth-like planet</td><td>0/504</td><td>0/168</td><td>0/120</td></tr>
+              <tr><td>Eight ordered counterparts</td><td>0/504</td><td>0/168</td><td>0/120</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Each column uses its own denominator. The middle column is the 0.90–1.10 solar-mass
+          subset of Discovery. In the last column we vary only the starting seed of the Solar System preset.
+          Its broad match rate is 5.8% (95% interval 2.9–11.6%).
+          An extra check excludes any counted inner planet larger than two Earth radii.
+          The Earth-like check is a separate restriction on the same broad pattern.</p>
+        <p>In the <strong>mixed</strong> group, at least one small inner planet orbits alongside a
+          body of at least 30 Earth masses at 2–12 AU. A <strong>Solar pattern</strong> requires a
+          0.90–1.10 solar-mass star, two or more small inner planets, no planet above five
+          Earth masses inside 2 AU, and a 0.3–3 Jupiter-mass planet at 3–7 AU with eccentricity below 0.2.
+          Small inner planets have 0.12–2.5 Earth masses, under 1% gas and orbits at 0.3–2 AU.</p>
+        <p>For an <strong>eight-planet match</strong>, we independently search around the same
+          stellar mass range for all eight planets in order. Each needs a distinct counterpart
+          within 25% of its orbital distance, between half and twice its mass, with eccentricity
+          below 0.25. Additional bodies are allowed. Mercury and Mars fall below the normal planet
+          count, so this search includes smaller chart bodies too. The real Solar System passes
+          this test. Zero matches among 168 eligible Discovery stars gives a 95% Wilson interval
+          of 0–2.2%. The surveys below cannot yet tell us the frequency of all eight planets together.</p>
+        <figure class="diagram">
+          <div class="figure-scroll">
+            <svg viewBox="0 0 670 202" style="min-width:550px" role="img" aria-labelledby="orbit-title orbit-desc">
+              <title id="orbit-title">A Solar pattern can still look very different from home</title>
+              <desc id="orbit-desc">The Solar System has four small inner planets. Seed 183000031 contains many more, including large planets close to its star. A giant moves across the 2 AU boundary between observations.</desc>
+              <g fill="#aebcde" font-size="12">
+                <path d="M130.0 24v133" stroke="#27314b" stroke-dasharray="2 4"/><text x="130.0" y="178" text-anchor="middle">0.2</text>
+                <path d="M217.3 24v133" stroke="#27314b" stroke-dasharray="2 4"/><text x="217.3" y="178" text-anchor="middle">0.5</text>
+                <path d="M283.4 24v133" stroke="#27314b" stroke-dasharray="2 4"/><text x="283.4" y="178" text-anchor="middle">1</text>
+                <path d="M349.5 24v133" stroke="#ffc97a" stroke-dasharray="2 4"/><text x="349.5" y="178" text-anchor="middle">2</text>
+                <path d="M436.8 24v133" stroke="#27314b" stroke-dasharray="2 4"/><text x="436.8" y="178" text-anchor="middle">5</text>
+                <path d="M502.9 24v133" stroke="#27314b" stroke-dasharray="2 4"/><text x="502.9" y="178" text-anchor="middle">10</text>
+                <path d="M568.9 24v133" stroke="#27314b" stroke-dasharray="2 4"/><text x="568.9" y="178" text-anchor="middle">20</text>
+                <path d="M635.0 24v133" stroke="#27314b" stroke-dasharray="2 4"/><text x="635.0" y="178" text-anchor="middle">40</text>
+                <text x="382" y="198" text-anchor="middle">Semi-major axis · AU · log scale</text>
+                <text x="2" y="44" font-size="14" fill="#edf1ff">Solar System</text><path d="M130 40h505" stroke="#35405d"/>
+                <circle cx="192.94" cy="40" r="2.88" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 0.06 Earth masses at 0.387 AU</title></circle>
+                <circle cx="252.53" cy="40" r="3.43" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 0.81 Earth masses at 0.723 AU</title></circle>
+                <circle cx="283.40" cy="40" r="3.50" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 1.00 Earth masses at 1.000 AU</title></circle>
+                <circle cx="323.54" cy="40" r="2.98" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 0.11 Earth masses at 1.524 AU</title></circle>
+                <circle cx="440.59" cy="40" r="9.19" fill="#ffc97a" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 317.83 Earth masses at 5.203 AU</title></circle>
+                <circle cx="498.35" cy="40" r="7.00" fill="#ffc97a" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 95.16 Earth masses at 9.537 AU</title></circle>
+                <circle cx="564.99" cy="40" r="4.92" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 14.54 Earth masses at 19.189 AU</title></circle>
+                <circle cx="607.80" cy="40" r="5.05" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 17.15 Earth masses at 30.070 AU</title></circle>
+                <text x="2" y="95" font-size="14" fill="#edf1ff">5.55 Myr</text><path d="M130 91h505" stroke="#35405d"/>
+                <circle cx="159.97" cy="91" r="3.17" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 0.30 Earth masses at 0.274 AU</title></circle>
+                <circle cx="188.37" cy="91" r="3.42" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 0.77 Earth masses at 0.369 AU</title></circle>
+                <circle cx="204.89" cy="91" r="3.62" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 1.41 Earth masses at 0.439 AU</title></circle>
+                <circle cx="223.53" cy="91" r="3.98" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 3.29 Earth masses at 0.534 AU</title></circle>
+                <circle cx="239.65" cy="91" r="4.06" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 3.82 Earth masses at 0.632 AU</title></circle>
+                <circle cx="252.00" cy="91" r="4.10" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 4.15 Earth masses at 0.719 AU</title></circle>
+                <circle cx="272.54" cy="91" r="4.09" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 4.05 Earth masses at 0.892 AU</title></circle>
+                <circle cx="297.31" cy="91" r="4.01" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 3.49 Earth masses at 1.157 AU</title></circle>
+                <circle cx="321.03" cy="91" r="4.07" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 3.90 Earth masses at 1.484 AU</title></circle>
+                <circle cx="350.28" cy="91" r="6.64" fill="#ffc97a" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 73.91 Earth masses at 2.017 AU</title></circle>
+                <circle cx="353.23" cy="91" r="4.90" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 14.28 Earth masses at 2.080 AU</title></circle>
+                <circle cx="426.72" cy="91" r="7.11" fill="#ffc97a" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 102.55 Earth masses at 4.498 AU</title></circle>
+                <circle cx="491.91" cy="91" r="5.17" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 19.61 Earth masses at 8.914 AU</title></circle>
+                <circle cx="543.56" cy="91" r="4.47" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 7.75 Earth masses at 15.325 AU</title></circle>
+                <circle cx="574.65" cy="91" r="3.88" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 2.64 Earth masses at 21.237 AU</title></circle>
+                <text x="2" y="146" font-size="14" fill="#edf1ff">11.1 Myr</text><path d="M130 142h505" stroke="#35405d"/>
+                <circle cx="159.90" cy="142" r="3.17" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 0.30 Earth masses at 0.274 AU</title></circle>
+                <circle cx="188.14" cy="142" r="3.42" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 0.77 Earth masses at 0.368 AU</title></circle>
+                <circle cx="204.64" cy="142" r="3.62" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 1.41 Earth masses at 0.438 AU</title></circle>
+                <circle cx="222.89" cy="142" r="3.99" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 3.34 Earth masses at 0.530 AU</title></circle>
+                <circle cx="241.50" cy="142" r="4.11" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 4.25 Earth masses at 0.644 AU</title></circle>
+                <circle cx="246.54" cy="142" r="4.07" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 3.90 Earth masses at 0.679 AU</title></circle>
+                <circle cx="270.22" cy="142" r="4.10" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 4.16 Earth masses at 0.871 AU</title></circle>
+                <circle cx="296.30" cy="142" r="4.03" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 3.66 Earth masses at 1.145 AU</title></circle>
+                <circle cx="320.48" cy="142" r="4.16" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 4.69 Earth masses at 1.476 AU</title></circle>
+                <circle cx="345.56" cy="142" r="4.92" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 14.65 Earth masses at 1.920 AU</title></circle>
+                <circle cx="347.95" cy="142" r="6.64" fill="#ffc97a" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 74.32 Earth masses at 1.968 AU</title></circle>
+                <circle cx="425.35" cy="142" r="7.11" fill="#ffc97a" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 102.91 Earth masses at 4.434 AU</title></circle>
+                <circle cx="491.39" cy="142" r="5.17" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 19.64 Earth masses at 8.865 AU</title></circle>
+                <circle cx="543.84" cy="142" r="4.47" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 7.76 Earth masses at 15.371 AU</title></circle>
+                <circle cx="574.56" cy="142" r="3.88" fill="#79d6ff" stroke="#090f1d"><meta name="robots" content="noindex" />
+    <title>Archive · 2.65 Earth masses at 21.217 AU</title></circle>
+              </g>
+            </svg>
+          </div>
+          <figcaption><strong>One disk, two verdicts.</strong> Compare seed 183000031 at
+            <a href="/?scenario=discovery&amp;seed=183000031&amp;age=5.55&amp;view=analysis">5.55 Myr ↗</a> and <a href="/?scenario=discovery&amp;seed=183000031&amp;age=11.1&amp;view=analysis">11.1 Myr ↗</a>.
+            The 74-Earth-mass planet moves from 2.02 to 1.97 AU, across the dotted gold line.
+            That small change disqualifies the system even though the distant giant remains.
+            Gold dots mark at least 30 Earth masses. Dot size increases with mass.
+            Simulation rows show counted planets, the top row shows all eight real planets.</figcaption>
+        </figure>
+        <p class="fine">The reference uses JPL’s <a href="https://ssd.jpl.nasa.gov/planets/phys_par.html">planet masses</a>
+          and <a href="https://ssd.jpl.nasa.gov/planets/approx_pos.html">J2000 orbital elements, Table 1</a>.
+          The Earth–Moon barycentre supplies Earth’s orbit.
+          <a href="/archive/2026-12-15/data/solar-reference.csv" download>Solar System data ↓</a></p>
+        <h3>Can we make the preset more like home?</h3>
+        <p>Across 120 preset seeds, seven qualify at the early snapshot.
+          In the first 18, three qualify early and none qualify at 11.1 Myr.
+          We test five alternatives on the same first 12 seeds, reducing migration first,
+          then also reducing disk mass. The table counts broad matches out of 12.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Disk mass in solar nebula units</th><th>Migration</th><th>5.55 Myr</th><th>11.1 Myr</th></tr></thead>
+            <tbody>
+              <tr><td>1.25 · preset</td><td>0.55×</td><td>2</td><td>0</td></tr>
+              <tr><td>1.25</td><td>0.20×</td><td>11</td><td>1</td></tr>
+              <tr><td>1.00</td><td>0.20×</td><td>10</td><td>1</td></tr>
+              <tr><td>0.90</td><td>0.10×</td><td>5</td><td>2</td></tr>
+              <tr><td>0.75</td><td>0.10×</td><td>3</td><td>0</td></tr>
+              <tr><td>0.60</td><td>0.10×</td><td>0</td><td>0</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Slower migration makes the early resemblance much more frequent.
+          Most of those matches disappear by the later check. At 11.1 Myr, 10 of the 12
+          preset systems have a planet above 0.1 Jupiter masses on an orbit shorter than
+          ten days, compared with zero in each alternative. None of the five alternatives
+          produces a strict Earth-like candidate at either age in this small trial.</p>
+        <h3>Does the best late result repeat?</h3>
+        <p>We take the 0.90 disk with 0.10× migration and run it alongside the preset on
+          12 fresh seeds. At 16.65 Myr all 24 disks are below the gas torque cutoff.
+          The alternative keeps a small inner planet and a distant giant in all 12 systems,
+          compared with five on the preset. It produces zero hot Jupiters versus nine hosts
+          on the preset. The counts here use true masses.</p>
+        <p>Four alternative disks match the broad Solar pattern early. All four lose it.
+          A different seed meets the test at 11.1 and 16.65 Myr. Compare
+          <a href="/?scenario=solar-analog&amp;seed=187000007&amp;age=16.65&amp;view=analysis">the preset ↗</a>
+          with <a href="/?scenario=solar-analog&amp;seed=187000007&amp;age=16.65&amp;d=0.9&amp;mig=0.1&amp;view=analysis">the lighter disk ↗</a>.
+          The latter keeps giants near 2.54 and 4.98 AU, but several inner planets exceed
+          six Earth radii. Neither setting gives an Earth-like candidate on these seeds.
+          These 12 pairs show a change in migration outcomes, with little evidence of a
+          better overall Solar match. We keep the alternative as an experiment.</p>
+      </section>
+      <section id="systems">
+        <h2>Which familiar systems appear?</h2>
+        <p>The <a href="https://exoplanetarchive.ipac.caltech.edu/docs/API_PS_columns.html">NASA Exoplanet Archive</a>
+          query returns 6,477 planets. Removing 58 flagged as controversial leaves 6,419 planets
+          under 4,841 host names. Of those hosts, 1,056 have multiple entries. Transits account for
+          4,793 of the detections and favour large planets on short orbits. These examples let
+          us ask whether a pattern appears at all. The archive has no denominator of surveyed stars.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Example</th><th>Feature tested in the model</th><th>Hosts</th></tr></thead>
+            <tbody>
+              <tr><td>51 Peg b</td><td>Mass above 0.1 Jupiter, period under 10 days · FGK</td><td>1/336</td></tr>
+              <tr><td>HD 154345 b</td><td>0.3–13 Jupiters, 3–7 AU, eccentricity below 0.3 · FGK</td><td>23/336</td></tr>
+              <tr><td>Kepler-11</td><td>At least five planets of 1–4.5 Earth radii inside 50 days · FGK</td><td>0/336</td></tr>
+              <tr><td>Kepler-138</td><td>At least three of 0.6–1.6 Earth radii inside 25 days · M</td><td>0/168</td></tr>
+              <tr><td>GJ 876</td><td>At least two planets of 0.3 Jupiter masses or more inside 100 days · M</td><td>0/168</td></tr>
+              <tr><td>TRAPPIST-1</td><td>At least seven of 0.7–1.3 Earth radii inside 20 days · M</td><td>0/168</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p><a href="/?scenario=discovery&amp;seed=183000345&amp;age=5.55&amp;view=analysis">Replay the hot Jupiter ↗</a>.
+          This 178-Earth-mass planet orbits at 0.088 AU. The comparison isolates one feature of
+          each named system. It allows extra planets and
+          ignores viewing geometry. Matching two giants alone would tell us nothing about
+          the resonances of GJ 876. TRAPPIST-1’s star, at about 0.09 solar masses,
+          lies below the Discovery range, so we cannot test its true host here.</p>
+        <p class="fine"><a href="/archive/2026-12-15/data/exoplanet-reference.csv" download>Six reference systems ↓</a>
+          · Blank fields are unknown. A nonzero limit flag marks a bound. We use only unflagged
+          values for the features compared here.</p>
+      </section>
+      <section id="rates">
+        <h2>Do the frequencies agree?</h2>
+        <p>Surveys estimate how many planets go undetected. We compare those estimates with
+          the closest measurable quantities in Accreto. A host fraction counts a star once.
+          A rate per star includes all its qualifying planets and can exceed one.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Measurement</th><th>Accreto ± 1 SE</th><th>Published estimate</th></tr></thead>
+            <tbody>
+              <tr><td>Hot-Jupiter hosts · 336 FGK</td><td>0.29 ± 0.29%</td><td>1.20 ± 0.38%</td></tr>
+              <tr><td>Jupiter analogue hosts · 336 FGK</td><td>5.46 ± 1.13%</td><td>6.2% (+2.8, −1.6)</td></tr>
+              <tr><td>Giants per 100 stars · 2–8 AU</td><td>17.4 ± 2.9</td><td>14.1 (+2.0, −1.8)</td></tr>
+              <tr><td>Giants per 100 stars · 8–32 AU</td><td>1.0 ± 0.5</td><td>8.9 (+3.0, −2.4)</td></tr>
+              <tr><td>Kepler-like hosts · 318 stars</td><td>66.98 ± 2.64%</td><td>30 ± 3%</td></tr>
+              <tr><td>Small planets per M dwarf · 168 stars</td><td>0.88 ± 0.09</td><td>2.5 ± 0.2</td></tr>
+              <tr><td>Earth-sized bodies in zone per star · 297 stars</td><td>0.85 ± 0.06</td><td>0.37 or 0.60</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Accreto produces too many stars with at least one Kepler-like planet inside 400 days,
+          but struggles to pack several small planets into much shorter orbits. Across all 336
+          FGK stars, just seven have two chart bodies inside 50 days and none has three.
+          Of the 165 bodies in that window, 162 are smaller than Earth and three exceed
+          4.5 Earth radii. No body meets the Kepler-11 size and period cuts together.</p>
+        <p>One possible bottleneck is where growth starts. Around a one-solar-mass star,
+          the ten inner silicate seeds start at least 0.24 AU out. A 50-day orbit is only
+          about 0.27 AU. Varying those starting distances independently of migration would
+          test whether the initial layout limits compact systems. Young gas envelopes can
+          also push a planet above a survey’s radius cut.</p>
+        <details>
+          <summary>Which stars and planets enter each comparison?</summary>
+          <ul>
+            <li><a href="https://arxiv.org/abs/1205.2273">Wright et al.</a> count FGK hosts with
+              a planet over 0.1 Jupiter masses in projected mass and a period under 10 days.</li>
+            <li><a href="https://arxiv.org/abs/1601.05465">Wittenmyer et al.</a> look for Jupiter
+              analogues. We use FGK hosts, 0.3–13 projected Jupiter masses, 3–7 AU and eccentricity below 0.3.</li>
+            <li><a href="https://arxiv.org/abs/2105.11584">Fulton et al.</a> measure giants in two
+              orbital bands. We use 30–6,000 projected Earth masses. In the
+              <a href="https://doi.org/10.26093/cds/vizier/bb-7z-8">Rosenthal et al. stellar catalogue</a>
+              121 of 719 stars weigh under 0.6 solar masses. We weight our M dwarfs by 121/719
+              and the FGK group by 598/719. Even then 91 survey stars fall outside our two mass ranges.</li>
+            <li><a href="https://arxiv.org/abs/1802.09526">Zhu et al.</a> infer the share of stars
+              with Kepler-like planets from transits and timing variations. We approximate their
+              radius threshold with 1–20 Earth radii, periods under 400 days and stars at 4,700–6,500 K.</li>
+            <li><a href="https://arxiv.org/abs/1501.01623">Dressing &amp; Charbonneau</a> estimate
+              planets per M dwarf at 1–4 Earth radii and periods under 200 days. Discovery includes
+              cooler stars than much of the Kepler sample.</li>
+            <li><a href="https://arxiv.org/abs/2010.14812">Bryson et al.</a> estimate planets per
+              star at 0.5–1.5 Earth radii and 4,800–6,300 K. Their two central estimates depend on
+              how they extrapolate detection completeness. The 68% credible intervals span 0.16–0.85
+              and 0.24–1.50 respectively. Long-period Earth-sized planets remain hard to detect.</li>
+          </ul>
+          <p>Stellar temperature cuts use the model’s main-sequence estimate. For radial
+            velocities, a randomly oriented disk has a uniform cosine of inclination.
+            For a mass <var>m</var> above a threshold <var>t</var>, the probability of passing
+            the projected cut is √(1 − (t/m)²). We subtract the upper tail for a mass band.
+            Host fractions use the union of allowed inclinations, assuming coplanarity.
+            Planet counts sum the probabilities. We include stars with no detections.</p>
+          <p>These comparisons cannot fully account for age, metallicity, stellar selection,
+            measurement error or the chance a survey recovers a particular system.
+            Young envelopes can also change radius as planets cool. We do not combine the
+            surveys into a single goodness-of-fit score.</p>
+        </details>
+      </section>
+      <section id="trials">
+        <h2>What changes when we tune the disks?</h2>
+        <p>The pilot holds the same 48 FGK stars, metallicities, lifetimes, viscosities and
+          random seeds fixed. The first three rows isolate migration. A weaker torque keeps
+          more giants away from the star, creating an excess farther out. The next three
+          test whether a smaller supply of material offsets that effect.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Disk factor</th><th>Migration</th><th>Hot hosts per 100</th><th>Giants 2–8 AU</th><th>Giants 8–32 AU</th></tr></thead>
+            <tbody>
+              <tr><td>0.85</td><td>1×</td><td>17.3</td><td>34.4</td><td>14.3</td></tr>
+              <tr><td>0.85</td><td>0.5×</td><td>0</td><td>46.2</td><td>16.4</td></tr>
+              <tr><td>0.85</td><td>0.25×</td><td>0</td><td>68.9</td><td>18.4</td></tr>
+              <tr><td>0.60</td><td>1×</td><td>13.6</td><td>12.0</td><td>6.1</td></tr>
+              <tr><td>0.60</td><td>0.5×</td><td>0</td><td>27.5</td><td>6.1</td></tr>
+              <tr class="choice"><td>0.45</td><td>0.5×</td><td>0</td><td>17.9</td><td>5.4</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fine">Projected giants per 100 pilot stars in the last two columns.
+          Seeing zero hot hosts in 48 trials is compatible with a rare population.
+          The pilot is too small to distinguish a 1% rate reliably.</p>
+        <p>We select the last row for its smaller hot-Jupiter excess and lower 2–8 AU count
+          among the half-strength trials. This is an exploratory choice. The pilot contains
+          no M dwarfs, so their settings stay fixed. The test below pairs 120 fresh FGK stars
+          with the reference settings. Each pair shares its starting seed.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Per 100 FGK stars</th><th>Reference</th><th>Test</th><th>Paired change ± 1 SE</th></tr></thead>
+            <tbody>
+              <tr><td>Hot-Jupiter hosts</td><td>17.35</td><td>0.00</td><td>−17.35 ± 3.32</td></tr>
+              <tr><td>Jupiter analogue hosts</td><td>8.02</td><td>5.61</td><td>−2.41 ± 1.99</td></tr>
+              <tr><td>Giants 2–8 AU</td><td>31.91</td><td>13.22</td><td>−18.69 ± 4.33</td></tr>
+              <tr><td>Giants 8–32 AU</td><td>14.06</td><td>0.00</td><td>−14.06 ± 4.59</td></tr>
+              <tr><td>Earth-like hosts</td><td>15.00</td><td>29.17</td><td>+14.17 ± 4.47</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Discovery uses the test settings for FGK stars. We keep the improvement in
+          the inner giant population and flag the loss of wide giants as a cost.
+          The matched comparison covers only part of the full Discovery sample.
+          Its errors use the change within each pair. The Earth-like fraction is an outcome,
+          never a tuning target. The disk floor matters too. 85 of
+          336 FGK disks land at the minimum mass.</p>
+        <h3 id="time">How much changes with time?</h3>
+        <p>We follow the first 54 Discovery stars at three ages. Every column counts the
+          same stars, including those without a candidate at the first check.</p>
+        <div class="table-wrap">
+          <table class="audit-table">
+            <thead><tr><th>Systems out of 54</th><th>5.55 Myr</th><th>11.1 Myr</th><th>22.2 Myr</th></tr></thead>
+            <tbody>
+              <tr><td>Past gas torque cutoff</td><td>8</td><td>32</td><td>50</td></tr>
+              <tr><td>Earth-sized in zone by axis</td><td>30</td><td>27</td><td>26</td></tr>
+              <tr class="choice"><td>Earth-like candidate</td><td>13</td><td>7</td><td>6</td></tr>
+              <tr><td>Candidate with no radial overlap</td><td>9</td><td>2</td><td>3</td></tr>
+              <tr><td>Broad Solar pattern</td><td>1</td><td>0</td><td>0</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>At 22.2 Myr, <strong>six hosts (11.1%, 95% interval 5.2–22.2%)</strong> have
+          eight candidates between them. Five hosts qualify at all three ages. These systems
+          have experienced only 312–1,067 orbital years. The 24 matched FGK pairs stop at
+          11.1 Myr. Both settings yield four Earth-like hosts at that age. The early
+          difference does not persist in this subset.</p>
+        <p><a href="/?scenario=discovery&amp;seed=183000016&amp;age=22.2&amp;view=analysis">Replay a separated candidate ↗</a>.
+          Body 134 has 0.64 Earth masses and an almost circular orbit at 1.43 AU.
+          In another disk <a href="/?scenario=discovery&amp;seed=183000021&amp;age=22.2&amp;view=analysis">two Earth-like candidates ↗</a>
+          still qualify but orbit just 0.02 AU apart in semi-major axis.
+          The <a href="/?scenario=discovery&amp;seed=183000031&amp;age=22.2&amp;view=analysis">early Solar pattern ↗</a> still has a giant inside 2 AU.
+          A <a href="/?scenario=solar-analog&amp;seed=186000000&amp;age=22.2&amp;view=analysis">separate preset example ↗</a>
+          retains four gas giants. This single preset run is outside the Discovery sample.</p>
+      </section>
+      <section id="data">
+        <h2>Data &amp; methods</h2>
+        <p><a href="/archive/2026-12-15/data/census.csv" download>System measurements ↓</a> ·
+          <a href="/archive/2026-12-15/data/census-bodies.csv" download>Individual bodies ↓</a> ·
+          <a href="https://github.com/tre-systems/accreto/blob/d41d6422083ba00282c027ca8dcd0a7b0e229f32/studies/README.md#reproducing-the-planet-census">Reproduce the study</a></p>
+        <p>1,116 headless runs use 684 distinct seed numbers. The two tables contain
+          1,375 snapshots and 17,078 body measurements. Repeated settings
+          and later snapshots do not add independent systems. The main sample includes
+          every one of 504 fresh Discovery seeds. Each star remains in the denominator
+          even when none of its planets passes a given test.
+          The mixture is fixed at 336 FGK-like stars (0.70–1.35 solar masses) and 168 M dwarfs
+          (0.20–0.55). It represents the simulator’s random button. It does not estimate
+          the mix of stars in the Galaxy.</p>
+        <p>Open the <code>replay</code> link on any row of the system table to run that
+          experiment. Match the <code>row</code> number to the individual bodies table to
+          check the result. The pilot records bodies from 0.12 Earth masses. All other
+          phases record chart bodies from 0.015 Earth masses.</p>
+        <details>
+          <summary>Starting conditions, age and uncertainty</summary>
+          <p>The FGK mass draw is normal about 1 with standard deviation 0.16 solar masses.
+            M-dwarf masses are uniform. Metallicity in dex is normal about zero with
+            standard deviation 0.22. Disk mass in log base ten has standard deviation 0.26
+            around one minimum-mass solar nebula. The reference factor is 0.85.
+            Other factors rescale this bounded draw by their ratio to 0.85, with a floor of
+            0.30. This has the same input meaning as editing the disk slider. The disk model
+            also scales mass with stellar mass. Disk lifetimes use a lognormal draw centred on
+            3.2 Myr, clipped to 1.5–8.5 Myr. The viscosity parameter is log-uniform
+            from 10<sup>−3.65</sup> to 10<sup>−3</sup>.</p>
+          <p>The pilot uses the 48 FGK draws in 180000000–180000071. Discovery tests use
+            183000000–183000503. The first 180 supply the paired FGK control and the first 54
+            supply the later Discovery measurements. Solar preset seeds are 186000000–186000119,
+            with the first 18 followed longer. Solar variants share the first 12 seeds.
+            The independent Solar comparison uses 187000000–187000011.
+            The <a href="/archive/2026-12-15/physics#post-migration">two simulation clocks</a> separate
+            model age from orbital motion. A snapshot stops on the first completed gravitational
+            step at the requested age within numerical tolerance.</p>
+          <p>Intervals for host counts use the 95% Wilson method. Pooled intervals are
+            descriptive for the chosen stellar mix. Error bars on means use the standard
+            error across stars. For the two weighted bins we combine within-group variances
+            using squared host weights. A group with no hits has zero sample variance, so
+            rare-event uncertainty can be understated. No interval here includes uncertainties
+            in planet growth, orbital integration or survey selection.</p>
+        </details>
+        <details>
+          <summary>Can I reproduce a headless result in Firefox?</summary>
+          <p>Yes, with this build, the same inputs and the same stopping age. The headless
+            runner loads the WebAssembly used by the site and skips graphics. The replay links
+            start at 10× and pause automatically. Interventions such as a passing star change the result.
+            A different release can also change the outcome.</p>
+          <p>Four Firefox replays use the real application frame loop with a mix of 30, 60
+            and 120 Hz frame intervals and two playback speeds. The 3D tests cover a Discovery
+            FGK star and a Solar preset. The Analysis tests cover an M dwarf and a reference disk.
+            All four match the batch SHA-256 checks at 5.55 Myr. The checks cover both clocks,
+            remaining gas, band edges, impact count, chart IDs, masses, radii, semi-major axes,
+            eccentricities, water, gas and zone flags. They exclude camera and animation state.</p>
+        </details>
+        <p class="fine">The NASA Exoplanet Archive is operated by Caltech under contract with NASA
+          through the Exoplanet Exploration Program. We use the
+          <a href="https://doi.org/10.26133/NEA12">Planetary Systems table</a>
+          with one default solution per planet, retrieved 15 December 2026 via
+          <a href="https://exoplanetarchive.ipac.caltech.edu/docs/TAP/usingTAP.html">TAP</a>.
+          See <a href="https://doi.org/10.3847/PSJ/ade3c2">Christiansen et al. (2025)</a>
+          for the archive and <a href="https://vizier.cfa.harvard.edu/viz-bin/VizieR-3?-source=J/ApJS/255/8/table2">VizieR</a>
+          for the California Legacy Survey stellar sample.</p>
+      </section>
+    </main>
+    <footer><a href="/">Open Accreto</a> · <a href="/archive/2026-12-15/physics">Read the physics guide</a></footer>
+  </body>
+</html>
