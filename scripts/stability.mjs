@@ -23,6 +23,8 @@ const cases = matched
 
 for (const [seed, profile] of cases) {
   const sim = new HeadlessSystem('discovery', String(seed));
+  // Frozen study builds predate the version selector.
+  sim.set_physics_version?.('1');
   sim.configure_study(profile, 0);
   // The shared replay links use an age target rounded to the disk tick.
   // Check that ordinary run_to and the cutoff detector stop on the same state.

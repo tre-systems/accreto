@@ -28,7 +28,7 @@ use crate::error::AppError;
 use crate::graphics::Graphics;
 use crate::physics::Simulation;
 use crate::renderer::{COMPACT_PARTICLE_COUNT, DEFAULT_PARTICLE_COUNT, Renderer, VisualSettings};
-use crate::scenarios::{FormationModel, ScenarioId, SimConfig, StarArchitecture};
+use crate::scenarios::{FormationModel, PhysicsVersion, ScenarioId, SimConfig, StarArchitecture};
 use crate::units::{PlanetScaleMode, adaptive_zoom_scale};
 use glam::Vec2;
 use wasm_bindgen::prelude::*;
@@ -50,6 +50,14 @@ fn seeded_config(scenario_id: &str, seed_str: &str) -> Result<SimConfig, JsValue
 fn parse_profile(name: &str) -> Result<FormationModel, JsValue> {
     serde_json::from_value(serde_json::Value::String(name.into()))
         .map_err(|_| AppError::Config(format!("Unknown formation model: {name}")).into())
+}
+
+fn parse_physics_version(version: &str) -> Result<PhysicsVersion, JsValue> {
+    match version {
+        "1" => Ok(PhysicsVersion::V1),
+        "2" => Ok(PhysicsVersion::V2),
+        _ => Err(AppError::Config(format!("Unsupported physics version: {version}")).into()),
+    }
 }
 
 /// Run the browser build without allocating a GPU. The optional overrides
@@ -79,6 +87,15 @@ impl HeadlessSystem {
             cfg.migration_strength = m.clamp(0., 2.5);
         }
         Ok(Self(Simulation::new(cfg)))
+    }
+
+    /// Choose the numerical rules for a study before its first step.
+    pub fn set_physics_version(&mut self, version: &str) -> Result<(), JsValue> {
+        if self.0.age_myr != 0. {
+            return Err(AppError::Config("Expected an unstarted run".into()).into());
+        }
+        self.0.config.physics_version = parse_physics_version(version)?;
+        Ok(())
     }
 
     /// Set formation inputs before integration. Refinement is only for convergence tests.
@@ -115,6 +132,48 @@ impl HeadlessSystem {
 
     pub fn config_json(&self) -> String {
         serde_json::to_string(&self.0.config).unwrap()
+    }
+
+    /// Check the integrated state across builds, independently of cameras,
+    /// rendering and visibility thresholds. Only computed on explicit request.
+    pub fn formation_fingerprint(&self) -> String {
+        let sim = &self.0;
+        // FNV-1a over little-endian IEEE-754 values. Do not round through
+        // JSON or use the platform-dependent standard library hasher.
+        let mut hash = 0xcbf29ce484222325_u64;
+        let mut add = |value: f64| {
+            for byte in value.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+            }
+        };
+        add(sim.age_myr);
+        add(sim.orbital_years);
+        add(sim.total_impacts.into());
+        add(sim.ejected_count.into());
+        add(sim.accreted_by_star_count.into());
+        for &sigma in sim.disk.sigma_g.iter().chain(&sim.disk.sigma_p) {
+            add(sigma);
+        }
+        for star in &sim.stars {
+            add(star.id.into());
+            add(star.mass_solar);
+            for value in star.pos.to_array().into_iter().chain(star.vel.to_array()) {
+                add(value);
+            }
+        }
+        for body in sim.bodies.iter().filter(|b| b.alive) {
+            add(body.id.into());
+            add(body.iron_me);
+            add(body.silicate_me);
+            add(body.water_me);
+            add(body.gas_me);
+            add(body.impact_count.into());
+            add(body.last_impact_age_myr);
+            for value in body.pos.to_array().into_iter().chain(body.vel.to_array()) {
+                add(value);
+            }
+        }
+        format!("{hash:016x}")
     }
 
     pub fn run_to(&mut self, age: f64) -> Result<String, JsValue> {
@@ -623,6 +682,7 @@ impl AccretoApp {
             cfg = population::discovery_draw(cfg.seed);
             cfg.profile = self.sim.config.profile;
         }
+        cfg.physics_version = PhysicsVersion::CURRENT;
         self.sim.reset(cfg);
         self.invalidate_forecast();
         self.draft = self.sim.config.clone();
@@ -704,6 +764,11 @@ impl AccretoApp {
 
     pub fn set_fine_orbits(&mut self, enabled: bool) {
         self.draft.fine_orbits = enabled;
+    }
+
+    pub fn set_physics_version(&mut self, version: &str) -> Result<(), JsValue> {
+        self.draft.physics_version = parse_physics_version(version)?;
+        Ok(())
     }
 
     pub fn set_formation_model(&mut self, name: &str) -> Result<(), JsValue> {

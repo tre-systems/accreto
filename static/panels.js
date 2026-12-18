@@ -114,6 +114,7 @@ export function createSystemLab(app, actions, signal) {
   };
   const rows = [
     ['Seed', s => s.tel.seed_str],
+    ['Physics', s => 'V' + s.cfg.physics_version],
     ['Model', s => formationLabel(s.cfg.profile)],
     ['After gas', s => s.cfg.fine_orbits ? 'Fine steps' : 'Standard steps'],
     ['Age', s => `${s.tel.age_myr.toFixed(3)} Myr`],

@@ -22,7 +22,7 @@ fn migrate(a_rp: f64, period_d: f64, mass_ratio: f64, giant: bool, dt_days: f64)
     }
     let fraction = 3. * dissipation * mass_ratio * TAU * dt_days / (period_d * a_rp.powi(5))
         * difference.signum();
-    a_rp * (1. + 6.5 * fraction).max(0.).powf(1. / 6.5)
+    a_rp * libm::pow((1. + 6.5 * fraction).max(0.), 1. / 6.5)
 }
 
 impl Moon {
@@ -57,7 +57,7 @@ impl Body {
         self.moons.retain_mut(|moon| {
             let satellite_density = moon.density();
             let contact = 1. + moon.radius_re / radius;
-            let roche = (2.44 * (density / satellite_density).cbrt()).max(contact);
+            let roche = (2.44 * libm::cbrt(density / satellite_density)).max(contact);
             // During gas supply, regular satellite locations are prescribed
             // in planet radii. Once free, keep a in AU as the planet contracts.
             let embedded = gas > 0.005 && moon.origin == MoonOrigin::CircumplanetaryDisk;

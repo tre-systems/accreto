@@ -32,7 +32,7 @@ for (const id of Object.keys(INFO)) {
   assert.ok(pages.get('index').ids.has(id), `Missing control for INFO entry ${id}`);
 }
 
-const startup = app.indexOf('new URLSearchParams(window.location.search)');
+const startup = app.indexOf('app.load_scenario_with_seed(');
 for (const fn of ['syncPlayPauseUi', 'syncAutopilotUi', 'captureScenarioBase']) {
   const declaration = app.indexOf(`const ${fn} =`);
   assert.ok(declaration >= 0 && declaration < startup, `Define ${fn} before loading a seed link`);

@@ -2,6 +2,23 @@
 
 use super::*;
 
+// The disk can deliver less than requested. Compare what actually arrived with
+// the same cap used for withdrawal, before rounding the separate core species
+// can turn a fully supplied step into another step of accretion heating.
+fn pebbles_supply_heat(
+    version: PhysicsVersion,
+    gained: f64,
+    room: f64,
+    core: f64,
+    limit: f64,
+) -> bool {
+    gained > 0.
+        && match version {
+            PhysicsVersion::V1 => core < limit,
+            PhysicsVersion::V2 => gained < room,
+        }
+}
+
 impl Simulation {
     // Bitsch & Johansen (2016), Appendix B. At fixed core mass, temperature
     // and supply, integrate dE/dt = min(supply, A/E) until E = core, then
@@ -19,7 +36,7 @@ impl Simulation {
         }
         const OPACITY: f64 = 0.5; // cm²/g, fixed grain opacity
         const F: f64 = 0.2;
-        let a = 0.000175 / (F * F * OPACITY) * core.powf(11. / 3.) * (81. / temp_k).sqrt();
+        let a = 0.000175 / (F * F * OPACITY) * libm::pow(core, 11. / 3.) * (81. / temp_k).sqrt();
         let start = (a / supply).clamp(env, core);
         let cooling_time = dt - (start - env) / supply;
         if cooling_time <= 0. {
@@ -53,9 +70,9 @@ impl Simulation {
             });
 
         // Bitsch et al. (2018) pebble-isolation alpha correction factor
-        let alpha_term = 0.34 * (-3.0 / alpha_gap.log10()).powi(4) + 0.66;
+        let alpha_term = 0.34 * (-3.0 / libm::log10(alpha_gap)).powi(4) + 0.66;
         // Anchor inner Izidoro silicate condensation ring to stellar mass (NOT cooling live snow line!)
-        let r_ring_peak = (1.0 * m_star.powf(0.85)).clamp(0.10, 1.65);
+        let r_ring_peak = (1.0 * libm::pow(m_star, 0.85)).clamp(0.10, 1.65);
 
         for idx in 0..self.bodies.len() {
             if !self.bodies[idx].alive {
@@ -84,11 +101,12 @@ impl Simulation {
                 // 1. CONSERVATIVE BONDI-TO-HILL PEBBLE ACCRETION + OLIGARCHIC PLANETESIMAL ACCRETION
                 let m_iso = (16.5 * (h_r / 0.05).powi(3) * m_star * alpha_term).clamp(0.45, 22.0);
 
+                let isolation_room = (m_iso - m_solid).max(0.0);
                 if m_solid >= 0.0030 && m_solid < m_iso && sigma_p > 1e-6 {
                     let v_k_au_myr = (m_star / r).sqrt() * (2.0 * PI * 1.0e6);
                     let omega_k_myr = v_k_au_myr / r;
 
-                    let r_acc_hill = (st / 0.1).cbrt().clamp(0.15, 1.1) * rh;
+                    let r_acc_hill = libm::cbrt(st / 0.1).clamp(0.15, 1.1) * rh;
                     let r_acc_bondi =
                         ((4.0 * st * (m_solid * EARTH_MASS_IN_SOLAR / m_star)) / eta_abs).sqrt()
                             * r;
@@ -96,7 +114,7 @@ impl Simulation {
 
                     // Smooth physical Bondi settling factor (preserves calm 0.5-1.0 Myr gradual emergence
                     // while removing the M^2.48 stall so outer Ice Giants & M-dwarf super-Earths grow cleanly!)
-                    let onset = ((m_solid / 0.125).clamp(0.010, 1.0)).powf(1.28);
+                    let onset = libm::pow((m_solid / 0.125).clamp(0.010, 1.0), 1.28);
                     let v_rel = eta_abs * v_k_au_myr + omega_k_myr * r_acc;
 
                     let h_p =
@@ -108,28 +126,27 @@ impl Simulation {
                     let peb_rate = 0.0185 * dry_sticking * rate_3d;
 
                     // B. Kokubo & Ida (1998) oligarchic planetesimal accretion inside the snow line
-                    let d_ring = ((r / r_ring_peak).ln() / 0.62).abs();
-                    let ring_taper = 0.30 + 0.95 * (-0.5 * d_ring * d_ring).exp();
-                    let m_iso_olig = (2.0 * PI * 11.5 * r * r * sigma_p).powf(1.5)
+                    let d_ring = (libm::log(r / r_ring_peak) / 0.62).abs();
+                    let ring_taper = 0.30 + 0.95 * libm::exp(-0.5 * d_ring * d_ring);
+                    let m_iso_olig = libm::pow(2.0 * PI * 11.5 * r * r * sigma_p, 1.5)
                         * (EARTH_MASS_IN_SOLAR / (3.0 * m_star)).sqrt()
                         * ring_taper;
                     let m_iso_cap = (1.8 * self.config.metallicity.sqrt()).clamp(0.32, 3.2);
                     let m_iso_olig = m_iso_olig.clamp(0.022, m_iso_cap);
                     let olig_rate = if t_mid > SNOW_LINE_TEMP_K * 0.85 && m_solid < m_iso_olig {
-                        let r_phys_au = 4.26e-5 * m_solid.cbrt();
+                        let r_phys_au = 4.26e-5 * libm::cbrt(m_solid);
                         let safronov = 54.0
                             * (r / m_star).clamp(0.15, 2.5)
-                            * (m_solid / 0.05).clamp(0.1, 3.0).powf(0.45)
+                            * libm::pow((m_solid / 0.05).clamp(0.1, 3.0), 0.45)
                             * gas_frac.sqrt();
                         let raw_olig =
                             PI * r_phys_au * r_phys_au * safronov * omega_k_myr * sigma_p;
-                        raw_olig * ((m_solid / 0.05).clamp(0.10, 1.0)).powf(0.70)
+                        raw_olig * libm::pow((m_solid / 0.05).clamp(0.10, 1.0), 0.70)
                     } else {
                         0.0
                     };
 
-                    let requested =
-                        ((peb_rate + olig_rate) * dt_myr).min((m_iso - m_solid).max(0.0));
+                    let requested = ((peb_rate + olig_rate) * dt_myr).min(isolation_room);
 
                     if requested > 0.0 {
                         let feed_w = (2.6 * rh + h_r * r).max(0.14 * r);
@@ -152,11 +169,18 @@ impl Simulation {
                 if core_after >= 1.3 {
                     let feed_w = (3.6 * rh + 1.6 * h_r * r).max(0.28 * r);
                     let sigma_bg = ds.sigma_g;
-                    let sigma_local_rel = (sigma_bg * r.powf(0.85) / 55.0).clamp(0.0, 25.0);
+                    let sigma_local_rel = (sigma_bg * libm::pow(r, 0.85) / 55.0).clamp(0.0, 25.0);
 
-                    let req_gas = if gas_now < core_after && core_after < m_iso && dm_solid > 0. {
+                    let req_gas = if gas_now < core_after
+                        && pebbles_supply_heat(
+                            self.config.physics_version,
+                            dm_solid,
+                            isolation_room,
+                            core_after,
+                            m_iso,
+                        ) {
                         // While pebbles supply heat, allow a modest attached atmosphere.
-                        let cap = (0.009 * (core_after / 2.).powf(2.15)).min(0.25) * core_after;
+                        let cap = (0.009 * libm::pow(core_after / 2., 2.15)).min(0.25) * core_after;
                         (0.55 * core_after * sigma_local_rel * gap_local.sqrt() * dt_myr)
                             .min((cap - gas_now).max(0.))
                     } else {
@@ -165,14 +189,14 @@ impl Simulation {
                         let local_bg_mass = (sigma_bg * r * r / 240.0).clamp(0.0, 35.0);
                         let tt_rate = 295.0
                             * local_bg_mass
-                            * gap_local.powf(0.35)
+                            * libm::pow(gap_local, 0.35)
                             * omega_rel.clamp(0.08, 3.0)
-                            * ((core_after + gas_now) / 20.0).powf(0.60);
+                            * libm::pow((core_after + gas_now) / 20.0, 0.60);
                         let visc_supply = 560.0
                             * (self.config.alpha_visc / 4.0e-4)
                             * (h_r / 0.05).powi(2)
                             * sigma_local_rel
-                            * (r / 5.2).powf(0.25);
+                            * libm::pow(r / 5.2, 0.25);
                         Self::cooling_limited_gas(
                             core_after,
                             gas_now,
@@ -213,7 +237,7 @@ impl Simulation {
                             -1.0
                         };
                         let target_tilt = sgn * (0.24 + 0.22 * self.bodies[idx].seed);
-                        let ease = (1.0 - (-dt_myr * 2.2).exp()) as f32;
+                        let ease = (1.0 - libm::exp(-dt_myr * 2.2)) as f32;
                         self.bodies[idx].axial_tilt +=
                             (target_tilt - self.bodies[idx].axial_tilt) * ease;
                     }
@@ -235,8 +259,8 @@ impl Simulation {
             };
             let t_eq_body = if let Some((out_pos, l_out)) = outer_star_info {
                 let d_out = (self.bodies[idx].pos - out_pos).length().max(0.12);
-                let t_out = 278.0 * l_out.powf(0.25) / d_out.sqrt();
-                (t_orb_mid.powi(4) + t_out.powi(4)).powf(0.25)
+                let t_out = 278.0 * libm::pow(l_out, 0.25) / d_out.sqrt();
+                libm::pow(t_orb_mid.powi(4) + t_out.powi(4), 0.25)
             } else {
                 t_orb_mid
             };
@@ -249,14 +273,14 @@ impl Simulation {
                 let b = &mut self.bodies[idx];
                 let r_p_re = b.physical_radius_earth();
                 let m_p_me = b.total_mass_me().max(0.1);
-                let tau_sat_myr = (80.0 * m_star.powf(-1.1)).clamp(45.0, 280.0);
+                let tau_sat_myr = (80.0 * libm::pow(m_star, -1.1)).clamp(45.0, 280.0);
                 let l_xuv_sat = combined_effective_luminosity(
                     &host_masses[..host_n],
                     self.age_myr.min(tau_sat_myr),
                     0.0,
                 )
                 .max(0.004 * m_star);
-                let l_xuv_rel = l_xuv_sat * (1.0 + self.age_myr / tau_sat_myr).powf(-1.23);
+                let l_xuv_rel = l_xuv_sat * libm::pow(1.0 + self.age_myr / tau_sat_myr, -1.23);
                 // Energy-limited mass loss runs smoothly across ALL masses (massive giants lose ~1e-4 Me/Myr,
                 // while 25-60 Me Hot Neptunes & close-in Sub-Neptunes erode naturally!)
                 let disk_shield = ((0.35 - gas_frac) / 0.20).clamp(0.0, 1.0);
@@ -303,7 +327,10 @@ impl Simulation {
                     2200.0
                 };
                 let t_acc = (260.0
-                    * (b.total_mass_me().max(0.1) * b.accretion_rate / r_re.powi(3)).powf(0.25))
+                    * libm::pow(
+                        b.total_mass_me().max(0.1) * b.accretion_rate / r_re.powi(3),
+                        0.25,
+                    ))
                 .min(t_acc_cap);
                 if t_acc > b.excess_heat_k {
                     b.excess_heat_k += (t_acc - b.excess_heat_k) * (dt_myr * 2.5).min(1.0);
@@ -316,12 +343,12 @@ impl Simulation {
                     // Impact photospheric flash cools rapidly (~1.2 Myr) while deep interior contracts slowly (~14 Myr)
                     if b.excess_heat_k > 220.0 { 1.2 } else { 14.0 }
                 } else {
-                    let t_base = 2.0 + 1.6 * b.total_mass_me().clamp(0.05, 10.0).cbrt();
+                    let t_base = 2.0 + 1.6 * libm::cbrt(b.total_mass_me().clamp(0.05, 10.0));
                     // Faster Stefan-Boltzmann radiative cooling above 1800 K magma-ocean temperatures
                     let rad_boost = 1.0 + ((b.excess_heat_k - 1800.0).max(0.0) / 900.0).powi(2);
                     t_base / rad_boost
                 };
-                b.excess_heat_k *= (-dt_myr / base_tau).exp();
+                b.excess_heat_k *= libm::exp(-dt_myr / base_tau);
                 if b.excess_heat_k < 1.0 {
                     b.excess_heat_k = 0.0;
                 }
@@ -332,7 +359,7 @@ impl Simulation {
             b.temperature_k = if b.excess_heat_k == 0.0 {
                 t_eq_body
             } else {
-                (t_eq_body.powi(4) + b.excess_heat_k.powi(4)).powf(0.25)
+                libm::pow(t_eq_body.powi(4) + b.excess_heat_k.powi(4), 0.25)
             };
         }
 
@@ -364,7 +391,7 @@ impl Simulation {
 
         let target_count = THRESHOLDS.iter().filter(|&&th| m >= th).count().min(4);
         // Illustrative radius law. The moon mass scale grows with host mass.
-        let cw_r = (0.11 + 0.27 * (m / 318.0).clamp(0.04, 2.5).cbrt()).clamp(0.11, 0.42);
+        let cw_r = (0.11 + 0.27 * libm::cbrt((m / 318.0).clamp(0.04, 2.5))).clamp(0.11, 0.42);
         let mut changed = false;
         while b.moons.len() < target_count {
             let k = b.moons.len();
@@ -410,4 +437,40 @@ impl Simulation {
             b.moons[1].composition = MoonComposition::HazyTitan;
         }
     }
+}
+
+#[test]
+fn isolation_uses_supplied_mass_even_when_core_rounds_down() {
+    // Solar analog 20260101, body 138 near 1.299 Myr.
+    let limit: f64 = 13.470_537_182_530_537;
+    let room = limit - 13.465_062_902_340_26;
+    let rounded = limit.next_down();
+    assert!(pebbles_supply_heat(
+        PhysicsVersion::V1,
+        room,
+        room,
+        rounded,
+        limit
+    ));
+    assert!(!pebbles_supply_heat(
+        PhysicsVersion::V2,
+        room,
+        room,
+        rounded,
+        limit
+    ));
+    assert!(pebbles_supply_heat(
+        PhysicsVersion::V2,
+        room.next_down(),
+        room,
+        limit,
+        limit
+    ));
+    assert!(!pebbles_supply_heat(
+        PhysicsVersion::V2,
+        0.,
+        room,
+        rounded,
+        limit
+    ));
 }

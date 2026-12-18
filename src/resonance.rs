@@ -46,14 +46,14 @@ fn longitudes(b: &Body, host: f64) -> Option<(f64, f64)> {
     let h = b.pos.cross(b.vel);
     let n = h.try_normalize()?;
     let e = b.vel.cross(h) / mu - b.pos / r;
-    if n.y < 10_f64.to_radians().cos() || !(0.001..0.4).contains(&e.length()) {
+    if n.y < libm::cos(10_f64.to_radians()) || !(0.001..0.4).contains(&e.length()) {
         return None;
     }
     let flat = e - (n + DVec3::Y) * (e.y / (1. + n.y));
-    let peri = (-flat.z).atan2(flat.x);
+    let peri = libm::atan2(-flat.z, flat.x);
     let a = 1. / (2. / r - b.vel.length_squared() / mu);
     let e_sin = b.pos.dot(b.vel) / (mu * a).sqrt();
-    let anomaly = e_sin.atan2(1. - r / a);
+    let anomaly = libm::atan2(e_sin, 1. - r / a);
     Some((peri + anomaly - e_sin, peri))
 }
 

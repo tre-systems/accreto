@@ -4,6 +4,14 @@ Run commands from the repository root with [the development tools](../CONTRIBUTI
 
 [Planet census](#reproducing-the-planet-census) · [Formation](#reproducing-the-formation-experiments) · [Surveys](#reproducing-the-population-study) · [Migration and dust](#reproducing-the-migration-and-dust-study) · [Orbit tests](#reproducing-the-independent-orbit-tests) · [Native benchmarks](#native-benchmarks) · [Migration](#reproducing-the-migration-experiments)
 
+## Check seeded replays
+
+After `npm run build`, run `node scripts/check-replays.mjs native` and `node scripts/check-replays.mjs wasm`. CI checks the same [reference cases](../scripts/check-replays.mjs) on macOS, Linux and the release WebAssembly build. The checks compare planet and impact counts plus a fingerprint of both clocks, gas and pebble densities, stellar and live body trajectories, core and envelope masses and impact records. The fingerprint uses exact binary values, including bodies below the chart threshold. It excludes camera motion and GPU dust.
+
+The formation solver uses the pinned Rust `libm` functions for transcendental operations. New simulations use V2. Published study links with a seed and no `physics` parameter open with the V1 isolation rule. The census runner defaults to V1 for these plans. Set `"physics": "2"` on a job to study the current rule. For exact study states, use the [archived solver](#reproducing-the-independent-orbit-tests).
+
+V1 represents the browser model with the component-sum isolation test. It cannot recreate every historical build or platform-specific native trajectory. V2 checks the amount of solids delivered against the mass still needed for isolation. Exact agreement on the reference cases tests reproducibility. It does not measure physical accuracy or convergence, and different inputs, step settings or manual encounters can change later outcomes.
+
 ## Run one population study
 
 The block runs the census. For another study, replace its first line with the shell settings from the table. Reduce the worker count from eight on smaller machines. The surveys alone cover over 5,000 stars. For a quick check, use the [Firefox replays](#check-a-replay-in-firefox) instead.
@@ -104,9 +112,16 @@ uv run scripts/balance-mergers.py target/balance-followup.json
 
 The [stability study](https://accreto.tre.systems/stability) transfers browser states to REBOUND 4.6.0. Use `--verify` to replay each gas cutoff and check the short browser controls. The integrations read frozen states from `static/data` unless you supply a state file as the second argument. Compare outcomes and conservation errors across solvers. Numerical precision can shift encounter times.
 
+Exact verification requires the solver packaged with the study data. V1 preserves the isolation rule, but other numerical differences can move the gas cutoff and change the exported orbits. With full Git history available, build that solver in a separate directory and pass its package to the verifier. The commands leave the app build untouched.
+
 ```bash
-npm run build:wasm
-node scripts/stability.mjs --verify > target/stability.ndjson
+study=$(git log -1 --format=%H --diff-filter=A -- static/data/stability-states.json)
+source_dir=$(mktemp -d)
+git archive "$study" -- Cargo.toml Cargo.lock src package.json README.md LICENSE | tar -xf - -C "$source_dir"
+(cd "$source_dir" && npm run build:wasm)
+mkdir -p target
+node scripts/stability.mjs "$source_dir/pkg" --verify
+node scripts/stability.mjs "$source_dir/pkg" > target/stability.ndjson
 uv run scripts/stability.py export target/stability.ndjson
 cmp stability-states.json static/data/stability-states.json
 uv run scripts/stability.py controls
@@ -117,10 +132,10 @@ uv run scripts/stability.py adaptive
 The four-model experiment follows one seed from the population study. It integrates bodies of at least 0.12 Earth masses for up to 10,000 years from gas cutoff. Run `uv run scripts/stability.py matched` to use the frozen states directly.
 
 ```bash
-node scripts/stability.mjs --matched > target/matched.ndjson
+node scripts/stability.mjs "$source_dir/pkg" --matched > target/matched.ndjson
 uv run scripts/stability.py matched target/matched.ndjson
 cmp stability-matched.json static/data/stability-matched.json
-node scripts/stability.mjs --matched --verify
+node scripts/stability.mjs "$source_dir/pkg" --matched --verify
 ```
 
 ## Native benchmarks

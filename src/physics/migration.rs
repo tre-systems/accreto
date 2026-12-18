@@ -16,18 +16,18 @@ pub(super) struct MassFactors {
 
 impl MassFactors {
     fn new(mass: f64, host: f64) -> Self {
-        let m_coro = (1.15 * host.powf(0.85)).clamp(0.14, 1.35);
+        let m_coro = (1.15 * libm::pow(host, 0.85)).clamp(0.14, 1.35);
         Self {
             mass,
             host,
-            damping: 0.32 + 0.25 * mass.clamp(0.05, 10.0).powf(0.45),
+            damping: 0.32 + 0.25 * libm::pow(mass.clamp(0.05, 10.0), 0.45),
             corotation: if mass < m_coro {
-                (mass / m_coro).powf(1.35)
+                libm::pow(mass / m_coro, 1.35)
             } else {
                 1.0
             },
-            q_norm: (mass / (4.5 * host.clamp(0.12, 1.5).powf(0.55))).min(3.5),
-            sigma_scale: 55.0 * host.clamp(0.10, 2.0).powf(0.45),
+            q_norm: (mass / (4.5 * libm::pow(host.clamp(0.12, 1.5), 0.55))).min(3.5),
+            sigma_scale: 55.0 * libm::pow(host.clamp(0.10, 2.0), 0.45),
         }
     }
 }
@@ -44,7 +44,7 @@ impl Simulation {
             self.disk.r_in
         };
         let alpha_rel = (self.config.alpha_visc / 4.0e-4).clamp(0.4, 3.0);
-        let m_mig_min = (0.25 * m_star.powf(0.85)).clamp(0.06, 0.28);
+        let m_mig_min = (0.25 * libm::pow(m_star, 0.85)).clamp(0.06, 0.28);
 
         // Instantaneous radial spacing drives the compact-system brake. No resonant angles are tracked.
         let mmr_outer_r = (0.65 * m_star.sqrt()).max(0.26);
@@ -114,16 +114,16 @@ impl Simulation {
                 self.damping_scale * sigma_rel * factors.damping * (0.35 + 0.65 * g_self)
                     / (h_r / 0.05);
             let decay = (damp_rate_myr * dt_myr).min(0.045 * omega_k * dt_orb);
-            let damp_frac = (1.0 - (-decay).exp()).clamp(0.0, 0.12);
+            let damp_frac = (1.0 - libm::exp(-decay)).clamp(0.0, 0.12);
 
             let new_v_r = v_r * (1.0 - damp_frac);
             // At the midpoint solve the component damping at fixed position.
             // Split tangential damping evenly around the migration impulse.
             let (new_v_y, new_v_t, half_drag) = if midpoint {
-                let decay = decay.min(-0.88_f64.ln());
-                let half = (-0.275 * decay).exp();
+                let decay = decay.min(-libm::log(0.88_f64));
+                let half = libm::exp(-0.275 * decay);
                 (
-                    b.vel.y * (-1.15 * decay).exp(),
+                    b.vel.y * libm::exp(-1.15 * decay),
                     v_t + (v_k - v_t) * (1. - half * half),
                     half,
                 )
@@ -189,7 +189,7 @@ impl Simulation {
                     // Damp radial motion only. Pulling the tangential velocity
                     // towards sqrt(M_star/r) adds a spurious torque which depends
                     // on planet mass and on the finite-step Verlet circular speed.
-                    let circ = -(-0.30 * push_t * omega_k * dt_orb).exp_m1();
+                    let circ = -libm::expm1(-0.30 * push_t * omega_k * dt_orb);
                     #[cfg(not(target_arch = "wasm32"))]
                     let control = self.tangential_control;
                     #[cfg(target_arch = "wasm32")]
@@ -207,7 +207,7 @@ impl Simulation {
                 }
 
                 // Exact single-power 1/M_star Paardekooper Type I scaling (no double-counted 1/M_star^2!)
-                let scaled_sigma = sigma_g * r_xz.powf(0.80);
+                let scaled_sigma = sigma_g * libm::pow(r_xz, 0.80);
                 let sigma_local_rel = (scaled_sigma / 55.0).clamp(0.0, 20.0);
                 let sigma_star_rel = (scaled_sigma / factors.sigma_scale).clamp(0.0, 30.0);
                 let type_i = 0.72
@@ -215,7 +215,7 @@ impl Simulation {
                     * factors.q_norm
                     * factors.corotation
                     * (0.05 / h_r).powi(2)
-                    * (r_xz / 1.0).powf(-0.42);
+                    * libm::pow(r_xz / 1.0, -0.42);
 
                 let type_i = match self.config.profile {
                     FormationModel::Linear
@@ -239,8 +239,10 @@ impl Simulation {
                     _ => type_i,
                 };
 
-                let type_ii =
-                    0.60 * alpha_rel * sigma_local_rel.powf(0.45) * (r_xz / 3.0).powf(-0.45);
+                let type_ii = 0.60
+                    * alpha_rel
+                    * libm::pow(sigma_local_rel, 0.45)
+                    * libm::pow(r_xz / 3.0, -0.45);
                 let type_ii = if self.config.profile.planet_inertia() {
                     type_ii * torques::inertia_factor(m_me, sigma_g, r_xz)
                 } else {
@@ -275,7 +277,7 @@ impl Simulation {
                         }
                     }
                     if r_in_nb > 0.0 {
-                        let p_ratio = (r_xz / r_in_nb).powf(1.5);
+                        let p_ratio = libm::pow(r_xz / r_in_nb, 1.5);
                         if p_ratio < 1.38 {
                             raw_mig_rate = 0.0;
                         } else if (p_ratio - 1.500).abs() < 0.06 {
@@ -319,7 +321,7 @@ impl Simulation {
             return;
         }
         self.stir_scratch.sort_by(|x, y| x.1.total_cmp(&y.1));
-        let compact_r_cut = (0.48 * m_star.powf(0.35)).clamp(0.24, 0.55);
+        let compact_r_cut = (0.48 * libm::pow(m_star, 0.35)).clamp(0.24, 0.55);
 
         for w_idx in 0..(self.stir_scratch.len() - 1) {
             let (i, a1, e1, m1) = self.stir_scratch[w_idx];
@@ -360,7 +362,7 @@ impl Simulation {
             if r1_hat.length_squared() < 0.5 || r2_hat.length_squared() < 0.5 {
                 continue;
             }
-            let proximity = ((k_crit - k_sep) / k_crit).powf(1.5);
+            let proximity = libm::pow((k_crit - k_sep) / k_crit, 1.5);
             let v_k = (m_star / a_mid).sqrt();
             let dv_rel = (v_k * 0.24 * proximity * (dt_myr / tau_stir_myr)).min(0.020 * v_k);
             let m_tot = m1 + m2;

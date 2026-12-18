@@ -150,7 +150,7 @@ fn path(fraction: f64, years: f64, index: usize) -> DVec3 {
             * (1. + GIANT_ME * EARTH_MASS_IN_SOLAR).sqrt()
             * (1. / r.sqrt() - 1. / start.sqrt())
             / (start - end);
-    let (sin, cos) = angle.sin_cos();
+    let (sin, cos) = libm::sincos(angle);
     DVec3::new(r * cos, 0., -r * sin)
 }
 
@@ -193,8 +193,8 @@ impl Sweep {
                 (2.7, 4., (u - split) / (1. - split))
             };
             let r = (lo.sqrt() + f * (hi.sqrt() - lo.sqrt())).powi(2);
-            let (sin, cos) = (rng.random::<f64>() * 2. * PI).sin_cos();
-            let (tilt, flat) = ((rng.random::<f64>() - 0.5) * 0.02).sin_cos();
+            let (sin, cos) = libm::sincos(rng.random::<f64>() * 2. * PI);
+            let (tilt, flat) = libm::sincos((rng.random::<f64>() - 0.5) * 0.02);
             b.pos = r * DVec3::new(cos, 0., -sin);
             b.vel = ((1. + mass * EARTH_MASS_IN_SOLAR) / r).sqrt()
                 * DVec3::new(-sin * flat, tilt, -cos * flat);

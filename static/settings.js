@@ -18,8 +18,19 @@ export function starCount(arch) {
   return arch === 'single' ? 1 : arch === 'trinary' ? 3 : 2;
 }
 
+// Old shared seeds predate the version parameter. A fresh visit uses the
+// default supplied by Rust. Never guess the rules for a newer link.
+export function linkPhysics(params) {
+  const versions = params.getAll('physics');
+  if (!versions.length) return params.get('seed') ? '1' : '';
+  return versions.length === 1 && ['1', '2'].includes(versions[0]) ? versions[0] : null;
+}
+
 export function linkSettings(params, models) {
   const changes = [];
+  const physics = linkPhysics(params);
+  if (physics === null) throw new Error('Unsupported physics version');
+  if (physics) changes.push(['set_physics_version', physics]);
   if (params.has('arch')) changes.push(['set_star_architecture', params.get('arch')]);
   for (const [key, { set }] of Object.entries(parameters)) {
     const value = params.get(key);
@@ -34,6 +45,7 @@ export function linkSettings(params, models) {
 // Keep full precision even when the slider rounds the value for display.
 export function shareSettings(params, current, base) {
   for (const key of ['age', 'model', 'fine', 'arch', ...Object.keys(parameters)]) params.delete(key);
+  params.set('physics', current.physics_version);
   if (current.profile !== 'standard') params.set('model', current.profile);
   if (current.fine_orbits) params.set('fine', '1');
   const stars = starCount(current.star_architecture);

@@ -144,7 +144,7 @@ function createRecord(app, el, signal) {
   }
   select.addEventListener('change', compare, { signal });
   return (body, tel) => {
-    const sample = [tel.seed_str, tel.profile, tel.age_myr, tel.orbital_years, body?.id,
+    const sample = [tel.seed_str, tel.physics_version, tel.profile, tel.age_myr, tel.orbital_years, body?.id,
       body?.mass_me, body?.semi_major_axis_au, tel.chart_bodies.length].join('/');
     if (lastSample === sample) return;
     lastSample = sample;
@@ -411,7 +411,7 @@ export function createAnalysis({ app, markDirty, follow, signal }) {
     }
     const experiment = tel.profile && tel.profile !== 'standard' ? ' · ' + formationLabel(tel.profile) : '';
     const fine = tel.fine_orbits && tel.post_gas_years != null ? ' · Fine steps' : '';
-    el('system').textContent = tel.scenario_label + experiment + fine + ' · Seed ' + tel.seed_str;
+    el('system').textContent = tel.scenario_label + experiment + fine + ' · V' + tel.physics_version + ' · Seed ' + tel.seed_str;
     const merged = tel.giant_mergers ? ' · ' + countLabel(tel.giant_mergers, 'giant merger') : '';
     const late = tel.post_gas_years == null ? '' : ' · ' + tel.post_gas_years.toFixed(1) + ' yr since gas cutoff';
     el('time').textContent = tel.age_myr.toFixed(2) + ' Myr · ' + tel.orbital_years.toFixed(1) + ' orbital yr' + late + merged;

@@ -31,6 +31,7 @@ if (isMainThread) {
     const { scenario, seed, migration, disk, ages } = job;
     assert.ok(Number.isSafeInteger(seed) && seed >= 0 && ages.length);
     const sim = new HeadlessSystem(scenario, String(seed), disk, migration);
+    sim.set_physics_version(job.physics ?? '1');
     if (job.profile || job.refinement) {
       sim.configure_study(job.profile ?? 'standard', job.refinement ?? 0);
     }

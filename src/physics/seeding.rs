@@ -17,12 +17,12 @@ fn seed_orbit(
     inc_rad: f64,
 ) -> (DVec3, DVec3) {
     let v_k = (m_star / r).sqrt();
-    let x = r * angle.cos();
-    let z_coord = r * angle.sin();
-    let y = r * inc_rad.sin() * (rng.random::<f64>() * 2.0 - 1.0);
+    let x = r * libm::cos(angle);
+    let z_coord = r * libm::sin(angle);
+    let y = r * libm::sin(inc_rad) * (rng.random::<f64>() * 2.0 - 1.0);
     let speed_mod = 1.0 + ecc * (rng.random::<f64>() * 2.0 - 1.0) * 0.5;
-    let vx = v_k * angle.sin() * speed_mod;
-    let vz = -v_k * angle.cos() * speed_mod;
+    let vx = v_k * libm::sin(angle) * speed_mod;
+    let vz = -v_k * libm::cos(angle) * speed_mod;
     let vy = v_k * inc_rad * 0.55;
 
     (DVec3::new(x, y, z_coord), DVec3::new(vx, vy, vz))
@@ -51,8 +51,8 @@ impl Simulation {
                 let r_rel = a_in * (1.0 - e_in);
                 let v_rel = (m_in / a_in * (1.0 + e_in) / (1.0 - e_in)).sqrt();
                 let phi = -0.99_f64;
-                let r_hat = DVec3::new(phi.cos(), 0.0, phi.sin());
-                let t_hat = DVec3::new(phi.sin(), 0.0, -phi.cos());
+                let r_hat = DVec3::new(libm::cos(phi), 0.0, libm::sin(phi));
+                let t_hat = DVec3::new(libm::sin(phi), 0.0, -libm::cos(phi));
                 let fa = m_b / m_in;
                 let fb = m_a / m_in;
                 vec![
@@ -86,8 +86,8 @@ impl Simulation {
                 let r_rel = a_bin * (1.0 - e_bin);
                 let v_rel = (mu / a_bin * (1.0 + e_bin) / (1.0 - e_bin)).sqrt();
                 let phi = -1.30_f64;
-                let r_hat = DVec3::new(phi.cos(), 0.0, phi.sin());
-                let t_hat = DVec3::new(phi.sin(), 0.0, -phi.cos());
+                let r_hat = DVec3::new(libm::cos(phi), 0.0, libm::sin(phi));
+                let t_hat = DVec3::new(libm::sin(phi), 0.0, -libm::cos(phi));
                 vec![
                     StarBody {
                         id: 0,
@@ -119,8 +119,8 @@ impl Simulation {
                 let r_rel = a_in * (1.0 - e_in);
                 let v_rel = (m_in / a_in * (1.0 + e_in) / (1.0 - e_in)).sqrt();
                 let phi_in = -0.99_f64;
-                let r_hat_in = DVec3::new(phi_in.cos(), 0.0, phi_in.sin());
-                let t_hat_in = DVec3::new(phi_in.sin(), 0.0, -phi_in.cos());
+                let r_hat_in = DVec3::new(libm::cos(phi_in), 0.0, libm::sin(phi_in));
+                let t_hat_in = DVec3::new(libm::sin(phi_in), 0.0, -libm::cos(phi_in));
                 let fa = m_b / m_in;
                 let fb = m_a / m_in;
 
@@ -131,8 +131,8 @@ impl Simulation {
                 let r_out = a_out * (1.0 - e_out);
                 let v_out = (mu_out / a_out * (1.0 + e_out) / (1.0 - e_out)).sqrt();
                 let phi_out = -1.28_f64;
-                let r_hat_out = DVec3::new(phi_out.cos(), 0.0, phi_out.sin());
-                let t_hat_out = DVec3::new(phi_out.sin(), 0.0, -phi_out.cos());
+                let r_hat_out = DVec3::new(libm::cos(phi_out), 0.0, libm::sin(phi_out));
+                let t_hat_out = DVec3::new(libm::sin(phi_out), 0.0, -libm::cos(phi_out));
 
                 vec![
                     StarBody {
@@ -465,7 +465,7 @@ impl Simulation {
         } else {
             0.0
         };
-        let mut r_in_seed = (self.disk.r_in * 2.4).max(0.20 * m_star.powf(0.70));
+        let mut r_in_seed = (self.disk.r_in * 2.4).max(0.20 * libm::pow(m_star, 0.70));
         if is_cb {
             r_in_seed = r_in_seed.max(a_crit_p * 1.04);
         }
@@ -478,14 +478,14 @@ impl Simulation {
             self.compute_accelerations();
             return;
         }
-        let ln_min = r_in_seed.ln();
-        let ln_max = r_out_seed.ln();
+        let ln_min = libm::log(r_in_seed);
+        let ln_max = libm::log(r_out_seed);
 
         // 1. Draw the low-mass belt population from local solids.
         let n_planetesimals = 126_usize;
         for i in 0..n_planetesimals {
             let u = (i as f64 + rng.random::<f64>()) / n_planetesimals as f64;
-            let r = (ln_min + u * (ln_max - ln_min)).exp();
+            let r = libm::exp(ln_min + u * (ln_max - ln_min));
             let angle = rng.random::<f64>() * 2.0 * PI;
 
             let ecc = 0.012 + 0.038 * rng.random::<f64>();
@@ -516,7 +516,7 @@ impl Simulation {
         let mut r_ter_min = if m_star < 0.20 {
             self.disk.r_in * 1.45
         } else {
-            (self.disk.r_in * 2.8).max(0.24 * m_star.powf(0.85))
+            (self.disk.r_in * 2.8).max(0.24 * libm::pow(m_star, 0.85))
         };
         let profile = self.config.profile;
         let annulus = matches!(
@@ -546,7 +546,9 @@ impl Simulation {
                 break;
             }
             let frac = (i as f64 + 0.15 + 0.70 * rng.random::<f64>()) / n_terrestrial as f64;
-            let r = (r_ter_min.ln() + frac * (r_ter_max.ln() - r_ter_min.ln())).exp();
+            let r = libm::exp(
+                libm::log(r_ter_min) + frac * (libm::log(r_ter_max) - libm::log(r_ter_min)),
+            );
             let angle = rng.random::<f64>() * 2.0 * PI;
             let ecc = 0.018 + 0.036 * rng.random::<f64>();
             let inc_rad = (0.006 + 0.022 * rng.random::<f64>())
@@ -557,8 +559,8 @@ impl Simulation {
             let t_mid = self.disk.sample_temp(r);
             let local_sp = self.disk.sample_sigma_p(r);
             // Sub-Lunar streaming-instability seeds scaled strictly by local DiskGrid solid density
-            let d_ring = ((r / r_ring_peak).ln() / 0.56).abs();
-            let ring_profile = 0.35 + 0.85 * (-0.5 * d_ring * d_ring).exp();
+            let d_ring = (libm::log(r / r_ring_peak) / 0.56).abs();
+            let ring_profile = 0.35 + 0.85 * libm::exp(-0.5 * d_ring * d_ring);
             let annulus_me = (2.0 * PI * r * r * local_sp * 0.0012).clamp(0.0034, 0.010);
             let mass_me = (annulus_me * ring_profile * (0.72 + 0.56 * rng.random::<f64>()))
                 .clamp(0.0036, 0.0095);
@@ -600,12 +602,14 @@ impl Simulation {
                 break;
             }
             let frac = (w as f64 + 0.16 + 0.44 * rng.random::<f64>()) / n_outer as f64;
-            let r = (outer_r_min.ln() + frac * (outer_r_max.ln() - outer_r_min.ln())).exp();
+            let r = libm::exp(
+                libm::log(outer_r_min) + frac * (libm::log(outer_r_max) - libm::log(outer_r_min)),
+            );
             let t_mid = self.disk.sample_temp(r);
             let local_sp = self.disk.sample_sigma_p(r);
 
             // Weight the local supply towards the snow line.
-            let snow_peak = (-0.5 * ((r / (r_snow * 1.65)).ln() / 1.15).powi(2)).exp();
+            let snow_peak = libm::exp(-0.5 * (libm::log(r / (r_snow * 1.65)) / 1.15).powi(2));
             let ring_solid_me = 2.0 * PI * r * r * local_sp * 0.00062;
             let mass_me = (ring_solid_me * (0.50 + 0.72 * snow_peak)).clamp(0.0064, 0.0108);
 
@@ -621,8 +625,8 @@ impl Simulation {
 
             let angle = rng.random::<f64>() * 2.0 * PI;
             let v_k = (m_star / r).sqrt();
-            let pos = DVec3::new(r * angle.cos(), 0.0, r * angle.sin());
-            let vel = DVec3::new(v_k * angle.sin(), 0.0, -v_k * angle.cos());
+            let pos = DVec3::new(r * libm::cos(angle), 0.0, r * libm::sin(angle));
+            let vel = DVec3::new(v_k * libm::sin(angle), 0.0, -v_k * libm::cos(angle));
             self.add_seed(
                 &mut rng,
                 SeedRegion::Outer,

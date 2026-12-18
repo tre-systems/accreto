@@ -21,7 +21,7 @@ pub fn discovery_draw(seed: u64) -> SimConfig {
 fn rand_normal(rng: &mut StdRng) -> f64 {
     let u1 = rng.random::<f64>().clamp(1e-12, 1.0 - 1e-12);
     let u2 = rng.random::<f64>();
-    (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
+    (-2.0 * libm::log(u1)).sqrt() * libm::cos(2.0 * PI * u2)
 }
 
 pub fn sample_system(rng: &mut StdRng, is_mdwarf: bool, seed: u64, scale: f64) -> SimConfig {
@@ -31,11 +31,11 @@ pub fn sample_system(rng: &mut StdRng, is_mdwarf: bool, seed: u64, scale: f64) -
         (1.0 + 0.16 * rand_normal(rng)).clamp(0.70, 1.35)
     };
     let feh = (0.22 * rand_normal(rng)).clamp(-0.60, 0.48);
-    let metallicity = 10.0_f64.powf(feh).clamp(0.25, 3.0);
-    let disk_mmsn = (10.0_f64.powf(0.26 * rand_normal(rng))).clamp(0.35, 3.0);
+    let metallicity = libm::pow(10.0_f64, feh).clamp(0.25, 3.0);
+    let disk_mmsn = (libm::pow(10.0_f64, 0.26 * rand_normal(rng))).clamp(0.35, 3.0);
     // Mamajek (2009) / Ribas et al. (2015): median disk lifetime ~3.2 Myr, range 1.5-8.5 Myr
-    let disk_lifetime = (3.2 * (0.42 * rand_normal(rng)).exp()).clamp(1.5, 8.5);
-    let alpha_visc = 10.0_f64.powf(-3.65 + 0.65 * rng.random::<f64>());
+    let disk_lifetime = (3.2 * libm::exp(0.42 * rand_normal(rng))).clamp(1.5, 8.5);
+    let alpha_visc = libm::pow(10.0_f64, -3.65 + 0.65 * rng.random::<f64>());
     SimConfig {
         scenario: ScenarioId::SolarAnalog,
         star_mass_solar: star_mass,

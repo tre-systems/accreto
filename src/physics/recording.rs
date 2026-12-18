@@ -294,7 +294,7 @@ impl Recorder {
             .collect();
         clip.impact = Some(Outcome {
             kind: regime.label().into(),
-            angle: contact.b_param.asin().to_degrees(),
+            angle: libm::asin(contact.b_param).to_degrees(),
             escape_ratio: contact.v_imp / contact.v_esc,
             survivors,
             outgoing: ((b.vel - a.vel) * CODE_TIME_PER_YEAR).to_array(),

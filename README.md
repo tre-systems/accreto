@@ -15,13 +15,15 @@ Open the installed app once while connected. Check **Controls → App settings**
 
 ## Which disk grows a giant first?
 
-Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&z=0.50) with [1.5 times solar](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&z=1.50). Both start with seed 20260101.
+Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&physics=2&z=0.50) with [1.5 times solar](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&physics=2&z=1.50). Both start with seed 20260101.
 
 1. Pause the first run near 5 Myr. In **Compare**, pin the system, choose 1.5× solar and select **Run to age**.
 2. Compare the planet masses. Select a planet and open **Formation history** to see when it first captured gas.
 3. Use **Repeat original** to check the replay. Try another seed to see whether the pattern holds.
 
-**Share Seed** opens the share sheet on supported touch devices or copies a link to the starting conditions. Replays omit manual encounters. A comparison stays in the current tab until you clear it or reload.
+**Share Seed** saves the starting conditions and physics version in a link. It opens the share sheet on supported touch devices or copies the link. Manual encounters and comparisons stay in the current tab.
+
+New systems use **V2**. Seed links without a version open with the **V1** browser rules. To see how the [pebble isolation check](https://accreto.tre.systems/physics#versions) affects later encounters, compare the same disk at 5 Myr in [V1](https://accreto.tre.systems/?scenario=solar-analog&seed=20260103&physics=1&age=5) and [V2](https://accreto.tre.systems/?scenario=solar-analog&seed=20260103&physics=2&age=5). Open the controls to see the impact count. Under **Nebula & Star → Physics**, you can switch versions and apply the change to the same seed.
 
 ## Explore a system
 
@@ -39,7 +41,7 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 | **B** then **4** | Compare scattered light and a 1.3 mm dust illustration edge-on. Visible grains are tracers. Impacts use physical radii even when planets look larger. |
 | **V** | Compare the lineup with the Solar System. |
 
-Try the [Solar Analog at 5 Myr](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&age=5.00). In **Planet history**, choose an impact in the milestone list and select **Replay this impact**. **Esc** returns you to the same simulation and playback settings. Recordings stay in this run and clear on reset.
+Try the [Solar Analog at 5 Myr](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&physics=2&age=5.00). In **Planet history**, choose an impact in the milestone list and select **Replay this impact**. **Esc** returns you to the same simulation and playback settings. Recordings stay in this run and clear on reset.
 
 The [physics guide](https://accreto.tre.systems/physics) explains the model and its limits. The green band is a main-sequence reference. It cannot tell you whether a young planet has liquid water.
 

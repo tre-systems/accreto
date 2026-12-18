@@ -207,8 +207,30 @@ impl FormationModel {
     }
 }
 
+/// Numerical rules for a seeded run, independent of the formation experiment.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, bitcode::Encode, bitcode::Decode,
+)]
+pub enum PhysicsVersion {
+    #[serde(rename = "1")]
+    V1,
+    #[serde(rename = "2")]
+    V2,
+}
+
+impl PhysicsVersion {
+    pub const CURRENT: Self = Self::V2;
+
+    fn legacy() -> Self {
+        Self::V1
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, bitcode::Encode, bitcode::Decode)]
 pub struct SimConfig {
+    /// Unversioned saved configurations use the original browser rules.
+    #[serde(default = "PhysicsVersion::legacy")]
+    pub physics_version: PhysicsVersion,
     #[serde(default)]
     pub profile: FormationModel,
     /// Resolve shorter periapse passages after gas dispersal.
@@ -255,6 +277,7 @@ impl SimConfig {
             ScenarioId::Discovery => crate::population::discovery_draw(60_000_000),
             ScenarioId::SolarAnalog => Self {
                 scenario,
+                physics_version: PhysicsVersion::CURRENT,
                 profile: FormationModel::Standard,
                 fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
@@ -273,6 +296,7 @@ impl SimConfig {
             },
             ScenarioId::CompactSuperEarths => Self {
                 scenario,
+                physics_version: PhysicsVersion::CURRENT,
                 profile: FormationModel::Standard,
                 fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
@@ -291,6 +315,7 @@ impl SimConfig {
             },
             ScenarioId::HotJupiter => Self {
                 scenario,
+                physics_version: PhysicsVersion::CURRENT,
                 profile: FormationModel::Standard,
                 fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
@@ -309,6 +334,7 @@ impl SimConfig {
             },
             ScenarioId::HeavyMultiGiant => Self {
                 scenario,
+                physics_version: PhysicsVersion::CURRENT,
                 profile: FormationModel::Standard,
                 fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
@@ -327,6 +353,7 @@ impl SimConfig {
             },
             ScenarioId::MetalPoorRocky => Self {
                 scenario,
+                physics_version: PhysicsVersion::CURRENT,
                 profile: FormationModel::Standard,
                 fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
@@ -345,6 +372,7 @@ impl SimConfig {
             },
             ScenarioId::GrandTack => Self {
                 scenario,
+                physics_version: PhysicsVersion::CURRENT,
                 profile: FormationModel::Standard,
                 fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
@@ -363,6 +391,7 @@ impl SimConfig {
             },
             ScenarioId::TrappistResonant => Self {
                 scenario,
+                physics_version: PhysicsVersion::CURRENT,
                 profile: FormationModel::Standard,
                 fine_orbits: false,
                 star_architecture: StarArchitecture::Single,
@@ -381,6 +410,7 @@ impl SimConfig {
             },
             ScenarioId::Circumbinary => Self {
                 scenario,
+                physics_version: PhysicsVersion::CURRENT,
                 profile: FormationModel::Standard,
                 fine_orbits: false,
                 star_architecture: StarArchitecture::CloseBinary,
@@ -399,6 +429,7 @@ impl SimConfig {
             },
             ScenarioId::WideBinary => Self {
                 scenario,
+                physics_version: PhysicsVersion::CURRENT,
                 profile: FormationModel::Standard,
                 fine_orbits: false,
                 star_architecture: StarArchitecture::WideBinary,
@@ -417,6 +448,7 @@ impl SimConfig {
             },
             ScenarioId::HierarchicalTrinary => Self {
                 scenario,
+                physics_version: PhysicsVersion::CURRENT,
                 profile: FormationModel::Standard,
                 fine_orbits: false,
                 star_architecture: StarArchitecture::Trinary,

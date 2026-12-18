@@ -131,18 +131,18 @@ async function replay(app, params, play, background) {
     if (!row) throw Error('Missing ' + phase + ' ' + seed);
     log.textContent += (profile ?? phase) + ' ' + seed + ' · ' + (render ? '3D' : 'analysis');
     app.load_scenario_with_seed(row.scenario ?? 'discovery', seed);
+    app.set_physics_version('1');
     if (growth) {
       app.set_formation_model(profile);
       if (balance) {
         app.set_migration_strength(+row.migration);
         app.set_fine_orbits(phase === 'fine');
       }
-      app.apply_config_keep_seed();
     } else if (phase === 'control') {
       app.set_disk_mass(+row.disk);
       app.set_migration_strength(+row.migration);
-      app.apply_config_keep_seed();
     }
+    app.apply_config_keep_seed();
     app.pause_at(+row.age);
     app.set_paused(false);
     let usedWorker = false;

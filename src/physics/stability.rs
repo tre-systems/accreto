@@ -16,6 +16,9 @@ struct Particle {
 #[derive(Serialize)]
 struct State {
     seed: String,
+    // Keep the published V1 Cartesian archive byte-compatible.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    physics_version: Option<PhysicsVersion>,
     profile: FormationModel,
     age_myr: f64,
     orbital_years: f64,
@@ -53,6 +56,8 @@ impl Simulation {
             .collect();
         let state = State {
             seed: self.config.seed.to_string(),
+            physics_version: (self.config.physics_version != PhysicsVersion::V1)
+                .then_some(self.config.physics_version),
             profile: self.config.profile,
             age_myr: self.age_myr,
             orbital_years: self.orbital_years,

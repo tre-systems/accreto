@@ -178,7 +178,7 @@ impl Body {
     /// opacity of 1e-6 m²/kg. Cloud chemistry is unresolved.
     pub fn envelope_opacity(&self) -> f32 {
         let tau = 1.17e4 * self.gas_me / self.physical_radius_earth().max(0.01).powi(2);
-        (-(-tau).exp_m1()) as f32
+        (-libm::expm1(-tau)) as f32
     }
 
     pub fn has_visible_rings(&self, sim: &Simulation) -> bool {
@@ -210,8 +210,8 @@ impl Body {
         };
         // Fluid Roche approximation for strengthless icy or rocky particles.
         let density = self.density_at_radius(radius);
-        let roche = 2.44 * (density / (3.0 - 2.1 * ice)).cbrt();
-        let variety = 0.5 + 0.5 * (self.seed as f64 * 17.31).sin();
+        let roche = 2.44 * libm::cbrt(density / (3.0 - 2.1 * ice));
+        let variety = 0.5 + 0.5 * libm::sin(self.seed as f64 * 17.31);
         let mature_edge = roche.min(2.1 + 0.56 * variety).min(stable);
         let width = ((mature_edge - 1.30) / 0.42).clamp(0., 1.);
         let t = ((gas - 0.04) / 0.40).clamp(0., 1.);
@@ -363,7 +363,7 @@ impl Body {
         self.scar_ages_myr[0] = self.last_impact_age_myr;
         self.impact_scars[0] = local
             .as_vec3()
-            .extend((0.48 * ratio.cbrt()).clamp(0.045, 0.48) as f32)
+            .extend((0.48 * libm::cbrt(ratio)).clamp(0.045, 0.48) as f32)
             .to_array();
     }
 

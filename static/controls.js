@@ -98,6 +98,7 @@ export function setupConfigControls(app, signal) {
   const starMassLabel = document.getElementById('star-mass-label');
   const binarySepLabel = document.getElementById('binary-sep-label');
   const formationModel = document.getElementById('formation-model');
+  const physicsVersion = document.getElementById('physics-version');
   const lateOrbits = document.getElementById('late-orbits');
   const formationStudy = document.getElementById('formation-study');
   const syncStudy = () => {
@@ -152,6 +153,7 @@ export function setupConfigControls(app, signal) {
     const cfg = JSON.parse(cfgJson);
     syncMultiStarControls(cfg);
     formationModel.value = cfg.profile;
+    physicsVersion.value = cfg.physics_version;
     syncStudy();
     lateOrbits.value = cfg.fine_orbits ? 'fine' : 'normal';
     for (const p of sliders) {
@@ -176,6 +178,11 @@ export function setupConfigControls(app, signal) {
       setPhysicsDirty(true);
     }, { signal });
   }
+
+  physicsVersion.addEventListener('change', () => {
+    app.set_physics_version(physicsVersion.value);
+    setPhysicsDirty(true);
+  }, { signal });
 
   lateOrbits.addEventListener('change', () => {
     app.set_fine_orbits(lateOrbits.value === 'fine');

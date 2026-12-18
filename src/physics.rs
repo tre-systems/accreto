@@ -30,7 +30,7 @@ use crate::diagnostics::Monitor;
 use crate::disk::{DiskBounds, DiskGrid, DiskPerturber, GRID_BINS};
 use crate::history::{Encounter, History};
 use crate::resonance::Resonances;
-use crate::scenarios::{FormationModel, ScenarioId, SimConfig, StarArchitecture};
+use crate::scenarios::{FormationModel, PhysicsVersion, ScenarioId, SimConfig, StarArchitecture};
 use crate::units::{
     CO2_ICE_LINE_K, CODE_TIME_PER_YEAR, EARTH_MASS_IN_SOLAR, EARTH_MASSES_PER_JUPITER,
     EARTH_RADIUS_IN_AU, PlanetScaleMode, SNOW_LINE_TEMP_K, adaptive_zoom_scale,
@@ -458,6 +458,7 @@ impl Default for FlybyStar {
 pub struct SystemTelemetry {
     pub scenario: ScenarioId,
     pub scenario_label: &'static str,
+    pub physics_version: PhysicsVersion,
     pub profile: FormationModel,
     pub fine_orbits: bool,
     pub star_architecture: StarArchitecture,
@@ -742,8 +743,8 @@ impl Simulation {
         let ang = rng.random::<f64>() * 2.0 * PI;
         let inc =
             (0.08 + 0.12 * rng.random::<f64>()) * if rng.random::<bool>() { 1.0 } else { -1.0 };
-        let r_hat = DVec3::new(ang.cos(), inc.sin() * 0.65, ang.sin()).normalize();
-        let t_raw = DVec3::new(ang.sin(), 0.0, -ang.cos());
+        let r_hat = DVec3::new(libm::cos(ang), libm::sin(inc) * 0.65, libm::sin(ang)).normalize();
+        let t_raw = DVec3::new(libm::sin(ang), 0.0, -libm::cos(ang));
         let t_hat = (t_raw - r_hat * t_raw.dot(r_hat)).normalize();
 
         let pos = r_hat * r0;
@@ -856,8 +857,8 @@ impl Simulation {
         let v_r = -(v_mag * v_mag - v_t * v_t).max(0.0).sqrt();
 
         let ang = rng.random::<f64>() * 2.0 * PI;
-        let r_hat = DVec3::new(ang.cos(), 0.24, ang.sin()).normalize();
-        let t_raw = DVec3::new(ang.sin(), -0.14, -ang.cos());
+        let r_hat = DVec3::new(libm::cos(ang), 0.24, libm::sin(ang)).normalize();
+        let t_raw = DVec3::new(libm::sin(ang), -0.14, -libm::cos(ang));
         let t_hat = (t_raw - r_hat * t_raw.dot(r_hat)).normalize();
 
         self.flyby_star = FlybyStar {
@@ -922,7 +923,7 @@ impl Simulation {
         let e = (1. + energy2 * h2 / (mu * mu)).max(0.).sqrt();
         let q = h2 / (mu * (1. + e));
         // Express the target period on the host-mass scale used by the block scheduler.
-        q * (m_star / (mu * (1. + e))).cbrt()
+        q * libm::cbrt(m_star / (mu * (1. + e)))
     }
 
     fn orbital_subdivisions(&self, m_star: f64) -> usize {
@@ -1246,7 +1247,7 @@ impl Simulation {
 
         // Hybrid perceptual-dynamical FX aging & Keplerian co-orbiting advection of impact plumes!
         // At 0.30x slow-motion, impacts unfold gracefully over ~5.5-7s and stay locked to their orbit!
-        let fx_scale = speed_mult.powf(0.42).clamp(0.42, 2.8);
+        let fx_scale = libm::pow(speed_mult, 0.42).clamp(0.42, 2.8);
         let dt_fx = (dt_real * fx_scale) as f32;
         self.star_flare = (self.star_flare - dt_fx * 1.15).max(0.0);
         let dt_orb_frame = orb_years_total * CODE_TIME_PER_YEAR;
@@ -1879,7 +1880,7 @@ impl Simulation {
         } else {
             0.022 * self.gas_fraction
         };
-        let base = (0.14 + 0.062 * m_s.powf(0.45) + gas_term).clamp(0.085, 0.23);
+        let base = (0.14 + 0.062 * libm::pow(m_s, 0.45) + gas_term).clamp(0.085, 0.23);
         let orbit_cap = (r_closest_major * 0.38).clamp(phys_star.max(0.004), 0.55);
         let pair_cap = if d_closest_star.is_finite() {
             (d_closest_star * 0.24).max(phys_star)

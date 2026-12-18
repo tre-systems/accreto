@@ -698,6 +698,18 @@
           incoming solids both affect atmospheric growth <a href="#r19">[19]</a>
           <a href="#r20">[20]</a>.
         </p>
+        <p id="versions">
+          <strong>Replaying a shared seed.</strong> V2 checks whether the disk delivers enough
+          solid material to reach pebble isolation. V1 adds up the iron, rock and water first.
+          Rounding can leave that sum just below the limit and keep the core heated for
+          another step. Even this small change can alter gas capture and later impacts.
+          New systems use V2. Seed links without a version open in V1. To compare the two,
+          change <strong>Physics</strong> in the controls and apply it to the same seed.
+          Shared links include the version and settings. They start from birth and omit
+          any later interventions such as a stellar flyby. V1 preserves the isolation
+          rule. For exact orbits from the <a href="/stability">stability study</a>,
+          use the study’s frozen states.
+        </p>
         <p>
           When solid growth stops, the envelope can cool and contract. More gas can then
           flow in. At <strong>crossover</strong> the envelope weighs as much as the core.

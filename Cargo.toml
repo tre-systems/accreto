@@ -18,6 +18,8 @@ wasm-opt = ["-O3"]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+# Use the same transcendental functions for seeded physics on native and Wasm.
+libm = "=0.2.16"
 bitcode = { version = "0.6.9", features = ["glam"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"

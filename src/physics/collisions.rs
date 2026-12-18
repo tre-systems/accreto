@@ -115,7 +115,7 @@ impl Simulation {
         // The tidal disruption radius is common to all bodies at each star.
         let mut disruption = [0.; 3];
         for (i, s) in self.stars.iter().enumerate() {
-            let r = (0.014 * s.mass_solar.powf(0.45)).clamp(0.008, 0.022);
+            let r = (0.014 * libm::pow(s.mass_solar, 0.45)).clamp(0.008, 0.022);
             disruption[i] = r;
         }
 
@@ -350,7 +350,7 @@ impl Simulation {
             / (4.0 * r_small.powi(3)).max(1e-18))
         .clamp(0.05, 1.0);
         let mu_alpha = (alpha_int * m_big * m_small) / (alpha_int * m_small + m_big).max(1e-12);
-        let q_rd = (q_rd_0 * (mu_red / mu_alpha.max(1e-12)).powf(1.5)).max(1e-9);
+        let q_rd = (q_rd_0 * libm::pow(mu_red / mu_alpha.max(1e-12), 1.5)).max(1e-9);
         let q_ratio = q_r / q_rd;
 
         if b_param > b_crit && v_imp > 1.18 * v_esc && mass_ratio > 0.10 && m_big < 25.0 {
@@ -446,13 +446,15 @@ impl Simulation {
         .max(1200.0);
         let dt_global =
             (1.035e5 * (1200.0 / c_p_big) * mu_frac * v_imp * v_imp).clamp(80.0, 2600.0);
-        self.bodies[big].excess_heat_k = (self.bodies[big].excess_heat_k.powi(4)
-            + (dt_global * 0.65).powi(4))
-        .powf(0.25)
+        self.bodies[big].excess_heat_k = libm::pow(
+            self.bodies[big].excess_heat_k.powi(4) + (dt_global * 0.65).powi(4),
+            0.25,
+        )
         .min(3400.0);
-        self.bodies[small].excess_heat_k = (self.bodies[small].excess_heat_k.powi(4)
-            + (dt_global * 1.15).powi(4))
-        .powf(0.25)
+        self.bodies[small].excess_heat_k = libm::pow(
+            self.bodies[small].excess_heat_k.powi(4) + (dt_global * 1.15).powi(4),
+            0.25,
+        )
         .min(3500.0);
         self.bodies[big].impact_count += 1;
         self.bodies[small].impact_count += 1;
@@ -483,7 +485,7 @@ impl Simulation {
                         1. / radius_ratio
                     },
                     speed_ratio: v_imp / v_esc,
-                    angle_deg: b_param.asin().to_degrees(),
+                    angle_deg: libm::asin(b_param).to_degrees(),
                     sampled,
                     transferred: 0.,
                 },
@@ -584,9 +586,9 @@ impl Simulation {
             1.0
         } else {
             let strip = (0.82
-                * mass_ratio.powf(0.75)
+                * libm::pow(mass_ratio, 0.75)
                 * energy_ratio.min(2.0)
-                * (10.0 / m_tot.max(0.5)).powf(0.35))
+                * libm::pow(10.0 / m_tot.max(0.5), 0.35))
             .clamp(0.0, 0.72);
             1.0 - strip
         };
@@ -656,7 +658,7 @@ impl Simulation {
             // Leinhardt & Stewart (2012) Eq. 44 continuous Erosive Shatter remnant law (continuous at q_ratio = 1.8 -> 0.10!)
             if regime == ImpactRegime::ErosiveShatter {
                 let lr_frac = if q_ratio >= 1.8 {
-                    (0.10 * (q_ratio / 1.8).powf(-1.5)).clamp(0.03, 0.10)
+                    (0.10 * libm::pow(q_ratio / 1.8, -1.5)).clamp(0.03, 0.10)
                 } else {
                     (1.0 - 0.5 * q_ratio).clamp(0.10, 0.85)
                 };
@@ -690,9 +692,11 @@ impl Simulation {
             target.last_impact_age_myr = self.age_myr;
             // Radiative flux combination (T_old^4 + T_imp^4)^0.25 avoids linear stacking of tiny impacts!
             let max_ex = if is_gas_dom { 550.0 } else { 3500.0 };
-            target.excess_heat_k = (target.excess_heat_k.powi(4) + impact_temp_boost.powi(4))
-                .powf(0.25)
-                .min(max_ex);
+            target.excess_heat_k = libm::pow(
+                target.excess_heat_k.powi(4) + impact_temp_boost.powi(4),
+                0.25,
+            )
+            .min(max_ex);
             target.spin_rate = (target.spin_rate + 0.65 * mass_ratio.sqrt()).min(4.8);
             target.axial_tilt = (target.axial_tilt + tilt_kick).clamp(-1.35, 1.35);
 
@@ -761,7 +765,7 @@ impl Simulation {
                 other_mass: m_small,
                 other_radius_ratio: radius_ratio,
                 speed_ratio: v_imp / v_esc,
-                angle_deg: b_param.asin().to_degrees(),
+                angle_deg: libm::asin(b_param).to_degrees(),
                 sampled,
                 transferred: s_ice + s_vapor,
             },
@@ -852,10 +856,10 @@ impl Simulation {
             ImpactRegime::HitAndRun => 1.15,
             ImpactRegime::ErosiveShatter => 1.40,
         };
-        let intensity = ((0.55 + 0.42 * (1.0 + ejecta_mass_me * 22.0).ln()) * regime_boost)
+        let intensity = ((0.55 + 0.42 * libm::log(1.0 + ejecta_mass_me * 22.0)) * regime_boost)
             .clamp(0.50, 2.5) as f32;
         // Tight proportionate physical plume base radius (0.045 - 0.24 AU — never a giant tennis ball!)
-        let radius_au = (0.045 + 0.056 * (1.0 + m_tot * 2.5).ln()).clamp(0.045, 0.24) as f32;
+        let radius_au = (0.045 + 0.056 * libm::log(1.0 + m_tot * 2.5)).clamp(0.045, 0.24) as f32;
         // Local orbital speed scaling so ejecta shears gracefully along orbits instead of flying off hyperbolically
         let v_k = (self.host_mass_solar() / pos.length().max(0.06)).sqrt();
         let ejecta_speed_code = (v_imp * 0.42).clamp(0.04 * v_k, 0.34 * v_k) as f32;

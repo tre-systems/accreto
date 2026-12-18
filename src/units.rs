@@ -74,11 +74,11 @@ pub const CO_ICE_LINE_K: f64 = 25.0;
 pub fn main_sequence_luminosity(star_mass_solar: f64) -> f64 {
     let m = star_mass_solar.clamp(0.08, 5.0);
     if m < 0.43 {
-        0.23 * m.powf(2.3)
+        0.23 * libm::pow(m, 2.3)
     } else if m < 2.0 {
-        m.powf(4.0)
+        libm::pow(m, 4.0)
     } else {
-        1.4 * m.powf(3.5)
+        1.4 * libm::pow(m, 3.5)
     }
 }
 
@@ -86,8 +86,8 @@ pub fn main_sequence_luminosity(star_mass_solar: f64) -> f64 {
 pub fn effective_luminosity(star_mass_solar: f64, age_myr: f64, gas_fraction: f64) -> f64 {
     let l_ms = main_sequence_luminosity(star_mass_solar);
     // Lower-mass stars stay on the Hayashi track much longer (up to ~10-12 Myr for ultra-cool dwarfs).
-    let tau_hayashi = (1.6 / star_mass_solar.clamp(0.10, 2.0).powf(0.75)).clamp(0.9, 10.5);
-    let hayashi_boost = 1.0 + 1.25 * (-age_myr / tau_hayashi).exp() + 0.35 * gas_fraction;
+    let tau_hayashi = (1.6 / libm::pow(star_mass_solar.clamp(0.10, 2.0), 0.75)).clamp(0.9, 10.5);
+    let hayashi_boost = 1.0 + 1.25 * libm::exp(-age_myr / tau_hayashi) + 0.35 * gas_fraction;
     l_ms * hayashi_boost
 }
 
@@ -95,11 +95,11 @@ pub fn effective_luminosity(star_mass_solar: f64, age_myr: f64, gas_fraction: f6
 pub fn star_effective_temp_k(star_mass_solar: f64, age_myr: f64) -> f64 {
     let m = star_mass_solar.clamp(0.09, 3.0);
     let t_ms = if m < 0.5 {
-        5778.0 * (0.5_f64.powf(0.505)) * (m / 0.5).powf(0.32)
+        5778.0 * (libm::pow(0.5_f64, 0.505)) * libm::pow(m / 0.5, 0.32)
     } else {
-        5778.0 * m.powf(0.505)
+        5778.0 * libm::pow(m, 0.505)
     };
-    let hayashi_cool = 1.0 - 0.18 * (-age_myr / 1.5).exp();
+    let hayashi_cool = 1.0 - 0.18 * libm::exp(-age_myr / 1.5);
     (t_ms * hayashi_cool).clamp(2550.0, 11000.0)
 }
 
@@ -108,9 +108,9 @@ pub fn star_effective_temp_k(star_mass_solar: f64, age_myr: f64) -> f64 {
 /// pre-main-sequence Hayashi contraction inflation.
 pub fn star_radius_au(star_mass_solar: f64, age_myr: f64) -> f64 {
     let m = star_mass_solar.clamp(0.09, 3.0);
-    let r_ms_solar = m.powf(0.80).max(0.11);
-    let tau_hayashi = (1.6 / m.clamp(0.10, 2.0).powf(0.75)).clamp(0.9, 10.5);
-    let hayashi_inflate = 1.0 + 0.85 * (-age_myr.max(0.0) / tau_hayashi).exp();
+    let r_ms_solar = libm::pow(m, 0.80).max(0.11);
+    let tau_hayashi = (1.6 / libm::pow(m.clamp(0.10, 2.0), 0.75)).clamp(0.9, 10.5);
+    let hayashi_inflate = 1.0 + 0.85 * libm::exp(-age_myr.max(0.0) / tau_hayashi);
     SOLAR_RADIUS_IN_AU * r_ms_solar * hayashi_inflate
 }
 
@@ -120,13 +120,13 @@ pub fn star_radius_au(star_mass_solar: f64, age_myr: f64) -> f64 {
 ///   opening up inner orbits cleanly without losing natural 3D depth feedback.
 /// - Zooming out to 60–115 AU keeps terrestrial worlds comfortably above sub-pixel aliasing.
 pub fn adaptive_zoom_scale(cam_dist_au: f64) -> f64 {
-    (cam_dist_au.max(0.05) / 26.0).powf(0.80).clamp(0.030, 2.25)
+    libm::pow(cam_dist_au.max(0.05) / 26.0, 0.80).clamp(0.030, 2.25)
 }
 
 /// Universal smooth inner magnetospheric truncation radius in AU (no discontinuity across 0.20 M_sun).
 /// Gives ~0.019 AU at 0.12 M_sun (TRAPPIST-1), ~0.033 AU at 0.35 M_sun, and 0.055 AU at 1.0 M_sun.
 pub fn magnetospheric_cavity_au(star_mass_solar: f64) -> f64 {
-    (0.055 * star_mass_solar.clamp(0.09, 2.5).powf(0.50)).clamp(0.017, 0.085)
+    (0.055 * libm::pow(star_mass_solar.clamp(0.09, 2.5), 0.50)).clamp(0.017, 0.085)
 }
 
 /// Kopparapu et al. (2014) Table 1 effective stellar flux thresholds `(S_in, S_out)` for
@@ -239,9 +239,10 @@ pub fn artymowicz_lubow_outer_trunc_au(
     m_perturber: f64,
 ) -> f64 {
     let a_hw = holman_wiegert_stype_crit_au(a_out, e_out, m_host, m_perturber);
-    let q_fac = (m_host / (m_host + m_perturber).max(0.05))
-        .clamp(0.15, 0.98)
-        .powf(0.18);
+    let q_fac = libm::pow(
+        (m_host / (m_host + m_perturber).max(0.05)).clamp(0.15, 0.98),
+        0.18,
+    );
     let al_raw = 0.34 * a_out.max(1.0) * (1.0 - e_out.clamp(0.0, 0.70)) * q_fac;
     al_raw.max(a_hw * 1.08)
 }
@@ -263,8 +264,8 @@ pub fn planet_radius_earth(
     // 1. Compressed solid core radius (Zeng et al. 2016/2019 scaling)
     let inv_rho = (iron_me / 8.05 + silicate_me / 3.45 + water_me / 1.25) / solid;
     let base_rho = (1.0 / inv_rho.max(0.05)).clamp(1.2, 8.2);
-    let compressed_rho = base_rho * (1.0 + 0.34 * solid.powf(0.35));
-    let r_core = (solid / (compressed_rho / 5.51)).cbrt();
+    let compressed_rho = base_rho * (1.0 + 0.34 * libm::pow(solid, 0.35));
+    let r_core = libm::cbrt(solid / (compressed_rho / 5.51));
 
     if gas <= 1e-6 * total {
         return r_core;
@@ -278,30 +279,30 @@ pub fn planet_radius_earth(
 
     // 2. Lopez & Fortney (2014) sub-Neptune / ice-giant envelope thickness
     let dr_env = 2.06
-        * total.powf(-0.21)
-        * (f_env / 0.05).powf(0.59)
-        * f_rel.powf(0.044)
-        * (age_gyr / 5.0).powf(-0.11);
+        * libm::pow(total, -0.21)
+        * libm::pow(f_env / 0.05, 0.59)
+        * libm::pow(f_rel, 0.044)
+        * libm::pow(age_gyr / 5.0, -0.11);
     let r_sub = (r_core + dr_env).min(13.5);
 
     // 3. Electron-degeneracy giant-planet plateau (~11.1 R_earth at 1 M_J, compressing above ~2.5 M_J; Fortney et al. 2007)
     let jup_scale = (total / EARTH_MASSES_PER_JUPITER).clamp(0.08, 12.0);
     let degen_mass_factor = if jup_scale <= 2.5 {
-        jup_scale.powf(0.04)
+        libm::pow(jup_scale, 0.04)
     } else {
-        2.5_f64.powf(0.04) * (jup_scale / 2.5).powf(-0.045)
+        libm::pow(2.5_f64, 0.04) * libm::pow(jup_scale / 2.5, -0.045)
     };
     let hot_inflation = if eq_temp_k > 1000.0 {
-        1.0 + 0.34 * ((eq_temp_k - 1000.0) / 1000.0).clamp(0.0, 1.5).powf(0.75)
+        1.0 + 0.34 * libm::pow(((eq_temp_k - 1000.0) / 1000.0).clamp(0.0, 1.5), 0.75)
     } else {
         1.0
     };
-    let young_puff = 1.0 + 0.14 * (-age_myr / 25.0).exp();
+    let young_puff = 1.0 + 0.14 * libm::exp(-age_myr / 25.0);
     let r_giant = (10.9 * degen_mass_factor * hot_inflation * young_puff).clamp(8.0, 17.5);
 
     // Smooth C-infinity blend centered around M = 35 M_earth & gas_frac > 0.30 (eliminates 45 M_e cliff!)
-    let w_mass = 0.5 + 0.5 * ((total.ln() - 35.0_f64.ln()) / 0.55).tanh();
-    let w_gas = 0.5 + 0.5 * ((f_env - 0.30) / 0.12).tanh();
+    let w_mass = 0.5 + 0.5 * libm::tanh((libm::log(total) - libm::log(35.0_f64)) / 0.55);
+    let w_gas = 0.5 + 0.5 * libm::tanh((f_env - 0.30) / 0.12);
     let blend = (w_mass * w_gas).clamp(0.0, 1.0);
 
     r_sub * (1.0 - blend) + r_giant * blend
@@ -314,17 +315,17 @@ pub fn planet_radius_earth(
 pub fn visual_radius_au(total_me: f64, r_earth: f64) -> f64 {
     let m = total_me.max(1e-4);
     let r_e = r_earth.max(0.06);
-    let tiny = 0.0075 + 0.026 * (m / (m + 0.08)).powf(0.55);
-    let r_log = (1.0 + r_e).ln();
-    let macro_r = 0.016 + 0.044 * r_log + 0.009 * (1.0 + m).ln().powf(0.70);
-    let w = 0.5 + 0.5 * ((m.ln() - 0.18_f64.ln()) / 0.85).tanh();
+    let tiny = 0.0075 + 0.026 * libm::pow(m / (m + 0.08), 0.55);
+    let r_log = libm::log(1.0 + r_e);
+    let macro_r = 0.016 + 0.044 * r_log + 0.009 * libm::pow(libm::log(1.0 + m), 0.70);
+    let w = 0.5 + 0.5 * libm::tanh((libm::log(m) - libm::log(0.18_f64)) / 0.85);
     (tiny * (1.0 - w) + macro_r * w).clamp(0.0075, 0.185)
 }
 
 /// Hill sphere radius in AU for a body of mass `mass_me` orbiting at `r_au` around `star_mass_solar`.
 pub fn hill_radius_au(r_au: f64, mass_me: f64, star_mass_solar: f64) -> f64 {
     let mu = (mass_me * EARTH_MASS_IN_SOLAR) / (3.0 * star_mass_solar.max(0.05));
-    r_au * mu.max(1e-15).cbrt()
+    r_au * libm::cbrt(mu.max(1e-15))
 }
 
 /// Keplerian orbital elements computed from instantaneous 3D state vector (pos in AU, vel in AU/code_time).
@@ -373,21 +374,21 @@ pub fn compute_orbital_elements(
     } else {
         1.0
     };
-    let inc_deg = cos_inc.acos().to_degrees();
-    let periapsis_rad = e_vec.z.atan2(e_vec.x);
+    let inc_deg = libm::acos(cos_inc).to_degrees();
+    let periapsis_rad = libm::atan2(e_vec.z, e_vec.x);
 
     // True anomaly nu measured from e_vec in the orbital plane
     let true_anomaly_rad = if ecc > 1e-6 {
         let e_hat = e_vec / ecc;
         let cos_nu = (pos.dot(e_hat) / r).clamp(-1.0, 1.0);
-        let nu = cos_nu.acos();
+        let nu = libm::acos(cos_nu);
         if pos.dot(vel) >= 0.0 {
             nu
         } else {
             2.0 * PI - nu
         }
     } else {
-        (-pos.z).atan2(pos.x).rem_euclid(2.0 * PI)
+        libm::atan2(-pos.z, pos.x).rem_euclid(2.0 * PI)
     };
 
     let bound = energy < -1e-9 && ecc < 0.995;

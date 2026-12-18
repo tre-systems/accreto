@@ -42,6 +42,8 @@ if (isMainThread) {
   const { initSync, HeadlessSystem } = await import(pathToFileURL(pkg + '/accreto.js'));
   initSync({ module: wasm });
   const sim = new HeadlessSystem('discovery', seed);
+  // Frozen study builds predate the version selector.
+  sim.set_physics_version?.('1');
   sim.configure_study(profile, 0);
   sim.set_fine_orbits(Boolean(reference));
   const cutoff = JSON.parse(sim.cutoff_state(50));

@@ -21,7 +21,7 @@ fn rocky_radius(body: &Body) -> f64 {
         * ((12. - solid) / 4.).clamp(0., 1.)
         * ((0.50 - cmf) / 0.10).clamp(0., 1.)
         * (1. - body.water_me / (0.1 * solid)).clamp(0., 1.);
-    let rocky = (1.07 - 0.21 * cmf.min(0.4)) * solid.clamp(1., 8.).powf(1. / 3.7);
+    let rocky = (1.07 - 0.21 * cmf.min(0.4)) * libm::pow(solid.clamp(1., 8.), 1. / 3.7);
     bulk + weight * (rocky - bulk)
 }
 
@@ -58,9 +58,9 @@ pub(super) fn escape(body: &Body, star: f64, l_sat: f64, age: f64, saturation: f
     } else {
         (r.max(1e-5), 0.)
     };
-    let xuv = l_sat * (age / saturation).max(1.).powf(-1.23);
+    let xuv = l_sat * libm::pow((age / saturation).max(1.), -1.23);
     let radius = body.physical_radius_earth();
-    let hill = a * (mass * EARTH_MASS_IN_SOLAR / (3. * star)).cbrt();
+    let hill = a * libm::cbrt(mass * EARTH_MASS_IN_SOLAR / (3. * star));
     let x = (radius * EARTH_RADIUS_IN_AU / hill).min(0.5);
     let roche = 1. - 1.5 * x + 0.5 * x.powi(3);
     RATE * xuv * radius.powi(3) / (a * a * (1. - e * e).sqrt() * mass * roche)
@@ -94,7 +94,7 @@ pub(super) fn retention(target: &Body, impactor: &Body, speed: f64, b: f64, fall
     let density_ratio = mi / mt * (rt / ri).powi(3);
     let escape2 = 2. * (mt + mi) * EARTH_MASS_IN_SOLAR / ((rt + ri) * EARTH_RADIUS_IN_AU);
     let scale = speed.powi(2) / escape2 * (mi / (mt + mi) * density_ratio).sqrt() * fraction;
-    (1. - 0.64 * scale.powf(0.65)).max(0.)
+    (1. - 0.64 * libm::pow(scale, 0.65)).max(0.)
 }
 
 #[cfg(test)]

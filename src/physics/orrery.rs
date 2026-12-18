@@ -23,7 +23,7 @@ impl Lap {
         // Count signed turns in the initial orbital plane. A perturbed orbit
         // need not return to the same longitude after one Kepler period.
         let x = from.dot(to) - from.dot(self.normal) * to.dot(self.normal);
-        self.angle += from.cross(to).dot(self.normal).atan2(x);
+        self.angle += libm::atan2(from.cross(to).dot(self.normal), x);
     }
 }
 

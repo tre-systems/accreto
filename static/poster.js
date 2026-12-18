@@ -90,7 +90,7 @@ function drawPoster(c, tel, showSolarRef) {
   c.fillStyle = 'rgba(199, 210, 254, 0.78)';
   c.font = '500 13px -apple-system, BlinkMacSystemFont, sans-serif';
   c.fillText(
-    `Epoch ${tel.epoch_label}  ·  ${formatAge(tel.age_myr || 0)}  ·  ${starSummary}  ·  Seed ${tel.seed_str || ''}`,
+    `Epoch ${tel.epoch_label}  ·  ${formatAge(tel.age_myr || 0)}  ·  ${starSummary}  ·  Seed ${tel.seed_str || ''}  ·  V${tel.physics_version}`,
     42,
     56,
   );

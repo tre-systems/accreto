@@ -10,7 +10,7 @@ import {
   setSliderText, setupConfigControls, setupControlPanel, setupInfoButtons, sliderToSpeed, speedToSlider,
 } from './controls.js';
 import { createBalance, createBudgetReadings, createFormationHistory, createMassChart, createSystemLab } from './panels.js';
-import { linkSettings, shareSettings } from './settings.js';
+import { linkPhysics, linkSettings, shareSettings } from './settings.js';
 import init, { AccretoApp } from './pkg/accreto.js';
 
 // Only an opt-out preference persists; no identifiers or simulation values.
@@ -117,9 +117,16 @@ async function boot() {
   const loading = document.getElementById('loading');
   const toast = createToast();
 
-  document.getElementById('error-reload')?.addEventListener('click', () => {
-    window.location.reload();
-  });
+  const params = new URLSearchParams(window.location.search);
+  const reload = document.getElementById('error-reload');
+  if (linkPhysics(params) === null) {
+    reload.textContent = 'Start a new system';
+    reload.addEventListener('click', () => window.location.assign('/'));
+    showErrorOverlay('Unsupported physics version',
+      'This link does not specify a single supported version. Accreto can replay V1 and V2. Using different rules could change the planets and impacts.');
+    return;
+  }
+  reload.addEventListener('click', () => window.location.reload());
 
   let app = null;
   let rafId = null;
@@ -407,7 +414,6 @@ async function boot() {
 
     // Apply the seed before overrides so sharing can omit unchanged defaults.
     try {
-      const params = new URLSearchParams(window.location.search);
       const qScenario = params.get('scenario');
       const qSeed = params.get('seed');
       const changes = linkSettings(params, [...formationModel.options]);
@@ -841,7 +847,7 @@ async function boot() {
         }
       }
       const ok = await copyTextSafe(u.toString());
-      toast(ok ? `Seed link copied (${app.current_seed()})` : 'Copy failed — check permissions');
+      toast(ok ? `Seed link copied (${app.current_seed()} · V${current.physics_version})` : 'Copy failed — check permissions');
     });
 
     savePosterBtn?.addEventListener('click', async () => {

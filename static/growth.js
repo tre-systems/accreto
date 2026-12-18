@@ -29,7 +29,7 @@ async function showTracks() {
         return dot;
       });
       rail.replaceChildren(...points);
-      link.href = '/?' + new URLSearchParams({ scenario: 'discovery', seed, age: ages[i], view: 'analysis' });
+      link.href = '/?' + new URLSearchParams({ scenario: 'discovery', seed, physics: '1', age: ages[i], view: 'analysis' });
       link.setAttribute('aria-label', 'Replay seed ' + seed + ' at ' + ages[i] + ' Myr');
     };
   });

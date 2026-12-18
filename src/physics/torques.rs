@@ -7,7 +7,7 @@ use super::{DiskGrid, FormationModel, GRID_BINS, PI};
 // Use the global remaining gas fraction as a proxy for the accretion rate.
 // The gas grid itself retains its original inner edge.
 pub(super) fn torque_edge(inner: f64, gas: f64) -> f64 {
-    inner * gas.clamp(0.1, 1.).powf(-2. / 7.)
+    inner * libm::pow(gas.clamp(0.1, 1.), -2. / 7.)
 }
 
 // Inertial slowdown of the gap-opening contribution only. Use the
@@ -77,7 +77,7 @@ fn diffusion(p2: f64) -> (f64, f64, f64) {
         if x < 1.0 {
             (16.0 / 25.0) * (x * x.sqrt()).sqrt()
         } else {
-            1.0 - (9.0 / 25.0) * x.powf(-4.0 / 3.0)
+            1.0 - (9.0 / 25.0) * libm::pow(x, -4.0 / 3.0)
         }
     };
     let u = p2 * (45.0 * PI);
@@ -97,7 +97,7 @@ fn gradients(disk: &DiskGrid, radius: f64) -> (f64, f64) {
     };
     let slope = |a: &[f64; GRID_BINS]| {
         let ratio = sample(a, lo).max(1e-7) / sample(a, hi).max(1e-7);
-        ratio.ln() / ((hi - lo) * disk.d_ln_r)
+        libm::log(ratio) / ((hi - lo) * disk.d_ln_r)
     };
     (
         slope(&disk.sigma_g).clamp(-2.0, 3.0),

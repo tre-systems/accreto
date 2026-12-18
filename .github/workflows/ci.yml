@@ -49,6 +49,25 @@ jobs:
           cargo test --release
           cargo test --release --examples
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify Linux formation checkpoints
+        run: node scripts/check-replays.mjs native
+
+  macos-replays:
+    name: macOS formation checkpoints
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node scripts/check-replays.mjs native
+
   web-and-wasm-build:
     name: JS Lint & WASM Dist Build
     runs-on: ubuntu-latest
@@ -74,3 +93,6 @@ jobs:
 
       - name: Build release WASM and hashed dist/
         run: npm run build
+
+      - name: Verify release Wasm formation checkpoints
+        run: node scripts/check-replays.mjs wasm

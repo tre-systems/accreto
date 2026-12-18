@@ -7,6 +7,7 @@
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import parse_qs, urlsplit
 
 from selenium import webdriver
 from selenium.webdriver.common.action_chains import ActionChains
@@ -59,7 +60,9 @@ def check(browser, base, downloads):
     def click(name):
         if name == "controls-toggle":
             # The drawer handle fades when the pointer is idle.
-            ActionChains(browser).move_to_element(element(name)).perform()
+            ActionChains(browser).move_to_element(element("gpu-canvas")).move_to_element(
+                element(name)
+            ).perform()
             wait.until(
                 lambda _: (
                     js(
@@ -158,6 +161,7 @@ def check(browser, base, downloads):
         pinned, current = [cell.text for cell in row.find_elements(By.TAG_NAME, "td")]
         assert pinned and pinned == current, row.text
         values[row.find_element(By.TAG_NAME, "th").text] = pinned
+    assert values["Physics"] == "V1"
     assert values["Seed"] == "20260708" and int(values["Planets"]) > 0
     print("Age-matched replay", values)
 
@@ -296,7 +300,7 @@ def check(browser, base, downloads):
     print("Analysis, linked selection, keyboard, speed restoration and layouts passed")
 
     # This seed has a growing gas giant, a resolved impact and close passes.
-    browser.get(base + "?scenario=solar-analog&seed=20260101&age=5.00")
+    browser.get(base + "?scenario=solar-analog&seed=20260101&physics=2&age=5.00")
     wait.until(lambda _: element("stamp-age").text == "5.00 Myr" and
                element("clock-play-btn").get_attribute("aria-label") == "Resume simulation")
     original = (element("stamp-age").text, element("stamp-orbits").text, check_speed())
@@ -505,6 +509,56 @@ def check(browser, base, downloads):
         assert "14.53" in element("bars").text
         assert "Median Earth masses" in element("scale").text
     print("Migration and dust comparison passed at desktop and mobile widths")
+
+    viewport(1200, 810)
+    browser.get(base + "?seed=20260103&physics=42")
+    wait.until(lambda _: element("error-banner").is_displayed())
+    assert element("error-title").text == "Unsupported physics version"
+    click("error-reload")
+    wait.until(lambda _: browser.current_url == base and element("stamp-age").text not in ("", "0.00 Myr"))
+    assert element("physics-version").get_property("value") == "2"
+
+    def share_seed():
+        # Capture the real share action without overwriting the user's clipboard.
+        js("""
+            window.sharedSeed = null;
+            Object.defineProperty(navigator, 'clipboard', {
+              configurable: true, value: {writeText: async url => { window.sharedSeed = url; }}
+            });
+        """)
+        click("share-seed-btn")
+        url = wait.until(lambda _: js("return window.sharedSeed"))
+        assert "age" not in parse_qs(urlsplit(url).query)
+        return url
+
+    # A single disk separates the two isolation rules at the same age.
+    link = base + "?scenario=solar-analog&seed=20260103"
+    for version, impacts in [("1", "3"), ("2", "4")]:
+        browser.get(link + "&age=5")
+        wait.until(lambda _: element("stamp-age").text == "5.00 Myr" and
+                   element("clock-play-btn").get_attribute("aria-label") == "Resume simulation")
+        click("controls-toggle")
+        wait.until(lambda _: element("pulse-impacts").get_property("textContent") == impacts)
+        browser.find_element(By.CSS_SELECTOR, "#physics-details summary").click()
+        picker = Select(element("physics-version"))
+        assert picker.first_selected_option.get_attribute("value") == version
+        if version == "1":
+            picker.select_by_value("2")
+            assert parse_qs(urlsplit(share_seed()).query)["physics"] == ["1"]
+            click("discard-config")
+            assert picker.first_selected_option.get_attribute("value") == "1"
+            picker.select_by_value("2")
+            click("apply-reseed-btn")
+            wait.until(lambda _: element("pulse-impacts").get_property("textContent") == "0")
+            link = share_seed()
+            assert parse_qs(urlsplit(link).query) == {
+                "scenario": ["solar-analog"], "seed": ["20260103"], "physics": ["2"]
+            }
+        else:
+            viewport(390, 844)
+            assert js("const el = document.getElementById('physics-version');"
+                      "return el.getBoundingClientRect().right <= innerWidth && el.clientWidth > 0")
+    print("Versioned sharing, draft changes, legacy and current impacts and invalid versions passed")
 
 
 if __name__ == "__main__":

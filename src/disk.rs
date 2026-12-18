@@ -185,32 +185,32 @@ impl DiskGrid {
         } else {
             r_out_default
         };
-        let ln_r_in = r_in.ln();
-        let ln_r_out = r_out.ln();
+        let ln_r_in = libm::log(r_in);
+        let ln_r_out = libm::log(r_out);
         let d_ln_r = (ln_r_out - ln_r_in) / (GRID_BINS - 1) as f64;
 
         let mut r = [0.0; GRID_BINS];
         let mut area = [0.0; GRID_BINS];
         for k in 0..GRID_BINS {
-            let rk = (ln_r_in + k as f64 * d_ln_r).exp();
+            let rk = libm::exp(ln_r_in + k as f64 * d_ln_r);
             r[k] = rk;
-            let r_lo = (ln_r_in + (k as f64 - 0.5) * d_ln_r).exp();
-            let r_hi = (ln_r_in + (k as f64 + 0.5) * d_ln_r).exp();
+            let r_lo = libm::exp(ln_r_in + (k as f64 - 0.5) * d_ln_r);
+            let r_hi = libm::exp(ln_r_in + (k as f64 + 0.5) * d_ln_r);
             area[k] = PI * (r_hi * r_hi - r_lo * r_lo);
         }
 
         // Physical disk mass scaling (Pascucci et al. 2016: M_disk ~ 0.015 M_sun * mmsn * M_star^1.2)
         // When a wide companion tidally truncates the outer disk, retain realistic local surface density
         // rather than cramming the entire untruncated outer mass budget inside r_trunc!
-        let r_c_default = (24.0 * m_star.powf(0.60)).clamp(5.8, 38.0);
+        let r_c_default = (24.0 * libm::pow(m_star, 0.60)).clamp(5.8, 38.0);
         let trunc_mass_frac = if outer_trunc_au > 0.0 {
-            (1.0 - (-outer_trunc_au / r_c_default).exp()).clamp(0.32, 1.0)
+            (1.0 - libm::exp(-outer_trunc_au / r_c_default)).clamp(0.32, 1.0)
         } else {
             1.0
         };
         let target_gas_me = (0.015 / EARTH_MASS_IN_SOLAR)
             * disk_mass_mmsn.clamp(0.2, 4.0)
-            * m_star.powf(1.2)
+            * libm::pow(m_star, 1.2)
             * trunc_mass_frac;
         let r_c = if outer_trunc_au > 0.0 {
             r_c_default.min(outer_trunc_au * 0.85)
@@ -227,17 +227,18 @@ impl DiskGrid {
             let rk = r[k];
             let cavity_taper = if inner_cavity_au > 0.0 {
                 // Smooth Artymowicz-Lubow (1994) tidal cavity creating a real pressure-bump trap near r_cav
-                let cb = 1.0 / (1.0 + (inner_cavity_au / rk).powf(6.5));
+                let cb = 1.0 / (1.0 + libm::pow(inner_cavity_au / rk, 6.5));
                 cb.clamp(0.015, 1.0)
             } else {
-                (1.0 - (r_in / rk).powf(3.0)).clamp(0.04, 1.0)
+                (1.0 - libm::pow(r_in / rk, 3.0)).clamp(0.04, 1.0)
             };
             let outer_taper = if outer_trunc_au > 0.0 {
-                (-(rk / (outer_trunc_au * 1.08)).powf(4.5)).exp()
+                libm::exp(-libm::pow(rk / (outer_trunc_au * 1.08), 4.5))
             } else {
                 1.0
             };
-            let prof = cavity_taper * outer_taper * (rk / r_c).powf(-1.0) * (-rk / r_c).exp();
+            let prof =
+                cavity_taper * outer_taper * libm::pow(rk / r_c, -1.0) * libm::exp(-rk / r_c);
             sigma_g[k] = prof;
             raw_mass += prof * area[k];
         }
@@ -337,7 +338,7 @@ impl DiskGrid {
         let mut total = 0.;
         for i in 0..GRID_BINS {
             self.sigma_g[i] = if self.r[i] <= 33. {
-                self.r[i].powf(-1.5)
+                libm::pow(self.r[i], -1.5)
             } else {
                 0.
             };
@@ -364,7 +365,7 @@ impl DiskGrid {
     #[inline]
     pub fn bin_index_f(&self, r_au: f64) -> f64 {
         let rc = r_au.clamp(self.r_in, self.r_out);
-        ((rc.ln() - self.ln_r_in) / (self.ln_r_out - self.ln_r_in)) * (GRID_BINS - 1) as f64
+        ((libm::log(rc) - self.ln_r_in) / (self.ln_r_out - self.ln_r_in)) * (GRID_BINS - 1) as f64
     }
 
     #[inline]
@@ -447,7 +448,7 @@ impl DiskGrid {
         for k in 0..GRID_BINS {
             if self.r[k] > r_trunc {
                 let excess = ((self.r[k] - r_trunc) / r_trunc.max(0.5)).clamp(0.0, 3.0);
-                let atten = (-strength * excess * dt_myr).exp();
+                let atten = libm::exp(-strength * excess * dt_myr);
                 self.sigma_g[k] *= atten;
                 self.sigma_g_eff[k] = self.sigma_g[k] * self.gap[k];
                 self.sigma_p[k] *= atten;
@@ -653,16 +654,24 @@ impl DiskGrid {
         let kappa_r = 0.85 * metallicity.clamp(0.2, 3.0).sqrt();
         let m_star = star_mass_solar.max(0.1);
 
+        // These factors are shared by every annulus. Keep the multiplication
+        // order in the temperature laws fixed for seeded replays.
+        let thick_scale = 148.0 * libm::pow(l_eff, 2.0 / 7.0) * libm::pow(m_star, -1.0 / 7.0);
+        let thin_scale = 278.0 * libm::pow(l_eff, 0.25);
+        let kappa_rel = (kappa_r / 0.85).clamp(0.25, 4.0);
+        let alpha_rel = (self.alpha_visc / 4.0e-4).clamp(0.25, 6.0);
+        let visc_scale = 390.0 * libm::pow(kappa_rel * alpha_rel, 0.26);
+        let visc_mass = libm::pow(m_star, 0.65);
+
         for k in 0..GRID_BINS {
             let rk = self.r[k];
             let sigma_cgs = self.sigma_g[k] * ME_PER_AU2_TO_G_CM2;
             let tau_r = 0.5 * kappa_r * sigma_cgs;
 
             // Optically thick flared midplane irradiation (Chiang & Goldreich 1997)
-            let t_thick =
-                148.0 * l_eff.powf(2.0 / 7.0) * m_star.powf(-1.0 / 7.0) * rk.powf(-3.0 / 7.0);
+            let t_thick = thick_scale * libm::pow(rk, -3.0 / 7.0);
             // Optically thin blackbody equilibrium (once gas clears!)
-            let t_thin = 278.0 * l_eff.powf(0.25) * rk.powf(-0.5);
+            let t_thin = thin_scale * libm::pow(rk, -0.5);
             let w_thick = tau_r / (1.0 + tau_r);
             let t_irr4 = w_thick * t_thick.powi(4) + (1.0 - w_thick) * t_thin.powi(4);
 
@@ -670,21 +679,18 @@ impl DiskGrid {
             // and Alcalá et al. (2017) M_dot ~ M_star^1.8 accretion scaling (Bitsch et al. 2015).
             // Gives r_snow ~ 2.7 AU (1 M_sun), ~3.7 AU (Hot Jupiter high-alpha), ~0.35 AU (0.12 M_sun TRAPPIST-1)!
             let t_visc4 = if sigma_cgs > 0.1 {
-                let kappa_rel = (kappa_r / 0.85).clamp(0.25, 4.0);
-                let alpha_rel = (self.alpha_visc / 4.0e-4).clamp(0.25, 6.0);
                 let sigma_rel = (self.sigma_g[k] / 32.0).clamp(0.0, 35.0);
-                let t_v = 390.0
-                    * (kappa_rel * alpha_rel).powf(0.26)
-                    * sigma_rel.powf(0.32)
-                    * m_star.powf(0.65)
-                    * rk.powf(-0.62)
-                    * w_thick.powf(0.25);
+                let t_v = visc_scale
+                    * libm::pow(sigma_rel, 0.32)
+                    * visc_mass
+                    * libm::pow(rk, -0.62)
+                    * libm::pow(w_thick, 0.25);
                 t_v.powi(4)
             } else {
                 0.0
             };
 
-            let tk = (t_irr4 + t_visc4 + 18.0_f64.powi(4)).powf(0.25);
+            let tk = libm::pow(t_irr4 + t_visc4 + 18.0_f64.powi(4), 0.25);
             self.temp_k[k] = tk;
             self.h_over_r[k] =
                 (0.033 * (tk / 280.0).sqrt() * (rk / m_star).sqrt()).clamp(0.020, 0.14);
@@ -737,7 +743,7 @@ impl DiskGrid {
             let k_hi = self.bin_index((rp + 4.0 * half_width).min(self.r_out));
             for k in k_lo..=k_hi {
                 let dr = self.r[k] - rp;
-                let profile = 1.0 - (1.0 - depth_min) * (-(dr * dr) * inv_2w2).exp();
+                let profile = 1.0 - (1.0 - depth_min) * libm::exp(-(dr * dr) * inv_2w2);
                 self.gap[k] = (self.gap[k] * profile).clamp(0.03, 1.0);
             }
         }
@@ -850,8 +856,8 @@ impl DiskGrid {
         // Gravitational radius r_g ~ 1.8 * M_star AU; photoevaporative wind opens an inner hole once
         // t approaches ~tau, then sweeps rapidly outward to disperse the remaining outer disk!
         let r_g = (1.8 * m_star).clamp(0.45, 3.6);
-        let uv_switch = 1.0 / (1.0 + (-(age_myr - 0.95 * tau) / (0.16 * tau)).exp());
-        let global_drain = (-dt_myr / (1.35 * tau)).exp();
+        let uv_switch = 1.0 / (1.0 + libm::exp(-(age_myr - 0.95 * tau) / (0.16 * tau)));
+        let global_drain = libm::exp(-dt_myr / (1.35 * tau));
 
         let mut total_gas = 0.0;
         for k in 0..GRID_BINS {
@@ -863,22 +869,22 @@ impl DiskGrid {
                 2.8 / tau
             } else {
                 // Outer FUV wind peaks near r_g and falls as r^-1.2
-                (0.75 / tau) * (rk / clear_front).powf(-1.2)
+                (0.75 / tau) * libm::pow(rk / clear_front, -1.2)
             };
-            let pe_decay = (-pe_profile * uv_switch * dt_myr).exp();
+            let pe_decay = libm::exp(-pe_profile * uv_switch * dt_myr);
             // Ongoing Artymowicz-Lubow (1994) binary tidal clearing maintains inner circumbinary cavity
             // & outer wide-companion tidal truncation against viscous spreading!
             let cb_tidal = if self.inner_cavity_au > 0.0 && rk < self.inner_cavity_au * 1.05 {
                 let depth = ((self.inner_cavity_au * 1.05 - rk) / (self.inner_cavity_au * 0.45))
                     .clamp(0.0, 2.0);
-                (-3.8 * depth * depth * dt_myr).exp()
+                libm::exp(-3.8 * depth * depth * dt_myr)
             } else {
                 1.0
             };
             let out_tidal = if self.outer_trunc_au > 0.0 && rk > self.outer_trunc_au * 0.98 {
                 let excess = ((rk - self.outer_trunc_au * 0.98) / (self.outer_trunc_au * 0.35))
                     .clamp(0.0, 3.0);
-                (-4.2 * excess * excess * dt_myr).exp()
+                libm::exp(-4.2 * excess * excess * dt_myr)
             } else {
                 1.0
             };
@@ -902,7 +908,7 @@ impl DiskGrid {
         // Separate stream so the planet and disk draws remain paired.
         let mut rng = StdRng::seed_from_u64(seed ^ 0x4f55_5445_5252_494e);
         let m_star = star_mass_solar.clamp(0.09, 3.5);
-        let mut scale = (24.0 * m_star.powf(0.60)).clamp(5.8, 38.0);
+        let mut scale = (24.0 * libm::pow(m_star, 0.60)).clamp(5.8, 38.0);
         if self.outer_trunc_au > 0. {
             scale = scale.min(self.outer_trunc_au * 0.85);
         }
@@ -919,9 +925,10 @@ impl DiskGrid {
             let omega = (m_star / centre.powi(3)).sqrt() * CODE_TIME_PER_MYR;
             // Grow over a local diffusion time w²/nu, with a 10 kyr floor.
             let growth_myr = ((width / hr).powi(2) / (self.alpha_visc * omega)).max(0.01);
-            let gaussian = if centre > inner * width.exp() && centre < outer / width.exp() {
+            let gaussian = if centre > inner * libm::exp(width) && centre < outer / libm::exp(width)
+            {
                 self.r
-                    .map(|r| (-0.5 * ((r / centre).ln() / width).powi(2)).exp())
+                    .map(|r| libm::exp(-0.5 * (libm::log(r / centre) / width).powi(2)))
             } else {
                 [0.; GRID_BINS] // no forcing in a cavity or beyond a tidal truncation
             };
@@ -937,7 +944,7 @@ impl DiskGrid {
 
     /// Annular inventory with partial cells at both boundaries.
     pub(crate) fn pebbles_between(&self, lo: f64, hi: f64) -> f64 {
-        let edge = (0.5 * self.d_ln_r).exp();
+        let edge = libm::exp(0.5 * self.d_ln_r);
         self.r
             .iter()
             .zip(self.sigma_p.iter())
@@ -952,10 +959,10 @@ impl DiskGrid {
     /// A stationary external pressure feature. Modify the pressure gradient
     /// used by the particles, without adding mass or prescribing a planet trap.
     pub(crate) fn enable_pressure_ring(&mut self, star_mass_solar: f64) {
-        let centre = 0.6 * (24.0 * star_mass_solar.powf(0.60)).clamp(5.8, 38.0);
+        let centre = 0.6 * (24.0 * libm::pow(star_mass_solar, 0.60)).clamp(5.8, 38.0);
         self.log_pressure_ring = Some(Box::new(self.r.map(|r| {
-            let x = (r / centre).ln() / 0.12;
-            (-0.5 * x * x).exp().ln_1p()
+            let x = libm::log(r / centre) / 0.12;
+            libm::log1p(libm::exp(-0.5 * x * x))
         })));
         self.update_pressure_and_stokes(star_mass_solar);
         self.pack_gpu_bins();
@@ -968,7 +975,7 @@ impl DiskGrid {
         for (k, ln_pk) in ln_p.iter_mut().enumerate() {
             let h = self.h_over_r[k] * self.r[k];
             let p_val = (self.sigma_g_eff[k].max(1e-7) * self.temp_k[k]) / h.max(1e-5);
-            *ln_pk = p_val.ln();
+            *ln_pk = libm::log(p_val);
         }
 
         if let Some(ring) = &self.log_pressure_ring {
@@ -1018,8 +1025,8 @@ impl DiskGrid {
         // Lambrechts & Johansen (2014) outward-moving pebble production front:
         // outer dust coagulates to drifting pebbles on local Keplerian timescale (~r^(3/2)),
         // sustaining outer 12-28 AU pebble supply at 1.5-4.5 Myr so Uranus/Neptune ice giants form!
-        let r_peb_front =
-            (2.2 + 16.5 * (age_myr / 2.4).clamp(0.0, 4.0).powf(2.0 / 3.0)) * m_star.cbrt();
+        let r_peb_front = (2.2 + 16.5 * libm::pow((age_myr / 2.4).clamp(0.0, 4.0), 2.0 / 3.0))
+            * libm::cbrt(m_star);
 
         // Weidenschilling radial drift speed v_r (AU / Myr):
         // v_r = -2 * St / (1 + St^2) * eta * v_K
@@ -1034,7 +1041,7 @@ impl DiskGrid {
             let growth_factor = if rk <= r_peb_front {
                 1.0
             } else {
-                0.42 + 0.58 * (-(rk - r_peb_front) / (0.35 * r_peb_front).max(1.0)).exp()
+                0.42 + 0.58 * libm::exp(-(rk - r_peb_front) / (0.35 * r_peb_front).max(1.0))
             };
             // Scaled to match Lambrechts & Johansen (2014) & ALMA ~3-4 Myr outer pebble-front supply
             let vr =
@@ -1088,7 +1095,7 @@ impl DiskGrid {
                 let mut sp = self.sigma_p[k];
                 // Silicate sublimation inside the 1450 K inner front (prevents artificial k=0 pileup!)
                 if self.temp_k[k] >= SILICATE_SUBLIMATION_K && sp > 0.0 {
-                    let sub_frac = (1.0 - (-8.0 * dt_sub).exp()).clamp(0.0, 0.85);
+                    let sub_frac = (1.0 - libm::exp(-8.0 * dt_sub)).clamp(0.0, 0.85);
                     let vapor_me = sp * sub_frac * self.area[k];
                     sp *= 1.0 - sub_frac;
                     self.sigma_g[k] += vapor_me / self.area[k];
@@ -1124,7 +1131,7 @@ impl DiskGrid {
             // Subtle warm ALMA dust-pileup glow along a circumbinary cavity edge (GG Tau / GW Ori ring!)
             let cb_rim = if self.inner_cavity_au > 0.0 {
                 let dr = (self.r[k] - self.inner_cavity_au * 1.18) / (self.inner_cavity_au * 0.26);
-                (0.55 * (-0.5 * dr * dr).exp()) as f32
+                (0.55 * libm::exp(-0.5 * dr * dr)) as f32
             } else {
                 0.0
             };

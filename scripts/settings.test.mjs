@@ -5,11 +5,25 @@ import { linkSettings, shareSettings } from '../static/settings.js';
 
 test('seed links keep exact inputs, including zero, and drop unused companions and stale overrides', () => {
   const params = new URLSearchParams('view=analysis&age=5&arch=trinary&mb=1&mc=1&osep=18&fine=1&model=free');
-  const base = { scenario: 'solar-analog', star_architecture: 'single', profile: 'standard' };
+  const base = { physics_version: '2', scenario: 'solar-analog', star_architecture: 'single', profile: 'standard' };
   const current = { ...base, star_mass_solar: 1.0123456789, migration_strength: 0 };
   shareSettings(params, current, base);
-  assert.equal(String(params), 'view=analysis&m=1.0123456789&mig=0');
-  assert.deepEqual(linkSettings(params, []), [['set_star_mass', 1.0123456789], ['set_migration_strength', 0]]);
+  assert.equal(String(params), 'view=analysis&physics=2&m=1.0123456789&mig=0');
+  assert.deepEqual(linkSettings(params, []), [['set_physics_version', '2'], ['set_star_mass', 1.0123456789], ['set_migration_strength', 0]]);
+});
+
+test('new runs use the default, old seeds use V1 and re-sharing pins the active version', () => {
+  const parse = query => linkSettings(new URLSearchParams(query), []);
+  assert.deepEqual(parse('scenario=solar-analog'), []);
+  assert.deepEqual(parse('seed=0'), [['set_physics_version', '1']]);
+  assert.deepEqual(parse('seed=0&physics=2'), [['set_physics_version', '2']]);
+  for (const query of ['physics=', 'seed=0&physics=3', 'physics=1&physics=2']) {
+    assert.throws(() => parse(query), /Unsupported physics version/);
+  }
+  const params = new URLSearchParams('seed=20260103&physics=2&age=5');
+  const cfg = { profile: 'standard', star_architecture: 'single', physics_version: '1' };
+  shareSettings(params, cfg, cfg);
+  assert.equal(String(params), 'seed=20260103&physics=1');
 });
 
 test('a triple restores its inner orbit before its outer orbit, regardless of parameter order', () => {
@@ -21,12 +35,12 @@ test('a triple restores its inner orbit before its outer orbit, regardless of pa
 });
 
 test('Discovery shares every applicable input even when unchanged', () => {
-  const cfg = { scenario: 'discovery', star_architecture: 'single', profile: 'standard', star_mass_solar: 1,
+  const cfg = { physics_version: '1', scenario: 'discovery', star_architecture: 'single', profile: 'standard', star_mass_solar: 1,
     disk_mass_mmsn: 1.4, metallicity: 1.15, disk_lifetime_myr: 4.8, migration_strength: 1, alpha_visc: .0005 };
   const params = new URLSearchParams();
   shareSettings(params, cfg, cfg);
   assert.deepEqual(Object.fromEntries(params), {
-    arch: 'single', m: '1', d: '1.4', z: '1.15', lt: '4.8', mig: '1', alpha: '0.0005',
+    physics: '1', arch: 'single', m: '1', d: '1.4', z: '1.15', lt: '4.8', mig: '1', alpha: '0.0005',
   });
 });
 

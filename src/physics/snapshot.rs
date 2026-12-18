@@ -312,6 +312,7 @@ impl Simulation {
         SystemTelemetry {
             scenario: self.config.scenario,
             scenario_label: self.config.scenario.label(),
+            physics_version: self.config.physics_version,
             profile: self.config.profile,
             fine_orbits: self.config.fine_orbits,
             star_architecture: self.config.star_architecture,
