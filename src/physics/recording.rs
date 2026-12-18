@@ -311,6 +311,25 @@ impl Simulation {
 }
 
 #[cfg(test)]
+impl Clip {
+    pub(super) fn assert_path(&self) {
+        assert!(self.closest < self.path.len());
+        assert!(self.path.len() <= SAMPLES + 3);
+        assert!(self.path.windows(2).all(|w| w[1].year >= w[0].year));
+        let sep = self.path[self.closest].position().length();
+        let contact = self.worlds[0].radius + self.worlds[1].radius;
+        if let Some(hit) = &self.impact {
+            assert!((sep / contact - 1.).abs() < 1e-5);
+            assert!(!hit.survivors.is_empty());
+            assert_eq!(self.path.len(), self.closest + 1);
+        } else {
+            assert!(sep > contact);
+            assert!(self.closest > 0 && self.closest + 1 < self.path.len());
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -362,22 +381,15 @@ mod tests {
         let mut resumed: Simulation = bitcode::decode(&bytes).unwrap();
         let clips = &resumed.recorder.clips;
         assert!(clips.len() <= PASSES + IMPACTS);
-        assert!(clips.iter().any(|c| c.impact.is_none()));
-        assert!(clips.iter().any(|c| c.impact.is_some()));
-        for c in clips {
-            assert!(c.closest < c.path.len());
-            assert!(c.path.len() <= SAMPLES + 3);
-            assert!(c.path.windows(2).all(|w| w[1].year >= w[0].year));
-            let sep = c.path[c.closest].position().length();
-            let contact = c.worlds[0].radius + c.worlds[1].radius;
-            if let Some(hit) = &c.impact {
-                assert!((sep / contact - 1.).abs() < 1e-5);
-                assert!(!hit.survivors.is_empty());
-                assert_eq!(c.path.len(), c.closest + 1);
-            } else {
-                assert!(sep > contact);
-                assert!(c.closest > 0 && c.closest + 1 < c.path.len());
-            }
+        // The chaotic disk can have different encounter counts across
+        // targets. Compare the library to the actual events in this run.
+        assert_eq!(
+            clips.iter().filter(|c| c.impact.is_some()).count(),
+            IMPACTS.min(recorded.total_impacts as usize)
+        );
+        assert_eq!(clips.len(), recorded.recorder.clips.len());
+        for clip in clips {
+            clip.assert_path();
         }
         recorded.recorder = Recorder::default();
         assert_eq!(bitcode::encode(&recorded), bitcode::encode(&control));

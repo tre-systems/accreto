@@ -601,7 +601,7 @@ fn physical_contacts_resolve_focusing_and_grazing_misses() {
                 body.water_me = 0.;
                 body.gas_me = 0.;
             }
-            sim.refresh_collision_radii();
+            sim.enable_recording();
             assert_eq!(sim.coll_rad_scratch, sim.phys_rad_scratch);
             let radius = sim.phys_rad_scratch.iter().sum::<f64>();
             let mu = 2. * EARTH_MASS_IN_SOLAR;
@@ -628,6 +628,7 @@ fn physical_contacts_resolve_focusing_and_grazing_misses() {
                     / sim.tick_parts as f64;
                 sim.parts_left -= units;
                 sim.forward_substep(dt, 0.);
+                sim.orbital_years += dt / CODE_TIME_PER_YEAR;
                 if sim.resolve_collisions_and_escapes(dt) {
                     break;
                 }
@@ -638,6 +639,16 @@ fn physical_contacts_resolve_focusing_and_grazing_misses() {
                 }
                 assert_ne!(sim.parts_left, 0);
             }
+            // A controlled hyperbola supplies both outcomes on every target.
+            let restored: Simulation = bitcode::decode(&bitcode::encode(&sim)).unwrap();
+            assert_eq!(restored.recorder.clips.len(), 1);
+            restored.recorder.clips[0].assert_path();
+            assert_eq!(
+                restored
+                    .recorder
+                    .has_impact(sim.bodies[0].id, sim.bodies[1].id, sim.age_myr),
+                q_over_r < 1.
+            );
             if q_over_r < 1. {
                 assert_eq!(sim.total_impacts, 1);
                 let track = sim.formation_track(sim.bodies[0].id).unwrap();
