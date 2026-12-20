@@ -4,7 +4,7 @@ import { basename, join, resolve } from 'node:path';
 
 const out = resolve(process.argv[2] ?? 'dist');
 const archived = ['physics', 'census', 'growth', 'frontiers', 'balance', 'stability'];
-const articles = [...archived, 'benchmarks'];
+const articles = [...archived, 'benchmarks', 'batch'];
 const guides = [...articles, ...archived.map(page => 'archive/2026-12-15/' + page)];
 const immutable = [];
 const read = file => readFileSync(join(out, file), 'utf8');
@@ -49,6 +49,7 @@ function clientModule(file) {
   for (const [, path] of read(file).matchAll(/from ['"]\.\/([\w./-]+\.js)['"]/g)) imports.add(path);
   const changes = [...imports].map(path => ['./' + path, './' + clientModule(path)]);
   if (file === 'playback.js') changes.push(['./orbit-worker.js', './' + clientModule('orbit-worker.js')]);
+  if (file === 'batch.js') changes.push(['./batch-worker.js', './' + clientModule('batch-worker.js')]);
   if (file === 'app.js') changes.push(['./pkg/accreto_bg.wasm', './' + wasm]);
   const name = asset(file, changes);
   modules.set(file, name);
@@ -76,7 +77,8 @@ for (const page of [...guides, '404']) {
     ['href="/article.css"', `href="/${css}"`],
   ];
   if (read(file).includes(`src="/${page}.js"`)) {
-    changes.push([`src="/${page}.js"`, `src="/${asset(page + '.js')}"`]);
+    const script = page === 'batch' ? clientModule('batch.js') : asset(page + '.js');
+    changes.push([`src="/${page}.js"`, `src="/${script}"`]);
   }
   rewrite(file, changes);
 }

@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Parallel Batch Runner · Accreto</title>
+    <meta
+      name="description"
+      content="Run multiple Accreto planetary system seeds in parallel across browser Web Workers, compare system architectures side-by-side on a shared log-distance axis, export CSV, and open any system in 3D."
+    />
+    <link rel="canonical" href="https://accreto.tre.systems/batch" />
+    <meta name="theme-color" content="#05070d" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/article.css" />
+    <style>
+      .study main,
+      .study .hero { max-width: 72rem; }
+      .batch-card {
+        background: rgba(12, 18, 34, 0.72);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 1.1rem 1.25rem;
+        margin: 1.25rem 0 1.5rem;
+      }
+      .batch-grid {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 0.85rem;
+        align-items: end;
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        min-width: 0;
+      }
+      .field label {
+        font-size: 0.72rem;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+      }
+      .field select,
+      .field input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 0.48rem 0.6rem;
+        border-radius: 8px;
+        border: 1px solid rgba(164, 198, 255, 0.22);
+        background: rgba(8, 13, 26, 0.9);
+        color: var(--ink);
+        font: 0.88rem/1.3 inherit;
+        color-scheme: dark;
+      }
+      .field select:focus-visible,
+      .field input:focus-visible {
+        outline: 2px solid var(--cyan);
+        outline-offset: 1px;
+      }
+      .seed-inline {
+        display: flex;
+        gap: 0.4rem;
+      }
+      .seed-inline input { flex: 1 1 auto; min-width: 0; }
+      .batch-overrides {
+        margin-top: 0.9rem;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        padding-top: 0.75rem;
+      }
+      .batch-overrides summary {
+        cursor: pointer;
+        font-size: 0.84rem;
+        color: var(--cyan);
+        user-select: none;
+      }
+      .overrides-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.75rem;
+        margin-top: 0.75rem;
+      }
+      .batch-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.75rem;
+        margin-top: 1rem;
+        padding-top: 0.9rem;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.4rem;
+        min-height: 36px;
+        padding: 0.45rem 0.95rem;
+        border-radius: 999px;
+        border: 1px solid rgba(164, 198, 255, 0.28);
+        background: rgba(122, 162, 247, 0.12);
+        color: var(--ink);
+        font: 600 0.84rem/1 inherit;
+        cursor: pointer;
+        text-decoration: none;
+        white-space: nowrap;
+        transition: background 0.14s ease, border-color 0.14s ease;
+      }
+      .btn:hover:not(:disabled) {
+        background: rgba(122, 162, 247, 0.24);
+        border-color: rgba(122, 162, 247, 0.6);
+      }
+      .btn[hidden] { display: none; }
+      .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+      .btn.primary {
+        background: rgba(86, 180, 255, 0.24);
+        border-color: rgba(114, 206, 255, 0.68);
+        color: #fff;
+      }
+      .btn.primary:hover:not(:disabled) {
+        background: rgba(86, 180, 255, 0.36);
+      }
+      .btn.danger {
+        background: rgba(244, 63, 94, 0.18);
+        border-color: rgba(244, 114, 134, 0.55);
+        color: #ffd1d9;
+      }
+      .btn.small {
+        min-height: 28px;
+        padding: 0.25rem 0.65rem;
+        font-size: 0.76rem;
+      }
+      .check-inline {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        font-size: 0.84rem;
+        color: var(--muted);
+        cursor: pointer;
+      }
+      .batch-status {
+        margin-left: auto;
+        font-size: 0.82rem;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .summary-strip {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 0.75rem;
+        margin: 1.25rem 0;
+      }
+      .metric-box {
+        background: rgba(12, 18, 34, 0.58);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 0.75rem 0.9rem;
+      }
+      .metric-box span {
+        display: block;
+        font-size: 0.72rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--muted);
+      }
+      .metric-box strong {
+        display: block;
+        margin-top: 0.25rem;
+        font-size: 1.35rem;
+        color: var(--cyan);
+        font-variant-numeric: tabular-nums;
+      }
+      .gallery-legend {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.9rem;
+        font-size: 0.78rem;
+        color: var(--muted);
+        margin: 0.5rem 0 0.75rem;
+      }
+      .legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+      }
+      .swatch {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        display: inline-block;
+      }
+      .gallery-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.6rem;
+      }
+      .run-row {
+        display: grid;
+        grid-template-columns: 11.5rem minmax(0, 1fr) 11rem;
+        gap: 0.75rem;
+        align-items: center;
+        background: rgba(10, 16, 30, 0.72);
+        border: 1px solid rgba(164, 198, 255, 0.14);
+        border-radius: 12px;
+        padding: 0.65rem 0.85rem;
+      }
+      .run-row.running {
+        border-color: rgba(114, 206, 255, 0.38);
+      }
+      .run-meta {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+        min-width: 0;
+      }
+      .run-seed {
+        font-weight: 700;
+        font-size: 0.86rem;
+        color: var(--ink);
+        font-variant-numeric: tabular-nums;
+      }
+      .run-sub {
+        font-size: 0.75rem;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .badge-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.28rem;
+        margin-top: 0.15rem;
+      }
+      .tag-pill {
+        font-size: 0.68rem;
+        padding: 0.1rem 0.45rem;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(255, 255, 255, 0.05);
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .tag-pill.hz { border-color: rgba(110, 231, 183, 0.45); color: #8af4c9; background: rgba(110, 231, 183, 0.1); }
+      .tag-pill.hj { border-color: rgba(255, 166, 102, 0.5); color: #ffc596; background: rgba(255, 166, 102, 0.12); }
+      .tag-pill.tight { border-color: rgba(244, 114, 182, 0.5); color: #fbcfe8; background: rgba(244, 114, 182, 0.12); }
+      .tag-pill.warm { border-color: rgba(245, 210, 142, 0.45); color: #f8dfa4; background: rgba(245, 210, 142, 0.1); }
+      .run-canvas-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 0.2rem;
+        min-width: 0;
+      }
+      .run-canvas {
+        display: block;
+        width: 100%;
+        height: 62px;
+        border-radius: 8px;
+        background: rgba(5, 8, 17, 0.85);
+        cursor: crosshair;
+      }
+      .run-probe {
+        min-height: 1.45em;
+        line-height: 1.45;
+        font-size: 0.75rem;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .progress-track {
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+        margin-top: 0.35rem;
+      }
+      .progress-fill {
+        height: 100%;
+        width: 0%;
+        background: linear-gradient(90deg, #56b4ff, #6ee7b7);
+        transition: width 0.18s ease;
+      }
+      .run-right {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 0.45rem;
+      }
+      .run-counts {
+        font-size: 0.78rem;
+        color: var(--ink);
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+      }
+      .empty-hint {
+        text-align: center;
+        color: var(--muted);
+        padding: 2rem 1rem;
+        border: 1px dashed rgba(164, 198, 255, 0.2);
+        border-radius: 12px;
+        font-size: 0.9rem;
+      }
+      @media (max-width: 960px) {
+        .batch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .overrides-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .summary-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .run-row { grid-template-columns: 1fr; }
+        .run-right { flex-direction: row; justify-content: space-between; align-items: center; }
+      }
+      @media (max-width: 540px) {
+        .batch-grid, .overrides-grid { grid-template-columns: 1fr; }
+        .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+    </style>
+  </head>
+  <body class="study">
+    <nav class="top">
+      <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
+      <span class="spacer"></span>
+      <a href="/physics">Physics</a>
+      <a href="/census">Census</a>
+      <a href="/balance">Balance</a>
+      <a href="/batch" aria-current="page">Batch</a>
+    </nav>
+
+    <header class="hero">
+      <p class="eyebrow">Headless WebAssembly · Parallel Web Workers</p>
+      <h1>Parallel Batch Runner</h1>
+      <p class="lede">
+        Run multiple seeds of any scenario and formation model simultaneously across CPU workers—with no 3D GPU overhead and without pausing in background tabs. Compare every system side-by-side on a shared logarithmic distance axis, export CSV, or click any run to inspect it live in 3D.
+      </p>
+    </header>
+
+    <main>
+      <form id="batch-form" class="batch-card" novalidate>
+        <div class="batch-grid">
+          <div class="field">
+            <label for="batch-scenario">Scenario</label>
+            <select id="batch-scenario" name="scenario">
+              <option value="solar-analog" selected>Solar System Analog</option>
+              <option value="discovery">Discovery · random disk</option>
+              <option value="compact-super-earths">Compact Super-Earths (M-Dwarf)</option>
+              <option value="hot-jupiter">Hot Jupiter Migration</option>
+              <option value="heavy-multi-giant">Heavy Metal-Rich Disk</option>
+              <option value="metal-poor-rocky">Metal-Poor Terrestrial</option>
+              <option value="grand-tack">Grand Tack Experiment</option>
+              <option value="trappist-resonant">TRAPPIST-1 Inspired</option>
+              <option value="circumbinary">Circumbinary (Kepler-47)</option>
+              <option value="wide-binary">Wide Binary (Alpha Cen)</option>
+              <option value="hierarchical-trinary">Hierarchical Triple</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="batch-model">Formation Model</label>
+            <select id="batch-model" name="model">
+              <option value="standard">Standard</option>
+              <optgroup label="Migration and dust">
+                <option value="kanagawa" selected>Kanagawa + rings</option>
+                <option value="inertia">Giant inertia</option>
+                <option value="faint-rings">Weak rings</option>
+                <option value="partial">Weak + inertia</option>
+                <option value="moderate">Moderate + inertia</option>
+                <option value="moderate-drift">Moderate + corotation</option>
+              </optgroup>
+              <optgroup label="Formation experiments">
+                <option value="structured">Evolving rings</option>
+                <option value="gradient">Wave torque</option>
+                <option value="trapped">Corotation traps</option>
+                <option value="receding">Receding inner edge</option>
+                <option value="balanced">Rings + traps</option>
+                <option value="evolution">Interiors + escape</option>
+              </optgroup>
+              <optgroup label="Experiments · Embryos &amp; Disk">
+                <option value="annulus">Inner annulus</option>
+                <option value="rocky">Larger rocky seeds</option>
+                <option value="concentrated">Annulus + rocky seeds</option>
+                <option value="icy">Larger icy seeds</option>
+                <option value="ring">Pressure ring</option>
+                <option value="icy-ring">Ring + icy seeds</option>
+                <option value="reduced">Reduced Type I</option>
+                <option value="linear">Linear Type I</option>
+                <option value="free">Linear without brake</option>
+                <option value="coupled">Ring + unbraked Type I</option>
+              </optgroup>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="batch-count">Batch Size (Seeds)</label>
+            <select id="batch-count" name="count">
+              <option value="4">4 systems</option>
+              <option value="8" selected>8 systems</option>
+              <option value="12">12 systems</option>
+              <option value="16">16 systems</option>
+              <option value="24">24 systems</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="batch-age">Target Age (Myr)</label>
+            <input id="batch-age" name="age" type="number" min="0.5" max="100" step="0.5" value="16.65" />
+          </div>
+
+          <div class="field">
+            <label for="batch-seed">Starting Seed</label>
+            <div class="seed-inline">
+              <input id="batch-seed" name="seed" type="text" inputmode="numeric" value="20260101" />
+              <button id="batch-random-seed" type="button" class="btn small" title="Pick a random starting seed">Random</button>
+            </div>
+          </div>
+        </div>
+
+        <details class="batch-overrides">
+          <summary>Optional disk &amp; solver overrides (leave blank for scenario defaults)</summary>
+          <div class="overrides-grid">
+            <div class="field">
+              <label for="ov-disk">Disk Mass (0.3–3.0×)</label>
+              <input id="ov-disk" type="number" min="0.3" max="3.0" step="0.05" placeholder="Default" />
+            </div>
+            <div class="field">
+              <label for="ov-z">Metallicity (0.25–3.0 Z☉)</label>
+              <input id="ov-z" type="number" min="0.25" max="3.0" step="0.05" placeholder="Default" />
+            </div>
+            <div class="field">
+              <label for="ov-lt">Disk Lifetime (1.5–10 Myr)</label>
+              <input id="ov-lt" type="number" min="1.5" max="10" step="0.1" placeholder="Default" />
+            </div>
+            <div class="field">
+              <label for="ov-mig">Migration (0–2.5×)</label>
+              <input id="ov-mig" type="number" min="0" max="2.5" step="0.05" placeholder="Default" />
+            </div>
+            <div class="field">
+              <label for="ov-slope">Density Slope p (0.5–1.5)</label>
+              <input id="ov-slope" type="number" min="0.5" max="1.5" step="0.05" placeholder="Default (1.0)" />
+            </div>
+            <div class="field">
+              <label for="ov-alpha">Viscosity α (×10⁻⁴, 2.0–12.5)</label>
+              <input id="ov-alpha" type="number" min="2.0" max="12.5" step="0.1" placeholder="Default (4.0)" />
+            </div>
+            <div class="field">
+              <label for="ov-physics">Physics Version</label>
+              <select id="ov-physics">
+                <option value="2" selected>V2 · Current</option>
+                <option value="1">V1 · Classic</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="ov-fine">Post-Gas Gravity Steps</label>
+              <select id="ov-fine">
+                <option value="normal" selected>Standard steps</option>
+                <option value="fine">Fine steps · slower</option>
+              </select>
+            </div>
+          </div>
+        </details>
+
+        <div class="batch-actions">
+          <button id="batch-run-btn" type="submit" class="btn primary">Run Batch ▶</button>
+          <button id="batch-stop-btn" type="button" class="btn danger" hidden>Stop</button>
+          <button id="batch-csv-btn" type="button" class="btn" disabled>Export CSV</button>
+          <label class="check-inline">
+            <input id="batch-solar-ref" type="checkbox" checked />
+            <span>Solar System ticks</span>
+          </label>
+          <span id="batch-status" class="batch-status" role="status" aria-live="polite">Ready</span>
+        </div>
+      </form>
+
+      <section class="summary-strip" aria-label="Batch summary">
+        <div class="metric-box"><span>Completed</span><strong id="sum-done">0 / 0</strong></div>
+        <div class="metric-box"><span>Median planets</span><strong id="sum-planets">—</strong></div>
+        <div class="metric-box"><span>Gas-giant hosts</span><strong id="sum-giants">—</strong></div>
+        <div class="metric-box"><span>Hot Jupiters (&lt;0.1 AU)</span><strong id="sum-hj">—</strong></div>
+        <div class="metric-box"><span>Warm giants (&lt;2 AU)</span><strong id="sum-warm">—</strong></div>
+        <div class="metric-box"><span>HZ rocky hosts</span><strong id="sum-hz">—</strong></div>
+      </section>
+
+      <section aria-label="Simulated planetary systems">
+        <div class="gallery-legend">
+          <span class="legend-item"><i class="swatch" style="background:#e8a468"></i>Rocky</span>
+          <span class="legend-item"><i class="swatch" style="background:#ff8a5b"></i>Molten</span>
+          <span class="legend-item"><i class="swatch" style="background:#4fd1c5"></i>Volatile-rich</span>
+          <span class="legend-item"><i class="swatch" style="background:#67d6ff"></i>Sub-Neptune</span>
+          <span class="legend-item"><i class="swatch" style="background:#5c9eff"></i>Ice Giant</span>
+          <span class="legend-item"><i class="swatch" style="background:#f5d28e"></i>Gas Giant</span>
+          <span class="legend-item"><i class="swatch" style="background:rgba(110,231,183,0.45)"></i>Mature HZ</span>
+          <span class="legend-item"><i class="swatch" style="background:#6be6ff"></i>Snow line</span>
+          <span>Hover any planet dot for details · Shared log axis: 0.04 → 60 AU</span>
+        </div>
+        <div id="gallery-list" class="gallery-list">
+          <div class="empty-hint">
+            Choose a scenario, formation model, and target age above, then press <strong>Run Batch ▶</strong> to integrate seeds in parallel across CPU workers.
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <nav aria-label="Accreto documentation" class="doc-nav">
+        <a href="/">Simulator</a> ·
+        <a href="/batch" aria-current="page">Batch runner</a> ·
+        <a href="/physics">Physics guide</a> ·
+        <a href="/census">Planet census</a> ·
+        <a href="/growth">Formation</a> ·
+        <a href="/frontiers">Population &amp; surveys</a> ·
+        <a href="/balance">Migration &amp; dust</a> ·
+        <a href="/stability">Orbital stability</a> ·
+        <a href="/benchmarks">Native benchmarks</a>
+      </nav>
+      <p class="footer-meta"><a href="https://github.com/tre-systems/accreto" target="_blank" rel="noopener noreferrer">Source on GitHub</a> · <a href="https://tre.systems/">Total Reality Engineering</a></p>
+    </footer>
+
+    <script type="module" src="/batch.js"></script>
+  </body>
+</html>
