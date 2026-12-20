@@ -5,14 +5,10 @@ export const SPEED_MAX = 100;
 export const FOLLOW_MAX = 10;
 export const REPLAY_SPEED = 10;
 export const DEFAULT_SPEED = 0.3;
-const IDLE_MS_DESKTOP = 2800;
-const IDLE_MS_TOUCH = 3500;
 
 export const INFO = {
   'scenario-select':
     'Choose the stars and starting disk. Changing the preset restarts the simulation.',
-  'speed-slider':
-    'Choose a target from 0.00001× to 100×. Both clocks slow together when calculations need more time. Pause or go below 0.18× to see moons.',
   'autopilot-toggle':
     'The camera circles the system during playback. Pause to hold the view, or drag, pinch or scroll to take control.',
   'view-select':
@@ -107,6 +103,7 @@ export function formatGasDust(z) {
 export function setupConfigControls(app, signal, onDraftChange) {
   const applyReseedWrap = document.getElementById('apply-reseed-wrap');
   const physicsDirtyDot = document.getElementById('physics-dirty-dot');
+  const hudDirtyDot = document.getElementById('hud-dirty-dot');
 
   const starArchSelect = document.getElementById('star-arch-select');
   const starMassLabel = document.getElementById('star-mass-label');
@@ -122,6 +119,7 @@ export function setupConfigControls(app, signal, onDraftChange) {
   const setPhysicsDirty = (dirty) => {
     if (applyReseedWrap) applyReseedWrap.hidden = !dirty;
     if (physicsDirtyDot) physicsDirtyDot.hidden = !dirty;
+    if (hudDirtyDot) hudDirtyDot.hidden = !dirty;
   };
 
   const sliders = Object.entries(parameters).filter(([, p]) => p.id).map(([key, p]) => ({
@@ -232,203 +230,116 @@ export function setupConfigControls(app, signal, onDraftChange) {
 }
 
 export function setupControlPanel(onOpenStateChange) {
-  const panel = document.getElementById('controls');
+  const panel = document.getElementById('epoch-stamp');
   const handle = document.getElementById('controls-toggle');
-  const shortcutsPopover = document.getElementById('shortcuts-popover');
+  const drawer = document.getElementById('controls-body');
+  const tabs = Array.from(drawer.querySelectorAll('[role="tab"]'));
+  const tabPanels = Array.from(drawer.querySelectorAll('[role="tabpanel"]'));
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+  const narrowScreen = window.matchMedia && window.matchMedia('(max-width: 640px)');
 
   let opened = false;
-  let hovering = false;
-  let dragging = false;
-  let moved = false;
-  let idleTimer = null;
-  let infoOpenCheck = () => false;
+  let hideTimer = null;
 
-  const isAnyPopoverOpen = () => {
-    const shortcutsOpen = shortcutsPopover && shortcutsPopover.matches(':popover-open');
-    return Boolean(shortcutsOpen || infoOpenCheck());
-  };
-
-  const isKeyboardFocused = () => Boolean(panel.querySelector(':focus-visible'));
-
-  const scheduleHide = (ms) => {
-    clearTimeout(idleTimer);
-    if (opened || hovering || dragging || isKeyboardFocused() || isAnyPopoverOpen()) {
-      panel.classList.remove('chrome-hidden');
-      return;
-    }
-    const delay = ms ?? (isCoarsePointer() ? IDLE_MS_TOUCH : IDLE_MS_DESKTOP);
-    idleTimer = setTimeout(() => {
-      if (!opened && !hovering && !dragging && !isKeyboardFocused() && !isAnyPopoverOpen()) {
-        panel.classList.add('chrome-hidden');
-      }
-    }, delay);
-  };
-
-  const wakeChrome = (customMs) => {
-    panel.classList.remove('chrome-hidden');
-    scheduleHide(customMs);
-  };
-
-  const setCollapsed = (collapsed) => {
-    opened = !collapsed;
-    panel.classList.toggle('collapsed', collapsed);
+  const setOpen = (next) => {
+    const target = Boolean(next);
+    if (target === opened && drawer.hidden === !target) return;
+    opened = target;
+    panel.classList.toggle('collapsed', !opened);
     document.body.classList.toggle('panel-open', opened);
     handle.setAttribute('aria-expanded', String(opened));
-    handle.title = collapsed ? 'Show controls (drag to move)' : 'Hide controls (drag to move)';
+    handle.title = opened ? 'Hide controls (C, , or Esc)' : 'Show controls (C or ,)';
+
+    clearTimeout(hideTimer);
     if (opened) {
-      panel.classList.remove('chrome-hidden');
-      clearTimeout(idleTimer);
+      if (drawer.hidden) {
+        drawer.hidden = false;
+        // Force reflow once so grid-template-rows transitions cleanly from 0fr -> 1fr.
+        drawer.getBoundingClientRect();
+      }
+      drawer.classList.add('is-open');
     } else {
-      scheduleHide();
+      drawer.classList.remove('is-open');
+      if (reducedMotion?.matches) {
+        drawer.hidden = true;
+      } else {
+        hideTimer = setTimeout(() => {
+          if (!opened) drawer.hidden = true;
+        }, 230);
+      }
     }
+
     if (onOpenStateChange) onOpenStateChange(opened);
   };
 
-  const moveTo = (left, top) => {
-    panel.style.left = `${left}px`;
-    panel.style.top = `${top}px`;
-    panel.style.right = 'auto';
-    panel.style.bottom = 'auto';
-  };
-
-  const clampIntoView = () => {
-    if (!panel.style.left) return;
-    const r = panel.getBoundingClientRect();
-    const pad = 8;
-    const maxL = Math.max(pad, window.innerWidth - r.width - pad);
-    const maxT = Math.max(pad, window.innerHeight - r.height - pad);
-    moveTo(
-      Math.max(pad, Math.min(parseFloat(panel.style.left), maxL)),
-      Math.max(pad, Math.min(parseFloat(panel.style.top), maxT)),
-    );
-  };
-
-  // Draggable cog handle (matches Galacto)
-  let startX = 0;
-  let startY = 0;
-  let baseLeft = 0;
-  let baseTop = 0;
-
-  handle.addEventListener('pointerdown', (e) => {
-    dragging = true;
-    moved = false;
-    clearTimeout(idleTimer);
-    const r = panel.getBoundingClientRect();
-    baseLeft = r.left;
-    baseTop = r.top;
-    startX = e.clientX;
-    startY = e.clientY;
-    handle.setPointerCapture(e.pointerId);
-  });
-
-  handle.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    const dx = e.clientX - startX;
-    const dy = e.clientY - startY;
-    if (!moved && Math.hypot(dx, dy) > 4) moved = true;
-    if (!moved) return;
-    moveTo(baseLeft + dx, baseTop + dy);
-    document.body.classList.add('panel-dragged');
-    clampIntoView();
-  });
-
-  const endDrag = (e) => {
-    if (!dragging) return;
-    dragging = false;
-    try {
-      handle.releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore if capture already released
+  const selectTab = (tabId, focusTab = false) => {
+    const target = tabs.find((t) => t.id === tabId) || tabs[0];
+    if (!target) return;
+    for (const tab of tabs) {
+      const selected = tab === target;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
     }
-    scheduleHide();
+    for (const tabPanel of tabPanels) {
+      tabPanel.hidden = tabPanel.getAttribute('aria-labelledby') !== target.id;
+    }
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (focusTab) target.focus({ preventScroll: true });
   };
 
-  handle.addEventListener('pointerup', endDrag);
-  handle.addEventListener('pointercancel', endDrag);
+  for (let idx = 0; idx < tabs.length; idx++) {
+    const tab = tabs[idx];
+    tab.addEventListener('click', () => selectTab(tab.id));
+    tab.addEventListener('keydown', (e) => {
+      let nextIdx = -1;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = tabs.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        selectTab(tabs[nextIdx].id, true);
+      }
+    });
+  }
 
   handle.addEventListener('click', (e) => {
-    if (moved) {
-      moved = false;
-      return;
-    }
-    const nextCollapsed = opened;
-    setCollapsed(nextCollapsed);
-    // Pointer click (detail > 0) shouldn't trap focus on the collapsed cog and block auto-fade
-    if (nextCollapsed && e.detail > 0) {
+    const nextOpen = !opened;
+    setOpen(nextOpen);
+    // Pointer collapse shouldn't leave a focus ring stuck on the button.
+    if (!nextOpen && e.detail > 0) {
       handle.blur();
     }
-    clampIntoView();
   });
 
-  panel.addEventListener('pointerenter', () => {
-    hovering = true;
-    panel.classList.remove('chrome-hidden');
-    clearTimeout(idleTimer);
-  });
-
-  panel.addEventListener('pointerleave', () => {
-    hovering = false;
-    scheduleHide();
-  });
-
-  panel.addEventListener('focusin', () => {
-    panel.classList.remove('chrome-hidden');
-    clearTimeout(idleTimer);
-  });
-
-  panel.addEventListener('focusout', () => {
-    // Allow focus to settle on next target before deciding to schedule hide
-    requestAnimationFrame(() => scheduleHide());
-  });
-
-  // Ignore small pointer movements so the controls stay hidden.
-  let lastWakeX = -999;
-  let lastWakeY = -999;
-  window.addEventListener(
-    'pointermove',
-    (e) => {
-      if (Math.hypot(e.clientX - lastWakeX, e.clientY - lastWakeY) < 2) return;
-      lastWakeX = e.clientX;
-      lastWakeY = e.clientY;
-      wakeChrome();
-    },
-    { passive: true },
-  );
+  // On desktop (> 640px), keep controls open while orbiting/zooming the 3D scene.
+  // On narrow mobile screens, tapping outside the panel collapses it to reveal the view.
   window.addEventListener('pointerdown', (e) => {
-    wakeChrome();
-    if (opened && !panel.contains(e.target) && !e.target.closest?.('#info-popover')) {
-      setCollapsed(true);
+    if (
+      opened &&
+      narrowScreen?.matches &&
+      !panel.contains(e.target) &&
+      !e.target.closest?.('#info-popover, #shortcuts-popover, #epoch-guide, #system-lab, #hud-restore-btn')
+    ) {
+      setOpen(false);
     }
   });
-  window.addEventListener('keydown', () => wakeChrome(), { passive: true });
-  window.addEventListener('resize', clampIntoView);
-
-  if (shortcutsPopover) {
-    shortcutsPopover.addEventListener('toggle', () => scheduleHide());
-  }
-
-  // On touch screens, briefly reveal the cog on boot so users discover it, then fade away.
-  if (isCoarsePointer()) {
-    wakeChrome(2500);
-  }
 
   return {
     isOpen: () => opened,
-    collapse: () => setCollapsed(true),
+    collapse: () => setOpen(false),
+    selectTab,
     toggleFromKeyboard: () => {
-      const nextCollapsed = opened;
-      setCollapsed(nextCollapsed);
-      if (!nextCollapsed) {
-        document.getElementById('scenario-select')?.focus();
+      const nextOpen = !opened;
+      setOpen(nextOpen);
+      if (nextOpen) {
+        selectTab('tab-run', true);
       } else {
-        handle.focus();
+        handle.focus({ preventScroll: true });
       }
-      clampIntoView();
     },
-    wake: wakeChrome,
-    setInfoOpenCheck: (fn) => {
-      infoOpenCheck = fn;
-    },
+    wake: () => {},
+    setInfoOpenCheck: () => {},
   };
 }
 
@@ -466,7 +377,7 @@ export function setupInfoButtons(panelCtrl) {
     const r = btn.getBoundingClientRect();
     const pw = pop.offsetWidth;
     const ph = pop.offsetHeight;
-    const bodyEl = document.getElementById('controls-body');
+    const bodyEl = document.getElementById('epoch-stamp');
     let left;
     let top;
     if (window.innerWidth >= 680 && bodyEl) {
@@ -527,7 +438,7 @@ export function setupInfoButtons(panelCtrl) {
       close();
     }
   });
-  document.getElementById('controls-body')?.addEventListener('scroll', close, { passive: true });
+  document.querySelector('.hud-panels')?.addEventListener('scroll', close, { passive: true });
   window.addEventListener('resize', close);
   panelCtrl.setInfoOpenCheck(() => !pop.hidden);
 

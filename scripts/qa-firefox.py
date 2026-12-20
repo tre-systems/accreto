@@ -96,10 +96,7 @@ def check(browser, base, downloads):
 
     def check_speed():
         clock = element("clock-speed-slider")
-        drawer = element("speed-slider")
-        assert clock.get_property("value") == drawer.get_property("value")
         label = clock.get_attribute("aria-valuetext")
-        assert label == drawer.get_attribute("aria-valuetext")
         assert label == element("clock-speed-readout").text
         return float(label.removesuffix("×"))
 

@@ -85,18 +85,38 @@
       <button id="encounter-follow-btn" type="button" class="mini-pill" hidden>Follow</button>
     </div>
 
-    <!-- Top-right epoch clock + quick speed control (ON by default; toggled via Clock switch or T) -->
-    <aside id="epoch-stamp" class="epoch-stack" aria-label="Simulation age, epoch, and playback speed" hidden>
-      <button type="button" class="glass-card epoch-pill" aria-label="Explore the current formation stage and clocks" popovertarget="epoch-guide" title="Explore this stage of formation">
-        <span id="stamp-dot" class="epoch-dot" aria-hidden="true"></span>
-        <span id="stamp-epoch">Epoch I · Early Disk</span>
-        <span class="stamp-sep" aria-hidden="true">·</span>
-        <span id="stamp-age" class="tabular">0.00 Myr</span>
-        <span class="stamp-sep" aria-hidden="true">·</span>
-        <span id="stamp-orbits" class="tabular">0.0 orbital yr</span>
-        <span class="info-mark" aria-hidden="true">i</span>
-      </button>
-      <div class="glass-card clock-speed-pill">
+    <!-- Minimal chip shown only when the main top-right control card is hidden via Clock/T -->
+    <button
+      id="hud-restore-btn"
+      type="button"
+      class="glass-card hud-restore-btn"
+      aria-label="Show controls and clock"
+      title="Show controls and clock (T or C)"
+      hidden
+    >
+      <span class="controls-icon" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 6l4 4 4-4"/>
+        </svg>
+      </span>
+      <span>Controls</span>
+    </button>
+
+    <!-- Unified top-left control card: rests at Epoch + Speed, expands on hover/focus/tap into tabs -->
+    <aside id="epoch-stamp" class="glass-card hud-card collapsed" aria-label="Simulation controls, age, epoch, and playback speed">
+      <div class="hud-head">
+        <button type="button" class="epoch-pill" aria-label="Explore the current formation stage and clocks" popovertarget="epoch-guide" title="Explore this stage of formation">
+          <span id="stamp-dot" class="epoch-dot" aria-hidden="true"></span>
+          <span id="stamp-epoch">I · Early T-Tauri Disk</span>
+          <span class="stamp-sep" aria-hidden="true">·</span>
+          <span id="stamp-age" class="tabular">0.00 Myr</span>
+          <span class="stamp-sep" aria-hidden="true">·</span>
+          <span id="stamp-orbits" class="tabular">0.0 orb yr</span>
+          <span class="info-mark" aria-hidden="true">i</span>
+        </button>
+      </div>
+
+      <div class="clock-speed-pill">
         <button
           id="clock-play-btn"
           type="button"
@@ -109,7 +129,7 @@
         </button>
         <input
           id="clock-speed-slider"
-          title="Target speed up to 100×. Open the clock to see the measured rate during fast playback."
+          title="Target speed up to 100×. Open the clock readout to see the measured rate during fast playback."
           type="range"
           min="0"
           max="100"
@@ -118,30 +138,456 @@
           aria-label="Simulation speed"
         />
         <span id="clock-speed-readout" class="readout clock-speed-readout">0.30×</span>
-      </div>
-      <div class="glass-card view-switch" role="group" aria-label="Simulation view">
-        <button type="button" id="formation-btn" aria-pressed="true" title="Watch planets grow in the evolving disk">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="2"/><ellipse cx="10" cy="10" rx="9" ry="4" transform="rotate(-28 10 10)"/></svg>Formation
-        </button>
-        <button type="button" id="flow-btn" aria-pressed="false" aria-controls="flow-panel" title="Trace the movement of pebbles">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6c6 4 9-6 16-2M2 11c6 4 9-6 16-2M2 16c6 4 9-6 16-2"/></svg>Flow
-        </button>
-        <button type="button" id="orrery-btn" aria-pressed="false" aria-controls="orrery-panel" title="Hold formation and explore orbital motion">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="2"/><path d="M15 4a8 8 0 1 0 3 6"/><circle cx="17" cy="6" r="2"/></svg>Orrery
-        </button>
-      </div>
-      <div id="story-launch" class="glass-card view-switch">
-        <button type="button" id="setup-open" aria-haspopup="dialog" title="Configure disk, seed, and stop age before running (P)">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="1.8" fill="currentColor"/><circle cx="13" cy="10" r="1.8" fill="currentColor"/><circle cx="8" cy="15" r="1.8" fill="currentColor"/></svg>Setup
-        </button>
-        <button type="button" id="history-open" aria-haspopup="dialog">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6a8 8 0 1 1 0 8M3 2v5h5M10 6v4l3 2"/></svg>History
-        </button>
-        <button type="button" id="replays-open" aria-haspopup="dialog">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l12 7-12 7Z"/></svg>Replays <span id="replay-count">0</span>
+        <button
+          id="controls-toggle"
+          type="button"
+          class="hud-toggle"
+          aria-expanded="false"
+          aria-controls="controls-body"
+          title="Show controls (C or ,)"
+        >
+          <span id="hud-dirty-dot" class="dirty-dot" hidden aria-hidden="true"></span>
+          <svg class="hud-sliders-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
+            <circle cx="5.5" cy="4.5" r="1.3" fill="currentColor" stroke="none" />
+            <circle cx="10.5" cy="8" r="1.3" fill="currentColor" stroke="none" />
+            <circle cx="6.5" cy="11.5" r="1.3" fill="currentColor" stroke="none" />
+          </svg>
+          <span class="hud-toggle-label">Controls</span>
+          <svg class="hud-chevron" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 6l4 4 4-4" />
+          </svg>
         </button>
       </div>
-      <section class="glass-card view-detail" id="flow-panel" aria-label="Pebble flow" hidden>
+
+      <div id="controls-body" class="hud-drawer" role="region" aria-label="Simulation controls" hidden>
+        <div class="hud-drawer-clip">
+          <div class="hud-drawer-inner">
+            <!-- Quick mode switch & story links -->
+            <div class="hud-quick-row">
+              <div class="view-switch" role="group" aria-label="Simulation view">
+                <button type="button" id="formation-btn" aria-pressed="true" title="Watch planets grow in the evolving disk">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="2"/><ellipse cx="10" cy="10" rx="9" ry="4" transform="rotate(-28 10 10)"/></svg>Formation
+                </button>
+                <button type="button" id="flow-btn" aria-pressed="false" aria-controls="flow-panel" title="Trace the movement of pebbles">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6c6 4 9-6 16-2M2 11c6 4 9-6 16-2M2 16c6 4 9-6 16-2"/></svg>Flow
+                </button>
+                <button type="button" id="orrery-btn" aria-pressed="false" aria-controls="orrery-panel" title="Hold formation and explore orbital motion">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="2"/><path d="M15 4a8 8 0 1 0 3 6"/><circle cx="17" cy="6" r="2"/></svg>Orrery
+                </button>
+              </div>
+              <div id="story-launch" class="story-strip">
+                <button type="button" id="history-open" aria-haspopup="dialog" title="Planet history">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6a8 8 0 1 1 0 8M3 2v5h5M10 6v4l3 2"/></svg>History
+                </button>
+                <button type="button" id="replays-open" aria-haspopup="dialog" title="Encounter replays">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l12 7-12 7Z"/></svg>Replays <span id="replay-count">0</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Accessible 4-tab bar -->
+            <div class="hud-tabs" role="tablist" aria-label="Control categories">
+              <button type="button" role="tab" id="tab-run" aria-selected="true" tabindex="0">Run</button>
+              <button type="button" role="tab" id="tab-disk" aria-selected="false" tabindex="-1">
+                Disk<span id="physics-dirty-dot" class="dirty-dot" hidden aria-hidden="true"></span>
+              </button>
+              <button type="button" role="tab" id="tab-view" aria-selected="false" tabindex="-1">View</button>
+              <button type="button" role="tab" id="tab-system" aria-selected="false" tabindex="-1">System</button>
+            </div>
+
+            <!-- Tab panels -->
+            <div class="hud-panels">
+              <!-- RUN TAB -->
+              <div role="tabpanel" id="panel-run" class="hud-panel" aria-labelledby="tab-run">
+                <div class="control">
+                  <label for="scenario-select">Scenario</label>
+                  <select id="scenario-select">
+                    <option value="discovery">Discovery · random disk</option>
+                    <optgroup label="Single-Star Systems">
+                      <option value="solar-analog" selected>Solar System Analog</option>
+                      <option value="compact-super-earths">Compact Super-Earths (M-Dwarf)</option>
+                      <option value="hot-jupiter">Hot Jupiter Migration</option>
+                      <option value="heavy-multi-giant">Heavy Metal-Rich Disk</option>
+                      <option value="metal-poor-rocky">Metal-Poor Terrestrial</option>
+                      <option value="grand-tack">Grand Tack Experiment</option>
+                      <option value="trappist-resonant">TRAPPIST-1 Inspired</option>
+                    </optgroup>
+                    <optgroup label="Binary &amp; Trinary Systems">
+                      <option value="circumbinary">Circumbinary (Kepler-47)</option>
+                      <option value="wide-binary">Wide Binary (Alpha Cen)</option>
+                      <option value="hierarchical-trinary">Hierarchical Triple</option>
+                    </optgroup>
+                  </select>
+                  <button
+                    id="restart-btn"
+                    type="button"
+                    class="icon-btn"
+                    aria-label="Restart with new seed"
+                    title="New seed restart (Shift+R)"
+                  >
+                    ↻
+                  </button>
+                </div>
+
+                <form id="seed-form" class="control seed-row" autocomplete="off">
+                  <label for="seed-input">Seed</label>
+                  <input
+                    id="seed-input"
+                    name="seed"
+                    type="text"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    enterkeyhint="go"
+                    placeholder="Seed or Share URL"
+                  />
+                  <button id="seed-load-btn" type="submit" class="mini-pill" title="Replay from pasted seed or Share URL">Replay</button>
+                </form>
+
+                <div class="lab-launch">
+                  <button id="open-setup" type="button" aria-haspopup="dialog" title="Configure disk and seed before running (P)">Setup <span>↗</span></button>
+                  <button id="open-discover" type="button" aria-haspopup="dialog">Discover <span>↗</span></button>
+                  <button id="open-compare" type="button" aria-haspopup="dialog">Compare <span>↗</span></button>
+                  <button id="open-analysis" type="button" aria-haspopup="dialog" title="Orbital analysis (X)">Analysis <span>↗</span></button>
+                </div>
+
+                <div class="control-group" role="group" aria-labelledby="events-group-label">
+                  <div class="group-head">
+                    <span class="group-label" id="events-group-label">Cosmic Events</span>
+                    <button
+                      id="events-info-btn"
+                      type="button"
+                      class="info"
+                      aria-expanded="false"
+                      aria-label="About Cosmic Events"
+                      data-info="Inject an unbound ~1.2 M♃ rogue giant intruder or trigger a passing 0.45–0.75 M☉ field star flyby to perturb orbits and carve tidal arms."
+                    >
+                      ?
+                    </button>
+                  </div>
+                  <div class="event-row">
+                    <button id="btn-rogue-planet" type="button" class="event-pill">
+                      Rogue Planet
+                    </button>
+                    <button id="btn-star-flyby" type="button" class="event-pill">
+                      Star Flyby
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- DISK TAB -->
+              <div role="tabpanel" id="panel-disk" class="hud-panel" aria-labelledby="tab-disk" hidden>
+                <div class="details-actions sticky-apply" id="apply-reseed-wrap" hidden>
+                  <span class="apply-note">Unsaved edits</span>
+                  <div class="apply-btns">
+                    <button id="discard-config" type="button" class="mini-pill">Cancel</button>
+                    <button id="apply-reseed-btn" type="button" class="reseed-pill">
+                      Apply (Same Seed) ↻
+                    </button>
+                  </div>
+                </div>
+                <div class="control">
+                  <label for="star-arch-select">Star System</label>
+                  <select id="star-arch-select">
+                    <option value="single" selected>Single Star</option>
+                    <option value="close-binary">Close Binary (P-type)</option>
+                    <option value="wide-binary">Wide Binary (S-type)</option>
+                    <option value="trinary">Hierarchical Trinary</option>
+                  </select>
+                </div>
+                <div class="control">
+                  <label for="star-mass-slider" id="star-mass-label">Star Mass</label>
+                  <input id="star-mass-slider" type="range" min="0.10" max="2.00" step="0.01" value="1.00" />
+                  <span id="star-mass-readout" class="readout">1.00 M☉</span>
+                </div>
+                <div class="control" id="comp-mass-row" hidden>
+                  <label for="comp-mass-slider">Star B Mass</label>
+                  <input id="comp-mass-slider" type="range" min="0.10" max="1.50" step="0.01" value="0.46" />
+                  <span id="comp-mass-readout" class="readout">0.46 M☉</span>
+                </div>
+                <div class="control" id="binary-sep-row" hidden>
+                  <label for="binary-sep-slider" id="binary-sep-label">Binary Sep</label>
+                  <input id="binary-sep-slider" type="range" min="0.15" max="0.65" step="0.01" value="0.46" />
+                  <span id="binary-sep-readout" class="readout">0.46 AU</span>
+                </div>
+                <div class="control" id="binary-ecc-row" hidden>
+                  <label for="binary-ecc-slider">Binary Ecc</label>
+                  <input id="binary-ecc-slider" type="range" min="0.00" max="0.38" step="0.01" value="0.10" />
+                  <span id="binary-ecc-readout" class="readout">0.10</span>
+                </div>
+                <div class="control" id="outer-mass-row" hidden>
+                  <label for="outer-mass-slider">Star C Mass</label>
+                  <input id="outer-mass-slider" type="range" min="0.10" max="1.20" step="0.01" value="0.62" />
+                  <span id="outer-mass-readout" class="readout">0.62 M☉</span>
+                </div>
+                <div class="control" id="outer-sep-row" hidden>
+                  <label for="outer-sep-slider">Star C Orbit</label>
+                  <input id="outer-sep-slider" type="range" min="16.0" max="40.0" step="0.02" value="26.0" />
+                  <span id="outer-sep-readout" class="readout">26.0 AU</span>
+                </div>
+                <div class="control">
+                  <label for="disk-mass-slider">Disk Mass</label>
+                  <input id="disk-mass-slider" type="range" min="0.30" max="3.00" step="0.01" value="1.25" />
+                  <span id="disk-mass-readout" class="readout">1.25×</span>
+                </div>
+                <div class="control">
+                  <label for="metallicity-slider">Metallicity</label>
+                  <input id="metallicity-slider" type="range" min="0.25" max="3.00" step="0.01" value="1.15" />
+                  <span id="metallicity-readout" class="readout">1.15 Z☉</span>
+                </div>
+                <div class="control">
+                  <label for="lifetime-slider">Lifetime</label>
+                  <input id="lifetime-slider" type="range" min="1.5" max="10.0" step="0.1" value="4.8" />
+                  <span id="lifetime-readout" class="readout">4.8 Myr</span>
+                </div>
+                <div class="control">
+                  <label for="migration-slider">Migration</label>
+                  <input id="migration-slider" type="range" min="0.00" max="2.50" step="0.01" value="0.55" />
+                  <span id="migration-readout" class="readout">0.55×</span>
+                </div>
+                <div class="control">
+                  <label for="slope-slider">Density Slope</label>
+                  <input id="slope-slider" type="range" min="0.50" max="1.50" step="0.05" value="1.00" />
+                  <span id="slope-readout" class="readout">r⁻¹.⁰⁰</span>
+                </div>
+                <div class="control">
+                  <label for="alpha-slider">Viscosity <span class="sym">α</span></label>
+                  <input id="alpha-slider" type="range" min="-3.70" max="-2.90" step="0.01" value="-3.398" />
+                  <span id="alpha-readout" class="readout">4.0×10⁻⁴</span>
+                </div>
+                <div class="control">
+                  <label for="formation-model">Model</label>
+                  <select id="formation-model" aria-label="Formation model">
+                    <option value="standard">Standard</option>
+                    <optgroup label="Migration and dust" data-study="/balance#physics">
+                      <option value="kanagawa">Kanagawa + rings</option>
+                      <option value="inertia">Giant inertia</option>
+                      <option value="faint-rings">Weak rings</option>
+                      <option value="partial">Weak + inertia</option>
+                      <option value="moderate">Moderate + inertia</option>
+                      <option value="moderate-drift">Moderate + corotation</option>
+                    </optgroup>
+                    <optgroup label="Formation experiments">
+                      <option value="structured">Evolving rings</option>
+                      <option value="gradient">Wave torque</option>
+                      <option value="trapped">Corotation traps</option>
+                      <option value="receding">Receding inner edge</option>
+                      <option value="balanced">Rings + traps</option>
+                      <option value="evolution">Interiors + escape</option>
+                    </optgroup>
+                    <optgroup label="Experiments · Embryos">
+                      <option value="annulus">Inner annulus</option>
+                      <option value="rocky">Larger rocky seeds</option>
+                      <option value="concentrated">Annulus + rocky seeds</option>
+                      <option value="icy">Larger icy seeds</option>
+                    </optgroup>
+                    <optgroup label="Experiments · Disk">
+                      <option value="ring">Pressure ring</option>
+                      <option value="icy-ring">Ring + icy seeds</option>
+                      <option value="reduced">Reduced Type I</option>
+                      <option value="linear">Linear Type I</option>
+                      <option value="free">Linear without brake</option>
+                      <option value="coupled">Ring + unbraked Type I</option>
+                    </optgroup>
+                  </select>
+                  <a class="mini-pill" id="formation-study" href="/frontiers" target="_blank" rel="noopener" aria-label="Formation experiments and results">Study ↗</a>
+                </div>
+                <div class="control">
+                  <label for="physics-version">Physics</label>
+                  <select id="physics-version" aria-label="Physics version" title="V2 uses the solids delivered by the disk to decide when core heating stops. V1 replays older seed links.">
+                    <option value="2">V2 · Current</option>
+                    <option value="1">V1 · Classic</option>
+                  </select>
+                  <a class="mini-pill" href="/physics#versions" target="_blank" rel="noopener" aria-label="How physics versions affect shared seeds">Why? ↗</a>
+                </div>
+                <div class="control">
+                  <label for="late-orbits">After gas</label>
+                  <select id="late-orbits" aria-label="Orbital steps after gas dispersal" title="Fine steps improve resolution near the star and can slow playback after gas disperses.">
+                    <option value="normal">Standard steps</option>
+                    <option value="fine">Fine steps · slower</option>
+                  </select>
+                  <a class="mini-pill" href="/balance#precision" target="_blank" rel="noopener" aria-label="Orbit accuracy tests">Tests ↗</a>
+                </div>
+              </div>
+
+              <!-- VIEW TAB -->
+              <div role="tabpanel" id="panel-view" class="hud-panel" aria-labelledby="tab-view" hidden>
+                <div class="control-group" role="group" aria-labelledby="camera-group-label">
+                  <div class="group-head">
+                    <span class="group-label" id="camera-group-label">Camera</span>
+                  </div>
+                  <div class="control">
+                    <label for="autopilot-toggle">Autopilot</label>
+                    <input
+                      id="autopilot-toggle"
+                      type="checkbox"
+                      class="switch"
+                      role="switch"
+                      checked
+                    />
+                    <span class="control-hint">Gentle drift</span>
+                  </div>
+                  <div class="control">
+                    <label for="view-select">Viewpoint</label>
+                    <select id="view-select">
+                      <option value="oblique" selected>Oblique Disk</option>
+                      <option value="top">Top-Down</option>
+                      <option value="inner">Inner System</option>
+                      <option value="edge">Edge-On</option>
+                      <option value="outer">Outer Giants</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="control-group" role="group" aria-labelledby="overlays-group-label">
+                  <div class="group-head">
+                    <span class="group-label" id="overlays-group-label">Overlays &amp; Graphics</span>
+                    <button id="disk-band" class="text-action" type="button" aria-pressed="false"
+                      aria-label="Show simulated 1.3 millimetre dust emission"
+                      title="Switch between scattered starlight and an illustrative 1.3 mm dust view (B)">Starlight ⇄</button>
+                  </div>
+                  <div class="switch-grid">
+                    <div class="control compact">
+                      <label for="toggle-nebula">Gas Disk</label>
+                      <input id="toggle-nebula" type="checkbox" class="switch" role="switch" checked />
+                    </div>
+                    <div class="control compact">
+                      <label for="toggle-snow">Snow Line</label>
+                      <input id="toggle-snow" type="checkbox" class="switch" role="switch" />
+                    </div>
+                    <div class="control compact">
+                      <label for="toggle-hz">Reference HZ</label>
+                      <input id="toggle-hz" type="checkbox" class="switch" role="switch" />
+                    </div>
+                    <div class="control compact">
+                      <label for="toggle-orbits">Orbits</label>
+                      <input id="toggle-orbits" type="checkbox" class="switch" role="switch" checked />
+                    </div>
+                    <div class="control compact">
+                      <label for="toggle-axes">Axes (XYZ)</label>
+                      <input id="toggle-axes" type="checkbox" class="switch" role="switch" />
+                    </div>
+                    <div class="control compact">
+                      <label for="toggle-chart">Mass Plot</label>
+                      <input id="toggle-chart" type="checkbox" class="switch" role="switch" checked />
+                    </div>
+                    <div class="control compact">
+                      <label for="toggle-clock">Clock HUD</label>
+                      <input id="toggle-clock" type="checkbox" class="switch" role="switch" checked />
+                    </div>
+                    <div class="control compact">
+                      <label for="toggle-lineup">Lineup Strip</label>
+                      <input id="toggle-lineup" type="checkbox" class="switch" role="switch" checked />
+                    </div>
+                  </div>
+                  <div class="control">
+                    <label for="particles-slider">Dust</label>
+                    <input id="particles-slider" type="range" min="20000" max="100000" step="5000" value="60000" />
+                    <span id="particles-readout" class="readout">60k</span>
+                  </div>
+                  <div class="control">
+                    <label id="scale-mode-label">Scale</label>
+                    <div class="scale-pills" role="group" aria-labelledby="scale-mode-label">
+                      <button
+                        id="scale-adaptive"
+                        type="button"
+                        class="scale-pill active"
+                        data-scale="adaptive"
+                        aria-pressed="true"
+                        title="Planets stay a readable screen size across zoom while shrinking toward physical AU as you zoom in"
+                      >
+                        Adaptive
+                      </button>
+                      <button
+                        id="scale-true"
+                        type="button"
+                        class="scale-pill"
+                        data-scale="true_scale"
+                        aria-pressed="false"
+                        title="1:1 true physical planet and star radii relative to AU with starlit photometric glints"
+                      >
+                        True Scale
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- SYSTEM TAB -->
+              <div role="tabpanel" id="panel-system" class="hud-panel" aria-labelledby="tab-system" hidden>
+                <div class="system-actions-grid">
+                  <button
+                    id="share-seed-btn"
+                    type="button"
+                    class="doclink"
+                    title="Share or copy the starting conditions"
+                  >
+                    Share Seed
+                  </button>
+                  <button
+                    id="save-poster-btn"
+                    type="button"
+                    class="doclink"
+                    title="Download high-resolution PNG portrait of this solar system"
+                  >
+                    Save Poster
+                  </button>
+                  <button
+                    id="export-csv-btn"
+                    type="button"
+                    class="doclink"
+                    title="Download surviving planet elements and composition as CSV"
+                  >
+                    Export CSV
+                  </button>
+                  <button
+                    id="export-lab-btn"
+                    type="button"
+                    class="doclink"
+                    title="Download Accreto Lab JSON checkpoint (Z-up barycentric AU/yr)"
+                  >
+                    Export to Lab
+                  </button>
+                  <a class="doclink" href="/physics" aria-label="The Physics of Accreto">Physics Guide ↗</a>
+                  <button
+                    id="shortcuts-btn"
+                    type="button"
+                    class="doclink"
+                    popovertarget="shortcuts-popover"
+                  >
+                    Shortcuts
+                  </button>
+                </div>
+                <details class="app-info">
+                  <summary id="install-heading">Install &amp; offline use</summary>
+                  <p id="install-tip"></p>
+                  <button id="install-app" class="action-pill" type="button" hidden>Install Accreto</button>
+                  <p id="offline-status" role="status">Preparing offline files…</p>
+                  <label id="wake-choice" hidden>
+                    Keep screen awake during playback
+                    <input type="checkbox" id="keep-awake" autocomplete="off" role="switch" class="switch" />
+                  </label>
+                </details>
+                <details class="app-info">
+                  <summary>Privacy</summary>
+                  <p>To improve Accreto, we count launches and features used.
+                    No player IDs, seeds or settings. Cloudflare keeps counts for three months.</p>
+                  <label id="usage-choice">
+                    <input type="checkbox" id="usage-counts" />
+                    Share anonymous counts
+                  </label>
+                  <p id="usage-status" hidden></p>
+                </details>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Flow & Orrery live readouts stay docked inside the unified card even when collapsed -->
+      <section class="view-detail" id="flow-panel" aria-label="Pebble flow" hidden>
         <div class="view-row"><strong>Pebble flow</strong><span id="flow-radius"></span></div>
         <input type="range" id="flow-face" min="0" max="126" value="78" aria-label="Read flow at disk radius">
         <div class="view-row"><strong id="flow-direction"></strong><span id="flow-rate"></span></div>
@@ -154,7 +600,7 @@
           <p id="flow-ice"></p>
         </details>
       </section>
-      <section class="glass-card view-detail" id="orrery-panel" aria-label="Orbital motion" hidden>
+      <section class="view-detail" id="orrery-panel" aria-label="Orbital motion" hidden>
         <div class="view-row"><strong id="orbit-elapsed"></strong><span id="orbit-rate"></span></div>
         <select id="orbit-body" aria-label="Body to track"></select>
         <dl id="orbit-stats">
@@ -178,450 +624,6 @@
         </details>
       </section>
     </aside>
-
-    <!-- Pointer-reveal corner cog + collapsible translucent glass settings drawer -->
-    <div id="controls" class="controls collapsed chrome-hidden">
-      <button
-        id="controls-toggle"
-        type="button"
-        aria-expanded="false"
-        aria-controls="controls-body"
-        aria-label="Toggle controls"
-        title="Show controls (drag to move)"
-      >
-        <span class="controls-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-            <path
-              d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.21.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"
-            />
-          </svg>
-        </span>
-      </button>
-
-      <div id="controls-body" role="region" aria-label="Simulation controls">
-        <!-- 1-line live system pulse -->
-        <div class="system-pulse" aria-live="off">
-          <span id="pulse-dot" class="epoch-dot" aria-hidden="true"></span>
-          <span id="pulse-epoch" class="pulse-epoch">I · Early Disk</span>
-          <span class="pulse-metrics tabular">
-            <span id="pulse-age">0.0 Myr</span> ·
-            <span id="pulse-gas">100%</span> ·
-            <span id="pulse-planets">0</span> pl ·
-            <span id="pulse-impacts">0</span> imp
-          </span>
-        </div>
-
-        <!-- Scenario + Restart -->
-        <div class="control">
-          <label for="scenario-select">Scenario</label>
-          <select id="scenario-select">
-            <option value="discovery">Discovery · random disk</option>
-            <optgroup label="Single-Star Systems">
-              <option value="solar-analog" selected>Solar System Analog</option>
-              <option value="compact-super-earths">Compact Super-Earths (M-Dwarf)</option>
-              <option value="hot-jupiter">Hot Jupiter Migration</option>
-              <option value="heavy-multi-giant">Heavy Metal-Rich Disk</option>
-              <option value="metal-poor-rocky">Metal-Poor Terrestrial</option>
-              <option value="grand-tack">Grand Tack Experiment</option>
-              <option value="trappist-resonant">TRAPPIST-1 Inspired</option>
-            </optgroup>
-            <optgroup label="Binary &amp; Trinary Systems">
-              <option value="circumbinary">Circumbinary (Kepler-47)</option>
-              <option value="wide-binary">Wide Binary (Alpha Cen)</option>
-              <option value="hierarchical-trinary">Hierarchical Triple</option>
-            </optgroup>
-          </select>
-          <button
-            id="restart-btn"
-            type="button"
-            class="icon-btn"
-            aria-label="Restart with new seed"
-            title="New seed restart (Shift+R)"
-          >
-            ↻
-          </button>
-        </div>
-
-        <div class="lab-launch">
-          <button id="open-setup" type="button" aria-haspopup="dialog" title="Configure disk and seed before running (P)">Setup <span>↗</span></button>
-          <button id="open-discover" type="button" aria-haspopup="dialog">Discover <span>↗</span></button>
-          <button id="open-compare" type="button" aria-haspopup="dialog">Compare <span>↗</span></button>
-          <button id="open-analysis" type="button" aria-haspopup="dialog" title="Orbital analysis (X)">Analysis <span>↗</span></button>
-        </div>
-
-        <form id="seed-form" class="control seed-row" autocomplete="off">
-          <label for="seed-input">Seed</label>
-          <input
-            id="seed-input"
-            name="seed"
-            type="text"
-            autocorrect="off"
-            autocapitalize="none"
-            spellcheck="false"
-            enterkeyhint="go"
-            placeholder="Seed or Share URL"
-          />
-          <button id="seed-load-btn" type="submit" class="mini-pill" title="Replay from pasted seed or Share URL">Replay</button>
-        </form>
-
-        <!-- Playback + Speed -->
-        <div class="control">
-          <label for="speed-slider">Speed</label>
-          <button
-            id="play-pause-btn"
-            type="button"
-            class="icon-btn"
-            aria-pressed="false"
-            aria-label="Pause simulation"
-            title="Play / Pause (Space)"
-          >
-            ⏸
-          </button>
-          <input
-            id="speed-slider"
-            type="range"
-            min="0"
-            max="100"
-            value="66.5"
-            step="0.5"
-          />
-          <span id="speed-readout" class="readout">0.30×</span>
-        </div>
-
-        <!-- Camera Group -->
-        <div class="control-group" role="group" aria-labelledby="camera-group-label">
-          <div class="group-head">
-            <span class="group-label" id="camera-group-label">Camera</span>
-          </div>
-          <div class="control">
-            <label for="autopilot-toggle">Autopilot</label>
-            <input
-              id="autopilot-toggle"
-              type="checkbox"
-              class="switch"
-              role="switch"
-              checked
-            />
-            <span class="control-hint">Gentle drift</span>
-          </div>
-          <div class="control">
-            <label for="view-select">Viewpoint</label>
-            <select id="view-select">
-              <option value="oblique" selected>Oblique Disk</option>
-              <option value="top">Top-Down</option>
-              <option value="inner">Inner System</option>
-              <option value="edge">Edge-On</option>
-              <option value="outer">Outer Giants</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- Collapsible Nebula & Star Physics Group (keeps default drawer crisp & calm) -->
-        <details class="control-group control-details" id="physics-details">
-          <summary class="group-head">
-            <span class="group-label" id="physics-group-label">Nebula &amp; Star</span>
-            <span class="details-meta">
-              <span id="physics-dirty-dot" class="dirty-dot" hidden aria-hidden="true"></span>
-              <span class="details-caret" aria-hidden="true">▾</span>
-            </span>
-          </summary>
-          <div class="details-body">
-            <div class="details-actions" id="apply-reseed-wrap" hidden>
-              <button id="discard-config" type="button" class="mini-pill">Cancel</button>
-              <button id="apply-reseed-btn" type="button" class="reseed-pill">
-                Apply (Same Seed) ↻
-              </button>
-            </div>
-            <div class="control">
-              <label for="star-arch-select">Star System</label>
-              <select id="star-arch-select">
-                <option value="single" selected>Single Star</option>
-                <option value="close-binary">Close Binary (P-type)</option>
-                <option value="wide-binary">Wide Binary (S-type)</option>
-                <option value="trinary">Hierarchical Trinary</option>
-              </select>
-            </div>
-            <div class="control">
-              <label for="star-mass-slider" id="star-mass-label">Star Mass</label>
-              <input id="star-mass-slider" type="range" min="0.10" max="2.00" step="0.01" value="1.00" />
-              <span id="star-mass-readout" class="readout">1.00 M☉</span>
-            </div>
-            <div class="control" id="comp-mass-row" hidden>
-              <label for="comp-mass-slider">Star B Mass</label>
-              <input id="comp-mass-slider" type="range" min="0.10" max="1.50" step="0.01" value="0.46" />
-              <span id="comp-mass-readout" class="readout">0.46 M☉</span>
-            </div>
-            <div class="control" id="binary-sep-row" hidden>
-              <label for="binary-sep-slider" id="binary-sep-label">Binary Sep</label>
-              <input id="binary-sep-slider" type="range" min="0.15" max="0.65" step="0.01" value="0.46" />
-              <span id="binary-sep-readout" class="readout">0.46 AU</span>
-            </div>
-            <div class="control" id="binary-ecc-row" hidden>
-              <label for="binary-ecc-slider">Binary Ecc</label>
-              <input id="binary-ecc-slider" type="range" min="0.00" max="0.38" step="0.01" value="0.10" />
-              <span id="binary-ecc-readout" class="readout">0.10</span>
-            </div>
-            <div class="control" id="outer-mass-row" hidden>
-              <label for="outer-mass-slider">Star C Mass</label>
-              <input id="outer-mass-slider" type="range" min="0.10" max="1.20" step="0.01" value="0.62" />
-              <span id="outer-mass-readout" class="readout">0.62 M☉</span>
-            </div>
-            <div class="control" id="outer-sep-row" hidden>
-              <label for="outer-sep-slider">Star C Orbit</label>
-              <input id="outer-sep-slider" type="range" min="16.0" max="40.0" step="0.02" value="26.0" />
-              <span id="outer-sep-readout" class="readout">26.0 AU</span>
-            </div>
-            <div class="control">
-              <label for="disk-mass-slider">Disk Mass</label>
-              <input id="disk-mass-slider" type="range" min="0.30" max="3.00" step="0.01" value="1.25" />
-              <span id="disk-mass-readout" class="readout">1.25×</span>
-            </div>
-            <div class="control">
-              <label for="metallicity-slider">Metallicity</label>
-              <input id="metallicity-slider" type="range" min="0.25" max="3.00" step="0.01" value="1.15" />
-              <span id="metallicity-readout" class="readout">1.15 Z☉</span>
-            </div>
-            <div class="control">
-              <label for="lifetime-slider">Lifetime</label>
-              <input id="lifetime-slider" type="range" min="1.5" max="10.0" step="0.1" value="4.8" />
-              <span id="lifetime-readout" class="readout">4.8 Myr</span>
-            </div>
-            <div class="control">
-              <label for="migration-slider">Migration</label>
-              <input id="migration-slider" type="range" min="0.00" max="2.50" step="0.01" value="0.55" />
-              <span id="migration-readout" class="readout">0.55×</span>
-            </div>
-            <div class="control">
-              <label for="slope-slider">Density Slope</label>
-              <input id="slope-slider" type="range" min="0.50" max="1.50" step="0.05" value="1.00" />
-              <span id="slope-readout" class="readout">r⁻¹.⁰⁰</span>
-            </div>
-            <div class="control">
-              <label for="alpha-slider">Viscosity α</label>
-              <input id="alpha-slider" type="range" min="-3.70" max="-2.90" step="0.01" value="-3.398" />
-              <span id="alpha-readout" class="readout">4.0×10⁻⁴</span>
-            </div>
-            <div class="control">
-              <label for="formation-model">Model</label>
-              <select id="formation-model" aria-label="Formation model">
-                <option value="standard">Standard</option>
-                <optgroup label="Migration and dust" data-study="/balance#physics">
-                  <option value="kanagawa">Kanagawa + rings</option>
-                  <option value="inertia">Giant inertia</option>
-                  <option value="faint-rings">Weak rings</option>
-                  <option value="partial">Weak + inertia</option>
-                  <option value="moderate">Moderate + inertia</option>
-                  <option value="moderate-drift">Moderate + corotation</option>
-                </optgroup>
-                <optgroup label="Formation experiments">
-                  <option value="structured">Evolving rings</option>
-                  <option value="gradient">Wave torque</option>
-                  <option value="trapped">Corotation traps</option>
-                  <option value="receding">Receding inner edge</option>
-                  <option value="balanced">Rings + traps</option>
-                  <option value="evolution">Interiors + escape</option>
-                </optgroup>
-                <optgroup label="Experiments · Embryos">
-                  <option value="annulus">Inner annulus</option>
-                  <option value="rocky">Larger rocky seeds</option>
-                  <option value="concentrated">Annulus + rocky seeds</option>
-                  <option value="icy">Larger icy seeds</option>
-                </optgroup>
-                <optgroup label="Experiments · Disk">
-                  <option value="ring">Pressure ring</option>
-                  <option value="icy-ring">Ring + icy seeds</option>
-                  <option value="reduced">Reduced Type I</option>
-                  <option value="linear">Linear Type I</option>
-                  <option value="free">Linear without brake</option>
-                  <option value="coupled">Ring + unbraked Type I</option>
-                </optgroup>
-              </select>
-              <a class="mini-pill" id="formation-study" href="/frontiers" target="_blank" rel="noopener" aria-label="Formation experiments and results">Study ↗</a>
-            </div>
-            <div class="control">
-              <label for="physics-version">Physics</label>
-              <select id="physics-version" aria-label="Physics version" title="V2 uses the solids delivered by the disk to decide when core heating stops. V1 replays older seed links.">
-                <option value="2">V2 · Current</option>
-                <option value="1">V1 · Classic</option>
-              </select>
-              <a class="mini-pill" href="/physics#versions" target="_blank" rel="noopener" aria-label="How physics versions affect shared seeds">Why? ↗</a>
-            </div>
-            <div class="control">
-              <label for="late-orbits">After gas</label>
-              <select id="late-orbits" aria-label="Orbital steps after gas dispersal" title="Fine steps improve resolution near the star and can slow playback after gas disperses.">
-                <option value="normal">Standard steps</option>
-                <option value="fine">Fine steps · slower</option>
-              </select>
-              <a class="mini-pill" href="/balance#precision" target="_blank" rel="noopener" aria-label="Orbit accuracy tests">Tests ↗</a>
-            </div>
-          </div>
-        </details>
-
-        <!-- Overlays & Diagnostics Group (2-up switch grid + GPU Dust density) -->
-        <div class="control-group" role="group" aria-labelledby="overlays-group-label">
-          <div class="group-head">
-            <span class="group-label" id="overlays-group-label">Overlays &amp; Graphics</span>
-            <button id="disk-band" class="text-action" type="button" aria-pressed="false"
-              aria-label="Show simulated 1.3 millimetre dust emission"
-              title="Switch between scattered starlight and an illustrative 1.3 mm dust view (B)">Starlight ⇄</button>
-          </div>
-          <div class="switch-grid">
-            <div class="control compact">
-              <label for="toggle-nebula">Gas Disk</label>
-              <input id="toggle-nebula" type="checkbox" class="switch" role="switch" checked />
-            </div>
-            <div class="control compact">
-              <label for="toggle-snow">Snow Line</label>
-              <input id="toggle-snow" type="checkbox" class="switch" role="switch" />
-            </div>
-            <div class="control compact">
-              <label for="toggle-hz">Reference HZ</label>
-              <input id="toggle-hz" type="checkbox" class="switch" role="switch" />
-            </div>
-            <div class="control compact">
-              <label for="toggle-orbits">Orbits</label>
-              <input id="toggle-orbits" type="checkbox" class="switch" role="switch" checked />
-            </div>
-            <div class="control compact">
-              <label for="toggle-axes">Axes (XYZ)</label>
-              <input id="toggle-axes" type="checkbox" class="switch" role="switch" />
-            </div>
-            <div class="control compact">
-              <label for="toggle-chart">Mass Plot</label>
-              <input id="toggle-chart" type="checkbox" class="switch" role="switch" checked />
-            </div>
-            <div class="control compact">
-              <label for="toggle-clock">Clock</label>
-              <input id="toggle-clock" type="checkbox" class="switch" role="switch" checked />
-            </div>
-            <div class="control compact">
-              <label for="toggle-lineup">Lineup Strip</label>
-              <input id="toggle-lineup" type="checkbox" class="switch" role="switch" checked />
-            </div>
-          </div>
-          <div class="control">
-            <label for="particles-slider">Dust</label>
-            <input id="particles-slider" type="range" min="20000" max="100000" step="5000" value="60000" />
-            <span id="particles-readout" class="readout">60k</span>
-          </div>
-          <div class="control">
-            <label id="scale-mode-label">Scale</label>
-            <div class="scale-pills" role="group" aria-labelledby="scale-mode-label">
-              <button
-                id="scale-adaptive"
-                type="button"
-                class="scale-pill active"
-                data-scale="adaptive"
-                aria-pressed="true"
-                title="Planets stay a readable screen size across zoom while shrinking toward physical AU as you zoom in"
-              >
-                Adaptive
-              </button>
-              <button
-                id="scale-true"
-                type="button"
-                class="scale-pill"
-                data-scale="true_scale"
-                aria-pressed="false"
-                title="1:1 true physical planet and star radii relative to AU with starlit photometric glints"
-              >
-                True Scale
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Interactive Cosmic Perturbation Sandbox -->
-        <div class="control-group" role="group" aria-labelledby="events-group-label">
-          <div class="group-head">
-            <span class="group-label" id="events-group-label">Cosmic Events</span>
-            <button
-              id="events-info-btn"
-              type="button"
-              class="info"
-              aria-expanded="false"
-              aria-label="About Cosmic Events"
-              data-info="Inject an unbound ~1.2 M♃ rogue giant intruder or trigger a passing 0.45–0.75 M☉ field star flyby to perturb orbits and carve tidal arms."
-            >
-              ?
-            </button>
-          </div>
-          <div class="event-row">
-            <button id="btn-rogue-planet" type="button" class="event-pill">
-              Rogue Planet
-            </button>
-            <button id="btn-star-flyby" type="button" class="event-pill">
-              Star Flyby
-            </button>
-          </div>
-        </div>
-
-        <!-- Quiet Footer -->
-        <details class="app-info">
-          <summary id="install-heading">Install &amp; offline use</summary>
-          <p id="install-tip"></p>
-          <button id="install-app" class="action-pill" type="button" hidden>Install Accreto</button>
-          <p id="offline-status" role="status">Preparing offline files…</p>
-          <label id="wake-choice" hidden>
-            Keep screen awake during playback
-            <input type="checkbox" id="keep-awake" autocomplete="off" role="switch" class="switch" />
-          </label>
-        </details>
-        <details class="app-info">
-          <summary>Privacy</summary>
-          <p>To improve Accreto, we count launches and features used.
-            No player IDs, seeds or settings. Cloudflare keeps counts for three months.</p>
-          <label id="usage-choice">
-            <input type="checkbox" id="usage-counts" />
-            Share anonymous counts
-          </label>
-          <p id="usage-status" hidden></p>
-        </details>
-        <div class="panel-footer">
-          <a class="doclink" href="/physics">The Physics of Accreto</a>
-          <button
-            id="share-seed-btn"
-            type="button"
-            class="doclink"
-            title="Share or copy the starting conditions"
-          >
-            Share Seed
-          </button>
-          <button
-            id="save-poster-btn"
-            type="button"
-            class="doclink"
-            title="Download high-resolution PNG portrait of this solar system"
-          >
-            Save Poster
-          </button>
-          <button
-            id="export-csv-btn"
-            type="button"
-            class="doclink"
-            title="Download surviving planet elements and composition as CSV"
-          >
-            Export CSV
-          </button>
-          <button
-            id="export-lab-btn"
-            type="button"
-            class="doclink"
-            title="Download Accreto Lab JSON checkpoint (Z-up barycentric AU/yr)"
-          >
-            Export to Lab
-          </button>
-          <button
-            id="shortcuts-btn"
-            type="button"
-            class="doclink"
-            popovertarget="shortcuts-popover"
-          >
-            Shortcuts
-          </button>
-        </div>
-      </div>
-    </div>
 
     <!-- On-demand Bottom-Left Planet Inspector (never collides with bottom-right Mass Plot) -->
     <aside

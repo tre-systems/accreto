@@ -265,12 +265,10 @@ async function boot() {
     // Grab UI elements
     const scenarioSelect = document.getElementById('scenario-select');
     const restartBtn = document.getElementById('restart-btn');
-    const playPauseBtn = document.getElementById('play-pause-btn');
-    const speedSlider = document.getElementById('speed-slider');
-    const speedReadout = document.getElementById('speed-readout');
     const clockPlayBtn = document.getElementById('clock-play-btn');
     const clockSpeedSlider = document.getElementById('clock-speed-slider');
     const clockSpeedReadout = document.getElementById('clock-speed-readout');
+    const hudRestoreBtn = document.getElementById('hud-restore-btn');
     const viewSelect = document.getElementById('view-select');
     const applyReseedBtn = document.getElementById('apply-reseed-btn');
 
@@ -391,7 +389,7 @@ async function boot() {
       setPlaying(!paused);
       const icon = paused ? '▶' : '⏸';
       const label = paused ? 'Resume simulation' : 'Pause simulation';
-      for (const button of [playPauseBtn, analysisPlay, clockPlayBtn]) {
+      for (const button of [analysisPlay, clockPlayBtn]) {
         button.textContent = icon;
         button.setAttribute('aria-label', label);
         if (button !== analysisPlay) button.setAttribute('aria-pressed', String(paused));
@@ -497,8 +495,6 @@ async function boot() {
       const formatted = formatSpeed(spd);
       analysisSpeed.value = raw;
       setSliderText(analysisSpeed, analysisRate, formatted);
-      speedSlider.value = raw;
-      setSliderText(speedSlider, speedReadout, formatted);
       if (clockSpeedSlider) {
         clockSpeedSlider.value = raw;
         syncClockSpeedTrack(raw);
@@ -747,7 +743,6 @@ async function boot() {
     }, { signal });
 
     document.getElementById('open-setup')?.addEventListener('click', openSetupDialog, { signal });
-    document.getElementById('setup-open')?.addEventListener('click', openSetupDialog, { signal });
     document.getElementById('setup-close')?.addEventListener('click', () => setupDialog?.close(), { signal });
 
     setupStartPaused?.addEventListener('change', () => {
@@ -881,7 +876,6 @@ async function boot() {
       markTelemetryDirty();
       toast(paused ? 'Paused' : 'Playing');
     };
-    playPauseBtn.addEventListener('click', togglePlayback);
     clockPlayBtn?.addEventListener('click', togglePlayback);
     analysisPlay.addEventListener('click', togglePlayback, { signal });
 
@@ -896,7 +890,6 @@ async function boot() {
       setSpeedUi(spd);
       if (views.preview) markTelemetryDirty();
     };
-    speedSlider.addEventListener('input', () => onSpeedInput(speedSlider));
     analysisSpeed.addEventListener('input', () => onSpeedInput(analysisSpeed), { signal });
     clockSpeedSlider?.addEventListener('input', () => onSpeedInput(clockSpeedSlider));
 
@@ -998,14 +991,20 @@ async function boot() {
 
     const setClockVisible = (show) => {
       if (!show) {
+        panelCtrl.collapse();
         views.formation();
         document.getElementById('epoch-guide').hidePopover();
       }
       toggleClock.checked = show;
       epochStamp.hidden = !show;
+      if (hudRestoreBtn) hudRestoreBtn.hidden = show;
       document.body.classList.toggle('clock-open', show);
       if (show) markTelemetryDirty();
     };
+    hudRestoreBtn?.addEventListener('click', () => {
+      setClockVisible(true);
+      panelCtrl.toggleFromKeyboard();
+    }, { signal });
 
     const setLineupVisible = (show) => {
       if (toggleLineup) toggleLineup.checked = show;
@@ -1411,6 +1410,7 @@ async function boot() {
         const key = e.key.toLowerCase();
         if (key === 'c' || e.key === ',') {
           e.preventDefault();
+          if (epochStamp.hidden) setClockVisible(true);
           panelCtrl.toggleFromKeyboard();
         } else if (key === 'x') { views.exitPreview(); analysis.open(); }
         else if (key === 'p') openSetupDialog();
@@ -1464,13 +1464,6 @@ async function boot() {
       },
       { signal },
     );
-
-    const pulseDot = document.getElementById('pulse-dot');
-    const pulseEpoch = document.getElementById('pulse-epoch');
-    const pulseAge = document.getElementById('pulse-age');
-    const pulseGas = document.getElementById('pulse-gas');
-    const pulsePlanets = document.getElementById('pulse-planets');
-    const pulseImpacts = document.getElementById('pulse-impacts');
 
     const stampDot = document.getElementById('stamp-dot');
     const stampEpoch = document.getElementById('stamp-epoch');
@@ -1553,22 +1546,12 @@ async function boot() {
       const gas = tel.gas_fraction * 100;
       const gasPct = gas > 0 && gas < 0.1 ? '<0.1%' : `${gas.toFixed(gas > 0 && gas < 1 ? 1 : 0)}%`;
 
-      if (panelCtrl.isOpen()) {
-        pulseDot.style.background = dotColor;
-        pulseDot.style.color = dotColor;
-        pulseEpoch.textContent = tel.epoch_label;
-        pulseAge.textContent = formatAge(tel.age_myr);
-        pulseGas.textContent = gasPct;
-        pulsePlanets.textContent = String(tel.planet_count);
-        pulseImpacts.textContent = String(tel.total_impacts);
-      }
-
       if (!epochStamp.hidden) {
         stampDot.style.background = dotColor;
         stampDot.style.color = dotColor;
-        stampEpoch.textContent = views.preview ? 'Formation held' : `Epoch ${tel.epoch_label}`;
+        stampEpoch.textContent = views.preview ? 'Formation held' : tel.epoch_label;
         stampAge.textContent = formatAge(tel.age_myr);
-        stampOrbits.textContent = views.preview ? 'Gravity only' : `${tel.orbital_years.toFixed(1)} orbital yr`;
+        stampOrbits.textContent = views.preview ? 'Gravity only' : `${tel.orbital_years.toFixed(1)} orb yr`;
         views.update(tel);
         if (stageTitle.textContent !== tel.epoch_label) {
           stageTitle.textContent = tel.epoch_label;
