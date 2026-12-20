@@ -85,6 +85,13 @@
       <button id="encounter-follow-btn" type="button" class="mini-pill" hidden>Follow</button>
     </div>
 
+    <!-- Quiet update-ready pill (shown top-right only when a new Service Worker is waiting) -->
+    <div id="update-pill" class="glass-card update-pill" role="status" aria-live="polite" hidden>
+      <span>Update ready</span>
+      <button id="update-reload-btn" type="button" class="mini-pill">Reload</button>
+      <button id="update-dismiss-btn" type="button" class="close-btn" aria-label="Dismiss update notice" title="Dismiss">✕</button>
+    </div>
+
     <!-- Minimal chip shown only when the main top-right control card is hidden via Clock/T -->
     <button
       id="hud-restore-btn"
@@ -564,6 +571,7 @@
                   <summary id="install-heading">Install &amp; offline use</summary>
                   <p id="install-tip"></p>
                   <button id="install-app" class="action-pill" type="button" hidden>Install Accreto</button>
+                  <button id="install-reload-btn" class="action-pill" type="button" hidden>Reload to update</button>
                   <p id="offline-status" role="status">Preparing offline files…</p>
                   <label id="wake-choice" hidden>
                     Keep screen awake during playback
@@ -588,7 +596,11 @@
 
       <!-- Flow & Orrery live readouts stay docked inside the unified card even when collapsed -->
       <section class="view-detail" id="flow-panel" aria-label="Pebble flow" hidden>
-        <div class="view-row"><strong>Pebble flow</strong><span id="flow-radius"></span></div>
+        <div class="view-row view-bar">
+          <strong>Pebble flow</strong>
+          <span id="flow-radius"></span>
+          <button type="button" class="mini-pill view-return" data-return-formation title="Return to Formation (Esc)">← Formation</button>
+        </div>
         <input type="range" id="flow-face" min="0" max="126" value="78" aria-label="Read flow at disk radius">
         <div class="view-row"><strong id="flow-direction"></strong><span id="flow-rate"></span></div>
         <div class="flow-key"><span>Inward</span><span>Outward</span><span>Trap</span></div>
@@ -601,7 +613,11 @@
         </details>
       </section>
       <section class="view-detail" id="orrery-panel" aria-label="Orbital motion" hidden>
-        <div class="view-row"><strong id="orbit-elapsed"></strong><span id="orbit-rate"></span></div>
+        <div class="view-row view-bar">
+          <strong id="orbit-elapsed"></strong>
+          <span id="orbit-rate"></span>
+          <button type="button" class="mini-pill view-return" data-return-formation title="Return to Formation (Esc)">← Formation</button>
+        </div>
         <select id="orbit-body" aria-label="Body to track"></select>
         <dl id="orbit-stats">
           <div><dt>Mass</dt><dd id="orbit-mass"></dd></div>

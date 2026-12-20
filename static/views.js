@@ -30,6 +30,9 @@ export function createViews(app, change, sync, signal) {
   for (const key of modes) {
     byId(key + '-btn').addEventListener('click', () => show(key), { signal });
   }
+  for (const btn of document.querySelectorAll('[data-return-formation]')) {
+    btn.addEventListener('click', () => show('formation'), { signal });
+  }
   slider.addEventListener('input', () => {
     app.set_flow(true, Number(slider.value));
     sync();
@@ -113,6 +116,7 @@ export function createViews(app, change, sync, signal) {
   }
 
   return {
+    get mode() { return mode; },
     get preview() { return mode === 'orrery'; },
     formation: () => show('formation'),
     exitPreview() { if (mode === 'orrery') show('formation'); },

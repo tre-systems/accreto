@@ -506,6 +506,9 @@ async function boot() {
 
     let savedFocus;
     const views = createViews(app, (previous, next) => {
+      if (next === 'flow' || next === 'orrery') {
+        panelCtrl.collapse();
+      }
       if (next === 'orrery') {
         savedFocus = { follow, savedSpeedBeforeMoons, view: viewSelect.value };
         follow = savedSpeedBeforeMoons = null;
@@ -1369,7 +1372,8 @@ async function boot() {
             e.preventDefault();
             panelCtrl.collapse();
             document.getElementById('controls-toggle')?.focus();
-          } else if (views.preview) {
+          } else if (views.mode !== 'formation') {
+            e.preventDefault();
             views.formation();
           } else if (!inspectorCard.hidden) {
             e.preventDefault();

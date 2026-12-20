@@ -13,7 +13,13 @@ self.addEventListener('install', event => {
   })());
 });
 
-// Let running simulations finish on their own version before retiring it.
+// Let running simulations finish on their own version unless the user clicks Reload.
+self.addEventListener('message', event => {
+  if (event.data?.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();

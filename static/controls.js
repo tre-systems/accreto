@@ -235,11 +235,25 @@ export function setupControlPanel(onOpenStateChange) {
   const drawer = document.getElementById('controls-body');
   const tabs = Array.from(drawer.querySelectorAll('[role="tab"]'));
   const tabPanels = Array.from(drawer.querySelectorAll('[role="tabpanel"]'));
+  const panelsScroller = drawer.querySelector('.hud-panels');
   const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
   const narrowScreen = window.matchMedia && window.matchMedia('(max-width: 640px)');
+  const supportsScrollTimeline = typeof CSS !== 'undefined' && CSS.supports?.('animation-timeline', 'scroll()');
 
   let opened = false;
   let hideTimer = null;
+
+  const syncScrollFades = () => {
+    if (!panelsScroller || supportsScrollTimeline) return;
+    const maxScroll = panelsScroller.scrollHeight - panelsScroller.clientHeight;
+    panelsScroller.classList.toggle('more-top', panelsScroller.scrollTop > 2);
+    panelsScroller.classList.toggle('more-bottom', maxScroll - panelsScroller.scrollTop > 2);
+  };
+
+  if (panelsScroller && !supportsScrollTimeline) {
+    panelsScroller.addEventListener('scroll', syncScrollFades, { passive: true });
+    window.addEventListener('resize', syncScrollFades, { passive: true });
+  }
 
   const setOpen = (next) => {
     const target = Boolean(next);
@@ -258,6 +272,7 @@ export function setupControlPanel(onOpenStateChange) {
         drawer.getBoundingClientRect();
       }
       drawer.classList.add('is-open');
+      requestAnimationFrame(syncScrollFades);
     } else {
       drawer.classList.remove('is-open');
       if (reducedMotion?.matches) {
@@ -283,8 +298,10 @@ export function setupControlPanel(onOpenStateChange) {
     for (const tabPanel of tabPanels) {
       tabPanel.hidden = tabPanel.getAttribute('aria-labelledby') !== target.id;
     }
+    if (panelsScroller) panelsScroller.scrollTop = 0;
     target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (focusTab) target.focus({ preventScroll: true });
+    requestAnimationFrame(syncScrollFades);
   };
 
   for (let idx = 0; idx < tabs.length; idx++) {

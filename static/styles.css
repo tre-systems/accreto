@@ -257,6 +257,68 @@ body.encounter-active #status-toast {
 }
 
 /* Pointer-reveal top-left cog & collapsible panel */
+/* Scroll-driven vertical fade hints for .hud-panels (Modern Web Guidance) */
+@property --fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes reveal-fade-top {
+  to {
+    --fade-top: var(--fade-size);
+  }
+}
+
+@keyframes hide-fade-bottom {
+  from {
+    --fade-bottom: var(--fade-size);
+  }
+}
+
+/* Quiet update-ready pill at top-right (open cosmos) when a new SW is waiting */
+.update-pill {
+  position: fixed;
+  top: calc(14px + env(safe-area-inset-top));
+  right: calc(14px + env(safe-area-inset-right));
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 999px;
+  border-color: rgba(122, 162, 247, 0.42);
+  color: var(--ink-strong);
+  font-size: 12px;
+  z-index: 210;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+.update-pill[hidden] {
+  display: none;
+}
+
+.update-pill .mini-pill {
+  border-color: rgba(122, 162, 247, 0.55);
+  background: rgba(122, 162, 247, 0.18);
+  color: var(--ink-strong);
+}
+
+.update-pill .mini-pill:hover {
+  background: rgba(122, 162, 247, 0.32);
+}
+
+.update-pill .close-btn {
+  width: 22px;
+  height: 22px;
+  font-size: 11px;
+}
+
 /* Minimal chip shown only when Clock HUD / T hides the main top-left card */
 .hud-restore-btn {
   position: fixed;
@@ -1122,7 +1184,32 @@ body.lineup-open #epoch-stamp {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-right: 2px;
+  scrollbar-width: thin;
+  padding-right: 6px;
+  --fade-size: 1.75rem;
+  scroll-padding-block: var(--fade-size);
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--fade-top) no-repeat no-clip,
+    linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--fade-bottom) no-repeat no-clip;
+  animation: reveal-fade-top linear both, hide-fade-bottom linear both;
+  animation-timeline: scroll(self block);
+  animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+}
+
+@supports not (animation-timeline: scroll()) {
+  .hud-panels {
+    animation: none;
+    transition: --fade-top 0.18s ease, --fade-bottom 0.18s ease;
+  }
+
+  .hud-panels.more-top {
+    --fade-top: var(--fade-size);
+  }
+
+  .hud-panels.more-bottom {
+    --fade-bottom: var(--fade-size);
+  }
 }
 
 .hud-tabs [role="tab"] {
@@ -1164,7 +1251,7 @@ body.lineup-open #epoch-stamp {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 5px 1px 3px;
+  padding: 5px 1px 12px;
 }
 
 .hud-panel[hidden] {
@@ -2223,6 +2310,7 @@ kbd {
   .glass-card,
   #epoch-stamp,
   .hud-restore-btn,
+  .update-pill,
   #status-toast,
   #lineup-tooltip,
   .info-popover,
@@ -2486,6 +2574,21 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 5px;
+}
+.view-bar {
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.view-bar > span {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--ink-dim);
+}
+.view-return {
+  flex: none;
+  padding: 2px 8px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 .view-row strong, #orbit-stats dd { color: var(--ink-strong); margin: 0; }
 .view-detail summary { cursor: pointer; color: #aecdf5; margin-top: 6px; }

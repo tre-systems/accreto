@@ -41,12 +41,38 @@ export function setupInstall() {
     }
   });
 
+  const updatePill = document.getElementById('update-pill');
+  const updateReloadBtn = document.getElementById('update-reload-btn');
+  const updateDismissBtn = document.getElementById('update-dismiss-btn');
+  const installReloadBtn = document.getElementById('install-reload-btn');
+  let updateDismissed = false;
+  let reloadingForUpdate = false;
+
+  updateDismissBtn?.addEventListener('click', () => {
+    updateDismissed = true;
+    if (updatePill) updatePill.hidden = true;
+  });
+
   const unavailable = () => { status.textContent = 'Offline files unavailable. Keep this device connected.'; };
   if (!navigator.serviceWorker) return unavailable();
   navigator.serviceWorker.register('/sw.js').then(registration => {
+    function applyUpdate() {
+      const waiting = registration.waiting;
+      if (!waiting || reloadingForUpdate) return;
+      reloadingForUpdate = true;
+      if (updateReloadBtn) updateReloadBtn.disabled = true;
+      if (installReloadBtn) installReloadBtn.disabled = true;
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+    }
+    updateReloadBtn?.addEventListener('click', applyUpdate);
+    installReloadBtn?.addEventListener('click', applyUpdate);
+
     function sync() {
-      if (registration.waiting && registration.active) {
-        status.textContent = 'Update ready. Close all Accreto windows and tabs to use it next time.';
+      const hasUpdate = Boolean(registration.waiting && registration.active);
+      if (installReloadBtn) installReloadBtn.hidden = !hasUpdate;
+      if (updatePill) updatePill.hidden = !hasUpdate || updateDismissed;
+      if (hasUpdate) {
+        status.textContent = 'Update ready. Reload when convenient to use the latest version.';
       } else if (registration.active) {
         status.textContent = 'Simulator and guides ready offline. Research downloads need a connection.';
       } else if (!registration.installing && !registration.waiting) {
@@ -58,7 +84,21 @@ export function setupInstall() {
       sync();
     }
     registration.addEventListener('updatefound', watch);
-    navigator.serviceWorker.addEventListener('controllerchange', sync);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloadingForUpdate) {
+        window.location.reload();
+      } else {
+        sync();
+      }
+    });
+    // Gently check for deployed updates when returning to a long-lived tab.
+    let lastUpdateCheck = Date.now();
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && Date.now() - lastUpdateCheck > 30 * 60 * 1000) {
+        lastUpdateCheck = Date.now();
+        registration.update().catch(() => {});
+      }
+    });
     watch();
   }).catch(unavailable);
 }
