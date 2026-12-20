@@ -306,7 +306,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let abs_y = abs(y_norm);
             let surface_lit = smoothstep(0.28, 1.42, abs_y);
             // Flared upper & lower disk surfaces intercept direct grazing starlight; inner dense midplane self-shadows!
-            let rim_grazing = exp(-pow(abs(abs_y - 1.28) / 0.62, 2.0)) * 0.42;
+            let rim_arg = (abs_y - 1.28) / 0.62;
+            let rim_grazing = exp(-(rim_arg * rim_arg)) * 0.42;
             let illumination = mix(mix(0.018, 1.0, surface_lit), mix(0.56, 1.05, surface_lit), view_face)
                 + rim_grazing * (1.0 - view_face * 0.55);
             // The settled component is strongly shadowed near the plane.
@@ -359,8 +360,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             if (y_abs > y_min_j && y_abs < y_max_j) {
                 let y_n = y_abs / jet_scale;
                 let jet_w = (0.028 + 0.032 * pow(y_n, 0.86)) * jet_scale;
-                let sheath = exp(-pow(r_axis / jet_w, 2.0));
-                let spine = exp(-pow(r_axis / (jet_w * 0.42), 2.0));
+                let sheath_arg = r_axis / jet_w;
+                let sheath = exp(-(sheath_arg * sheath_arg));
+                let spine_arg = r_axis / (jet_w * 0.42);
+                let spine = exp(-(spine_arg * spine_arg));
                 let fade = smoothstep(y_min_j, max(0.95 * jet_scale, y_min_j + 0.05), y_abs)
                     * exp(-y_n / 3.6)
                     * (1.0 - smoothstep(6.2 * jet_scale, max(y_max_j, 6.2 * jet_scale + 0.1), y_abs));

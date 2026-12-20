@@ -6,6 +6,16 @@
     <title>Where do the giants grow? · Accreto</title>
     <meta name="description" content="Compare the same 120 disks as dust rings and migration change. Follow individual giant planets and test their orbits after the gas clears." />
     <link rel="canonical" href="https://accreto.tre.systems/balance" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Accreto" />
+    <meta property="og:title" content="Where do the giants grow? · Accreto" />
+    <meta property="og:description" content="Compare the same 120 disks as dust rings and migration change. Follow individual giant planets and test their orbits after the gas clears." />
+    <meta property="og:url" content="https://accreto.tre.systems/balance" />
+    <meta property="og:image" content="https://accreto.tre.systems/og-card.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Where do the giants grow? · Accreto" />
+    <meta name="twitter:description" content="Compare the same 120 disks as dust rings and migration change. Follow individual giant planets and test their orbits after the gas clears." />
+    <meta name="twitter:image" content="https://accreto.tre.systems/og-card.png" />
     <meta name="theme-color" content="#05070d" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/article.css" />
@@ -36,6 +46,7 @@
       <span class="spacer"></span>
       <a href="/physics">Physics</a>
       <a href="/census">Census</a>
+      <a href="/batch">Batch</a>
       <a href="#data">Data ↓</a>
     </nav>
     <header class="hero">
@@ -182,7 +193,7 @@
           Standard’s spacing brake. These two changes act together.</p>
         <details>
           <summary>Reproduce the settings</summary>
-          <p>In Nebula &amp; Star choose a model, set Migration and apply the settings.
+          <p>In <strong>Controls → Disk</strong> (or <strong>Setup (P)</strong>), choose a model, set Migration and apply the settings.
             With one band at its maximum and no overlap, the local gas transport
             coefficient is divided by 1 + A. Weak rings use A = 0.5, moderate rings
             use 1 and strong rings (Evolving rings) use 2. The centers, widths
@@ -235,7 +246,7 @@
       <section id="precision">
         <h2>Can we follow a fast orbit more accurately?</h2>
         <p>A planet spends little time near the star on an eccentric orbit. Much of
-          the change in its velocity happens there. <strong>After gas → Fine steps</strong>
+          the change in its velocity happens there. <strong>Controls → Disk → After gas → Fine steps</strong>
           budgets extra calculations for that passage. It takes effect after the
           first completed tick at or below 0.3% gas. Playback can slow down.
           Compare <a href="/?scenario=discovery&amp;seed=183000241&amp;age=4.6657&amp;view=analysis&amp;physics=2">standard steps</a>
@@ -405,6 +416,7 @@
     <footer>
       <nav aria-label="Accreto documentation" class="doc-nav">
         <a href="/">Simulator</a> ·
+        <a href="/batch">Batch runner</a> ·
         <a href="/physics">Physics guide</a> ·
         <a href="/census">Planet census</a> ·
         <a href="/growth">Formation</a> ·

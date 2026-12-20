@@ -519,7 +519,25 @@ impl SimConfig {
 
     /// Ensure multi-star parameters stay in a physically stable hierarchical regime when switching architectures.
     pub fn sanitize_multi_star(&mut self) {
+        if !self.star_mass_solar.is_finite() {
+            self.star_mass_solar = 1.0;
+        }
         self.star_mass_solar = self.star_mass_solar.clamp(0.10, 2.0);
+        if !self.companion_mass_solar.is_finite() {
+            self.companion_mass_solar = 0.0;
+        }
+        if !self.binary_sep_au.is_finite() {
+            self.binary_sep_au = 0.0;
+        }
+        if !self.binary_ecc.is_finite() {
+            self.binary_ecc = 0.0;
+        }
+        if !self.outer_star_mass_solar.is_finite() {
+            self.outer_star_mass_solar = 0.0;
+        }
+        if !self.outer_star_sep_au.is_finite() {
+            self.outer_star_sep_au = 0.0;
+        }
         match self.star_architecture {
             StarArchitecture::Single => {
                 self.companion_mass_solar = 0.0;

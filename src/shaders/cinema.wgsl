@@ -170,9 +170,10 @@ fn surface(p: vec2<f32>, body: vec4<f32>, mat: vec4<f32>, other: vec4<f32>) -> v
         let warm = mix(vec3<f32>(0.26, 0.092, 0.043), vec3<f32>(0.98, 0.82, 0.61), belts);
         albedo = mix(albedo, mix(cool, warm, smoothstep(0.2, 0.65, mat.x)), gas);
     }
-    let rim = pow(1.0 - n.z, 2.6);
+    let rim = pow(max(1.0 - n.z, 0.0), 2.6);
     let air = mix(vec3<f32>(1.0, 0.46, 0.20), vec3<f32>(0.25, 0.63, 1.0), max(ice, gas));
-    let bounce = pow(max(dot(n, -light), 0.0), 2.0);
+    let bounce_raw = max(dot(n, -light), 0.0);
+    let bounce = bounce_raw * bounce_raw;
     var color = albedo * (vec3<f32>(1.72, 1.52, 1.34) * day + vec3<f32>(0.014, 0.024, 0.058) * (0.52 + bounce));
     color += air * (0.16 + gas * 0.48) * rim * (0.14 + 1.65 * day);
 
@@ -205,7 +206,8 @@ fn surface(p: vec2<f32>, body: vec4<f32>, mat: vec4<f32>, other: vec4<f32>) -> v
         let jitter = (relief - 0.5) * 0.18 + (grain - 0.5) * 0.10;
         let arc_j = max(0.0, arc + jitter);
         let basin_mask = (1.0 - smoothstep(crater_r * 0.58, crater_r * 1.06, arc_j)) * near_contact;
-        let rim_wall = exp(-pow((arc_j - crater_r) / max(0.055 + 0.04 * t, 0.05), 2.0)) * near_contact;
+        let rim_arg = (arc_j - crater_r) / max(0.055 + 0.04 * t, 0.05);
+        let rim_wall = exp(-(rim_arg * rim_arg)) * near_contact;
 
         // Crust rafts cool over the glowing magma pool; hotter in the excavated core and along fractures.
         let pool_cool = exp(-0.24 * t);
@@ -226,15 +228,17 @@ fn surface(p: vec2<f32>, body: vec4<f32>, mat: vec4<f32>, other: vec4<f32>) -> v
         color += mix(solid_emit, gas_emit, gas) * strength * (1.0 - 0.35 * ice * (1.0 - exp(-t * 1.2)));
 
         // 3. Seismic crustal fracture shock wave racing along the curved planetary globe (fissures, not a flat neon ring!).
-        let wave_r = 0.24 + 0.95 * pow(t, 0.80);
-        let wave_band = exp(-pow((arc_j - wave_r) / (0.06 + 0.045 * t), 2.0)) * exp(-0.92 * t) * near_contact;
+        let wave_r = 0.24 + 0.95 * pow(max(t, 0.0), 0.80);
+        let wave_arg = (arc_j - wave_r) / (0.06 + 0.045 * t);
+        let wave_band = exp(-(wave_arg * wave_arg)) * exp(-0.92 * t) * near_contact;
         let fracture = (0.14 + 1.85 * cracks + 0.65 * smoothstep(0.62, 0.88, grain)) * (1.0 - gas);
         let wave_temp = clamp(0.78 * exp(-0.45 * t) + 0.16, 0.12, 0.92);
         color += blackbody(wave_temp) * wave_band * fracture * strength * 0.95;
 
         // Subtle antipodal seismic heating for very energetic giant mergers.
         let anti_arc = acos(clamp(dot(n, -contact_n), -1.0, 1.0));
-        let anti_wave = exp(-pow(anti_arc / 0.38, 2.0)) * smoothstep(1.3, 2.3, t) * exp(-0.55 * max(t - 2.0, 0.0));
+        let anti_arg = anti_arc / 0.38;
+        let anti_wave = exp(-(anti_arg * anti_arg)) * smoothstep(1.3, 2.3, t) * exp(-0.55 * max(t - 2.0, 0.0));
         color += blackbody(0.38) * anti_wave * cracks * max(strength - 0.75, 0.0) * (1.0 - gas) * 0.85;
     }
     return color;
@@ -481,7 +485,7 @@ fn vs_spark(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u3
     let obliq = clamp(movie.screen.w, 0.0, 1.0);
     let ice_f = clamp(0.5 * (movie.mat_a.y + movie.mat_b.y) * 2.2, 0.0, 1.0);
     let n_imp = safe_norm(movie.jet.xyz, vec3<f32>(1.0, 0.0, 0.0));
-    let v_tan = safe_norm(vec3<f32>(0.0, 1.0, 0.0) - n_imp * n_imp.y, vec3<f32>(0.0, 1.0, 0.0));
+    let v_tan = safe_norm(vec3<f32>(0.0, 1.0, 0.0) - n_imp * n_imp.y, vec3<f32>(1.0, 0.0, 0.0));
     let w_plane = safe_norm(cross(n_imp, v_tan), vec3<f32>(0.0, 0.0, 1.0));
 
     let theta = 6.2831853 * h2;

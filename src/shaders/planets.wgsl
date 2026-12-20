@@ -815,7 +815,7 @@ fn shade(in: VsOut) -> vec4<f32> {
             moon_rough = 0.22;
         } else if (comp_code > 1.5) {
             // Europa / Enceladus fractured glacial ice moon with reddish-brown double-ridge tholin lineae
-            let lineae = pow(1.0 - abs(fbm3_oct(n_local * 8.8 + seed_off, 2) * 2.0 - 1.0), 5.2);
+            let lineae = pow(clamp(1.0 - abs(fbm3_oct(n_local * 8.8 + seed_off, 2) * 2.0 - 1.0), 0.0, 1.0), 5.2);
             let chaos = smoothstep(0.62, 0.82, fine_n);
             albedo = mix(vec3<f32>(0.68, 0.80, 0.92), vec3<f32>(0.95, 0.98, 1.0), smoothstep(0.28, 0.72, base_n));
             albedo = mix(albedo, vec3<f32>(0.58, 0.34, 0.22), clamp(lineae * 0.68 * relief + chaos * 0.22, 0.0, 0.82));
@@ -874,7 +874,7 @@ fn shade(in: VsOut) -> vec4<f32> {
             }
             let d_s = scene.star_pos_rad[si].xyz - host_center;
             let d_s2 = max(dot(d_s, d_s), 0.0025);
-            let l_dir = normalize(d_s);
+            let l_dir = safe_norm3(d_s, vec3<f32>(1.0, 0.0, 0.0));
             let w_s = body.visibility[si] * (sl / d_s2) * m_inv_flux;
             let s_tint = mix(vec3<f32>(1.0), scene.star_col_lum[si].rgb, 0.42);
 
@@ -890,7 +890,7 @@ fn shade(in: VsOut) -> vec4<f32> {
             let geom_horizon_m = smoothstep(-0.04, 0.08, dot(n_geom_m, l_dir));
             let vdotl = dot(view_dir, l_dir);
             let diff = regolith_diffuse(ndotl, ndotv, vdotl, moon_rough) * geom_horizon_m * eclipse;
-            let half_v = normalize(l_dir + view_dir);
+            let half_v = safe_norm3(l_dir + view_dir, n);
             let spec = pow(max(dot(n, half_v), 0.0), 46.0) * spec_s * max(ndotl, 0.0) * geom_horizon_m * eclipse;
             m_diff_col += s_tint * (diff * 1.10 * w_s);
             m_spec_col += s_tint * (spec * w_s);
@@ -981,7 +981,7 @@ fn shade(in: VsOut) -> vec4<f32> {
             let visible = mix(1.0, smoothstep(-pixel - 0.1 * rad, pixel + 0.1 * rad, near_side - sheet_z), covers);
             let sheet_col = impact_blackbody(clamp(peak * (1.0 - 0.55 * age_t) * (0.72 + 0.36 * n_fil), 0.0, 1.0));
             // Outer wispy shock-heated filaments trailing slightly behind the leading shock front.
-            let trail = exp(-pow((offset + 0.12) / (blur * 2.1), 2.0)) * smoothstep(0.38, 0.86, n_fil);
+            let trail = exp(-square((offset + 0.12) / (blur * 2.1))) * smoothstep(0.38, 0.86, n_fil);
             accum += sheet_col * power * shell_t * visible * (1.28 * rim * (0.25 + 1.15 * ridges) + 0.45 * trail);
         }
 
@@ -1065,7 +1065,8 @@ fn shade(in: VsOut) -> vec4<f32> {
                     let w_n1 = fbm3_oct(base_p, 2);
                     let warped_p = base_p * 1.55 + vec3<f32>(w_n1 - 0.5, 0.5 - w_n1, (w_n1 - 0.5) * 0.7) * 1.35;
                     let n1 = fbm3_oct(warped_p, 3);
-                    let ridged = pow(clamp(1.0 - abs(n1 * 2.0 - 1.0), 0.0, 1.0), 2.0);
+                    let ridged_raw = clamp(1.0 - abs(n1 * 2.0 - 1.0), 0.0, 1.0);
+                    let ridged = ridged_raw * ridged_raw;
                     let radial_fall = exp(-r_aniso * r_aniso * 2.75) * (1.0 - smoothstep(0.38, 1.08, r_aniso));
                     let shell_mod = mix(1.0, smoothstep(0.08, 0.50, r_aniso) + 0.32, smoothstep(0.18, 0.72, age_t));
                     let sheet = 1.0 - smoothstep(0.03, 0.20, abs(q_aniso.z - 0.14 * (n1 - 0.5)));
@@ -1371,7 +1372,7 @@ fn shade(in: VsOut) -> vec4<f32> {
                         }
                         let d_s = scene.star_pos_rad[si].xyz - center;
                         let d_s2 = max(dot(d_s, d_s), 0.004);
-                        let to_star = normalize(d_s);
+                        let to_star = safe_norm3(d_s, vec3<f32>(1.0, 0.0, 0.0));
                         let w_s = body.visibility[si] * (sl / d_s2) * p_inv_flux;
                         let sun = scene.star_pos_rad[si].w / max(length(d_s), 1e-5);
                         let rp_local = rp / rad;
@@ -2318,7 +2319,7 @@ fn shade(in: VsOut) -> vec4<f32> {
             }
             let d_s = scene.star_pos_rad[si].xyz - center;
             let d_s2 = max(dot(d_s, d_s), 0.004);
-            let l_dir = normalize(d_s);
+            let l_dir = safe_norm3(d_s, vec3<f32>(1.0, 0.0, 0.0));
             let w_s = body.visibility[si] * (sl / d_s2) * p_inv_flux;
             let s_tint = mix(vec3<f32>(1.0), scene.star_col_lum[si].rgb, 0.44);
 
@@ -2366,7 +2367,7 @@ fn shade(in: VsOut) -> vec4<f32> {
             let diff_cloud = soft_l * limb_atten * 1.14;
             let diffuse = mix(diff_solid, diff_cloud, minnaert_w) * ring_shadow_i;
 
-            let half_v = normalize(l_dir + view_dir);
+            let half_v = safe_norm3(l_dir + view_dir, n);
             let ndoth = max(dot(n, half_v), 0.0);
             let vdoth = max(dot(view_dir, half_v), 0.0);
             let std_spec = pow(ndoth, 52.0) * spec_strength * max(ndotl, 0.0) * geom_horizon;

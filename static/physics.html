@@ -41,6 +41,7 @@
         Accreto
       </a>
       <span class="spacer"></span>
+      <a href="/batch">Batch</a>
       <a href="/benchmarks">Benchmarks</a>
       <a href="/census">Census</a>
       <a href="https://github.com/tre-systems/accreto" target="_blank" rel="noopener noreferrer">Source</a>
@@ -318,7 +319,7 @@
             <var>w</var><sub>thick</sub> = <var>τ</var><sub>R</sub> / (1 + <var>τ</var><sub>R</sub>) ·
             <var>T</var><sub>CG</sub> ∝ <var>L</var><sub>★</sub><sup>2/7</sup><var>M</var><sub>★</sub><sup>−1/7</sup><var>r</var><sup>−3/7</sup> ·
             <var>T</var><sub>visc</sub> ∝ (<var>κ</var><sub>R</sub><var>α</var>)<sup>0.26</sup>Σ<sub>g</sub><sup>0.32</sup><var>M</var><sub>★</sub><sup>0.65</sup><var>r</var><sup>−0.62</sup> (for Σ<sub>g</sub> &gt; 0.1&nbsp;g&nbsp;cm<sup>−2</sup>) ·
-            <span style="white-space: nowrap;"><var>H</var>/<var>r</var> = <var>c</var><sub>s</sub> / <var>v</var><sub>K</sub></span>
+            <span style="white-space: nowrap;"><var>H</var>/<var>r</var> = <var>c</var><sub>s</sub> / <var>v</var><sub>K</sub></span> (sound speed / Keplerian speed)
           </span>
         </div>
         <p>
@@ -708,7 +709,7 @@
           <a href="/archive/2026-12-15/physics">original guide and studies</a>
           keep their own charts and downloads. Seed links without a version open in V1.
           To compare the two,
-          change <strong>Physics</strong> in the controls and apply it to the same seed.
+          change <strong>Physics</strong> in <strong>Controls → Disk</strong> and apply it to the same seed.
           Shared links include the version and settings. They start from birth and omit
           any later interventions such as a stellar flyby. V1 preserves the isolation
           rule. For exact orbits from the <a href="/stability">stability study</a>,
@@ -1260,9 +1261,9 @@
           envelope thickness scaling <a href="#r50">[50]</a>, and a Fortney et al. (2007)
           degenerate giant-planet plateau with <var>dR</var>/<var>dM</var>&nbsp;&lt;&nbsp;0 above
           2.5&nbsp;<var>M</var><sub>♃</sub> plus thermal inflation above 1,000&nbsp;K
-          <a href="#r51">[51]</a>. After gas clears, saturated pre-main-sequence stellar XUV flux
-          drives energy-limited atmospheric escape across all masses (Owen &amp; Wu 2017
-          <a href="#r52">[52]</a>). The observed scarcity of planets around 1.5–2.0&nbsp;R⊕
+          <a href="#r51">[51]</a>. As disk gas clears from 35% down to 15%, saturated
+          pre-main-sequence stellar XUV flux ramps up linearly to drive energy-limited atmospheric
+          escape across all masses (Owen &amp; Wu 2017 <a href="#r52">[52]</a>). The observed scarcity of planets around 1.5–2.0&nbsp;R⊕
           <a href="#r53">[53]</a> motivates this model; see
           <a href="/frontiers#interiors">Interiors + escape</a> and the
           <a href="/benchmarks#benchmark">native benchmark</a> for why young model ages cannot establish the valley.
@@ -1270,7 +1271,7 @@
         <div class="eq">
           <var>Ṁ</var><sub>XUV</sub> ∝
           <span class="frac"><span class="num"><var>L</var><sub>XUV</sub>(<var>t</var>)&nbsp;<var>R</var><sub>p</sub>³</span><span class="den"><var>r</var>²&nbsp;<var>M</var><sub>p</sub></span></span>
-          <span class="where">strips H₂/He envelopes off low-mass close-in planets (&lt; 0.2 AU) into bare rocky super-Earths while sparing wider or more massive sub-Neptunes</span>
+          <span class="where">strips H₂/He envelopes off low-mass close-in planets (&lt; 0.2 AU around a Sun-like star) into bare rocky super-Earths while sparing wider or more massive sub-Neptunes</span>
         </div>
       </section>
 
@@ -1756,6 +1757,7 @@
               <tr><td><a href="/stability">Orbital stability</a></td><td>REBOUND · up to 1&nbsp;Myr</td><td>Independent MERCURIUS &amp; IAS15 integrations from frozen gas-cutoff states.</td></tr>
               <tr><td><a href="https://github.com/tre-systems/accreto/blob/main/studies/solar-analog.md" target="_blank" rel="noopener noreferrer">Kanagawa + rings note</a></td><td>Browser V2 · 5.55–16.65&nbsp;Myr</td><td>Paired 12-seed Solar Analog benchmark of linear-Σ inertia &amp; gap-floor Type&nbsp;II braking.</td></tr>
               <tr><td><a href="/benchmarks">Native benchmarks</a></td><td>Native Rust · 5.55–100&nbsp;Myr</td><td>Physical vs. enlarged radii, cavity parking, Fogg–Nelson passage, 1,002-disk audit, and timestep convergence.</td></tr>
+              <tr><td><a href="/batch">Parallel Batch Runner</a></td><td>Browser V2 · CPU Workers</td><td>Run 4–24 seeds in parallel directly in the browser (no WebGPU required) with shared-axis strips and CSV export.</td></tr>
             </tbody>
           </table>
         </div>
@@ -1763,7 +1765,7 @@
         <div class="note honesty">
           <span class="tag">Mass and motion</span>
           <p>
-            Open the epoch indicator to see a sample taken about every 0.1&nbsp;Myr.
+            Open the epoch readout (<strong>ⓘ</strong>) to see a sample taken about every 0.1&nbsp;Myr.
             The mass residual starts with the initial disk plus injected mass, then subtracts
             the remaining disk, surviving bodies and recorded losses. This checks transfers
             between components. Disk losses include the net change inside the grid solver,
@@ -1853,6 +1855,7 @@
     <footer>
       <nav aria-label="Accreto documentation" class="doc-nav">
         <a href="/">Simulator</a> ·
+        <a href="/batch">Batch runner</a> ·
         <a href="/physics" aria-current="page">Physics guide</a> ·
         <a href="/census">Planet census</a> ·
         <a href="/growth">Formation</a> ·

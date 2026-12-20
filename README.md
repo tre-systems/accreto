@@ -11,7 +11,7 @@
 
 On iPad or iPhone, open Accreto in Safari, tap **Share** and choose **Add to Home Screen**. Enable **Open as Web App** and tap **Add**. Other browsers offer installation through their menus where supported.
 
-Open the installed app once while connected. Check **Controls → Install & offline use** for offline readiness and the optional **Keep screen awake during playback** switch. The simulator, reference systems and guides work offline while the browser retains the files. Large research downloads need a connection. WebGPU is required for the simulation.
+Open the installed app once while connected. Check **Controls → System → Install & offline use** for offline readiness and the optional **Keep screen awake during playback** switch. The simulator, reference systems and guides work offline while the browser retains the files. Large research downloads need a connection. WebGPU is required for the 3D view; the [Parallel Batch Runner](https://accreto.tre.systems/batch) runs the same Rust/WebAssembly physics on CPU Web Workers without WebGPU.
 
 ## Quick start, seeds and physics versions
 
@@ -23,17 +23,18 @@ Try the [guided metallicity comparison](https://accreto.tre.systems/physics#expe
 
 | Control | What to look for |
 | --- | --- |
-| **P** · Setup | Configure preset, seed/URL, optional auto-pause age, disk mass, surface-density slope *p*, metallicity (gas:dust), viscosity *α*, lifetime and formation model with a live `t = 0` disk summary before pressing **Run** (with an optional *Open setup paused on page load* switch). |
+| **P** · Setup | Configure preset, seed/URL, optional auto-pause age, disk mass, surface-density slope *p* (in Σ ∝ r⁻ᵖ), metallicity (gas:dust ratio), turbulent viscosity *α*, lifetime and formation model with a live `t = 0` disk summary before pressing **Run Simulation ▶** (with an optional *Open setup paused on page load* switch). |
 | **D** · Discover | Draw a disk or find the planet that migrated farthest. Ten presets cover single stars, binaries and a triple. |
 | **X** · Analysis | Compare masses, eccentricities and remaining solids. The lineup smooths and separates crowded planets. Analysis shows their measured orbits. |
 | Select a planet · **Esc** to release | Inspect growth, impacts and composition. Follow mode limits playback to keep the orbit readable. Releasing restores the system speed. |
-| Speed slider | Set a target from 0.00001× to 100×. Above 1×, open the clock to see the measured rate. Fast playback runs more steps while keeping the same accuracy settings. |
+| Speed slider | Set a target from 0.00001× to 100×. Above 1×, open the epoch readout (**ⓘ**) to see the measured rate. Fast playback runs more steps while keeping the same accuracy settings. |
 | **Flow** | Slide the dashed ring across the disk to read pebble transport. Cyan moves inward, orange moves outward and gold rings mark traps. |
-| **Orrery** | Hold formation and explore orbits under gravity with live mass, semi-major axis, inclination, period, speed, eccentricity and apsides. Pick a body, choose **Follow one orbit**, or toggle **Axes** (**Z**) for right-handed astronomical X–Y (disk plane) / Z (polar) axes. |
-| **Planet history** | Choose a surviving seed. Play its growth, scrub by sample or jump to a milestone. The gold trace shows log mass. Compare the orbit in cyan with the dashed snow line. |
+| **Orrery** | Hold formation and explore orbits under gravity with live mass, semi-major axis, inclination, period, speed, eccentricity and closest/farthest distances (apsides). Pick a body, choose **Follow one orbit**, or toggle **Axes** (**Z**) for right-handed astronomical X–Y (disk plane) / Z (polar) axes. |
+| **History** | Choose a surviving seed. Play its growth, scrub by sample or jump to a milestone. The gold trace shows log mass. Compare the orbit in cyan with the dashed snow line. |
 | **Replays** | Filter close passes and impacts. Jump to the closest sample or contact. The encounter clock counts orbital time. Motion after impact is illustrative. |
-| **Export CSV / Lab** | Download surviving planet elements and composition as CSV, or export a single-star system as a Z-up barycentric `accreto-lab/v1` JSON checkpoint for [Accreto Lab](https://accreto-lab.tre.systems/). |
-| Epoch clock | Compare system age with elapsed orbital years. Accreto accelerates growth relative to orbits, so a run spanning millions of years cannot establish long-term stability. |
+| **Batch Runner** ([`/batch`](https://accreto.tre.systems/batch)) | Run 4–24 seeds in parallel across CPU Web Workers (no WebGPU required), compare systems on a shared logarithmic distance axis, inspect planets, export CSV or open any seed live in 3D. |
+| **Export CSV / Lab** | Download surviving chart bodies (≥ 0.015 M⊕) as CSV, or export bound single-star bodies (≥ 0.015 M⊕) as a Z-up barycentric `accreto-lab/v1` JSON checkpoint for [Accreto Lab](https://accreto-lab.tre.systems/). |
+| Epoch readout (**ⓘ**) | Compare system age with elapsed orbital years. Accreto accelerates growth relative to orbits, so a run spanning millions of years cannot establish long-term stability. |
 | **B** then **4** | Compare scattered light and a 1.3 mm dust illustration edge-on. Visible grains are tracers. Impacts use physical radii even when planets look larger. |
 | **V** | Compare the lineup with the Solar System. |
 
@@ -59,6 +60,6 @@ The [simulation](src/physics.rs) draws solids and gas from the [radial disk](src
 
 ## Privacy
 
-**Controls → Privacy** turns off anonymous feature counts in this browser. The site respects Do Not Track and Global Privacy Control and skips counts when storage is unavailable. On the production site a launch counts eight seconds after the first frame. The [worker](worker.js) records fixed action names for launches, disk draws, preset changes, applied settings, comparisons and follows. These counts contain no identifiers, seeds or parameter values.
+**Controls → System → Privacy** turns off anonymous feature counts in this browser. The site respects Do Not Track and Global Privacy Control and skips counts when storage is unavailable. On the production site a launch counts eight seconds after the first frame. The [worker](worker.js) records fixed action names for launches, disk draws, preset changes, applied settings, comparisons and follows. These counts contain no identifiers, seeds or parameter values.
 
 [Security](SECURITY.md) · [Release notes](CHANGELOG.md) · [MIT licence](LICENSE) · Total Reality Engineering

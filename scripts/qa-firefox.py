@@ -57,21 +57,15 @@ def check(browser, base, downloads):
     def element(name):
         return browser.find_element(By.ID, name)
 
+    def open_controls(tab=None):
+        toggle = element("controls-toggle")
+        if toggle.get_attribute("aria-expanded") != "true":
+            wait.until(expected.element_to_be_clickable((By.ID, "controls-toggle"))).click()
+            wait.until(lambda _: element("controls-body").is_displayed())
+        if tab:
+            wait.until(expected.element_to_be_clickable((By.ID, tab))).click()
+
     def click(name):
-        if name == "controls-toggle":
-            # The drawer handle fades when the pointer is idle.
-            ActionChains(browser).move_to_element(element("gpu-canvas")).move_to_element(
-                element(name)
-            ).perform()
-            wait.until(
-                lambda _: (
-                    js(
-                        "return getComputedStyle(arguments[0]).pointerEvents",
-                        element(name),
-                    )
-                    != "none"
-                )
-            )
         wait.until(expected.element_to_be_clickable((By.ID, name))).click()
 
     def key(value):
@@ -144,7 +138,7 @@ def check(browser, base, downloads):
     element("analysis-speed").send_keys(Keys.END)
     key(Keys.ESCAPE)
     wait.until(lambda _: not element("analysis").is_displayed())
-    click("controls-toggle")
+    open_controls("tab-run")
     click("open-compare")
     assert browser.switch_to.active_element.id == element("lab-compare").id
     click("pin-system")
@@ -212,7 +206,7 @@ def check(browser, base, downloads):
 
     viewport(1200, 810)
     element("clock-speed-slider").send_keys(Keys.HOME)
-    click("controls-toggle")
+    open_controls("tab-run")
     click("btn-rogue-planet")
     click("encounter-follow-btn")
     wait.until(lambda _: element("insp-name").text == "Rogue Intruder")
@@ -301,6 +295,7 @@ def check(browser, base, downloads):
     wait.until(lambda _: element("stamp-age").text == "5.00 Myr" and
                element("clock-play-btn").get_attribute("aria-label") == "Resume simulation")
     original = (element("stamp-age").text, element("stamp-orbits").text, check_speed())
+    open_controls()
     count = int(element("replay-count").text)
     assert 2 <= count <= 48
     click("history-open")
@@ -372,11 +367,13 @@ def check(browser, base, downloads):
     wait.until(lambda _: not element("chronicle").is_displayed())
     assert original == (element("stamp-age").text, element("stamp-orbits").text, check_speed())
     assert element("clock-play-btn").get_attribute("aria-label") == "Resume simulation"
+    open_controls()
     click("replays-open")
     assert len(element("reel-list").find_elements(By.TAG_NAME, "button")) == count
     click("reel-close")
     click("clock-play-btn")
     wait.until(lambda _: element("stamp-age").text != original[0])
+    open_controls()
     click("history-open")
     click("reel-close")
     assert element("clock-play-btn").get_attribute("aria-label") == "Pause simulation"
@@ -392,6 +389,7 @@ def check(browser, base, downloads):
         )
     )
     original = (element("stamp-age").text, element("stamp-orbits").text, check_speed())
+    open_controls()
     click("flow-btn")
     wait.until(lambda _: "M⊕/Myr" in element("flow-rate").text)
     assert "AU" in element("flow-snow").text
@@ -402,6 +400,7 @@ def check(browser, base, downloads):
         element("flow-face").get_attribute("aria-valuetext")
         == element("flow-radius").text
     )
+    open_controls()
     click("orrery-btn")
     wait.until(lambda _: "km/s" in element("orbit-speed").text)
     assert element("stamp-age").text == original[0]
@@ -433,6 +432,7 @@ def check(browser, base, downloads):
                 box.right <= innerWidth && box.bottom <= innerHeight;
         """), (width, height)
         assert "NaN" not in element("epoch-stamp").text
+    open_controls()
     click("formation-btn")
     wait.until(lambda _: element("stamp-orbits").text == original[1])
     assert original == (
@@ -441,6 +441,7 @@ def check(browser, base, downloads):
         check_speed(),
     )
     assert element("clock-play-btn").get_attribute("aria-label") == "Resume simulation"
+    open_controls()
     click("orrery-btn")
     key(Keys.ESCAPE)
     wait.until(lambda _: not element("orrery-panel").is_displayed())
@@ -472,6 +473,7 @@ def check(browser, base, downloads):
     click("analysis-back")
     browser.find_element(By.CSS_SELECTOR, '[popovertarget="epoch-guide"]').click()
     wait.until(lambda _: element("stage-late").is_displayed())
+    assert js("return document.getElementById('epoch-guide').getBoundingClientRect().left < 40")
     assert element("stage-late").text + " since gas cutoff" in late
     assert int(element("stage-impacts").text) >= 0
     assert element("stage-orbits").text.removesuffix(" yr") + " orbital yr" in late
@@ -487,7 +489,7 @@ def check(browser, base, downloads):
     assert check_speed() == 0.3
     ActionChains(browser).send_keys("v").perform()
     wait.until(lambda _: element("lineup-ref-btn").get_attribute("aria-pressed") == "true")
-    click("controls-toggle")
+    open_controls("tab-system")
     click("save-poster-btn")
     poster = wait.until(lambda _: next(downloads.glob("accreto-discovery-*.png"), None))
     wait.until(lambda _: poster.stat().st_size > 10000)
@@ -518,6 +520,7 @@ def check(browser, base, downloads):
 
     def share_seed():
         # Capture the real share action without overwriting the user's clipboard.
+        open_controls("tab-system")
         js("""
             window.sharedSeed = null;
             Object.defineProperty(navigator, 'clipboard', {
@@ -535,19 +538,29 @@ def check(browser, base, downloads):
         browser.get(link + "&age=5")
         wait.until(lambda _: element("stamp-age").text == "5.00 Myr" and
                    element("clock-play-btn").get_attribute("aria-label") == "Resume simulation")
-        click("controls-toggle")
-        wait.until(lambda _, imp=impacts: element("pulse-impacts").get_property("textContent") == imp)
-        browser.find_element(By.CSS_SELECTOR, "#physics-details summary").click()
+        open_controls("tab-run")
+        click("open-compare")
+        click("pin-system")
+        wait.until(lambda _: element("compare-rows").is_displayed())
+        imp_val = next(
+            row.find_elements(By.TAG_NAME, "td")[0].text
+            for row in element("compare-rows").find_elements(By.TAG_NAME, "tr")
+            if row.find_element(By.TAG_NAME, "th").text == "Impacts"
+        )
+        assert imp_val == impacts, (version, imp_val, impacts)
+        key(Keys.ESCAPE)
+        open_controls("tab-disk")
         picker = Select(element("physics-version"))
         assert picker.first_selected_option.get_attribute("value") == version
         if version == "1":
             picker.select_by_value("2")
             assert parse_qs(urlsplit(share_seed()).query)["physics"] == ["1"]
+            open_controls("tab-disk")
             click("discard-config")
             assert picker.first_selected_option.get_attribute("value") == "1"
             picker.select_by_value("2")
             click("apply-reseed-btn")
-            wait.until(lambda _: element("pulse-impacts").get_property("textContent") == "0")
+            wait.until(lambda _: element("replay-count").get_property("textContent") == "0")
             link = share_seed()
             assert parse_qs(urlsplit(link).query) == {
                 "scenario": ["solar-analog"], "seed": ["20260103"], "physics": ["2"]
@@ -557,6 +570,48 @@ def check(browser, base, downloads):
             assert js("const el = document.getElementById('physics-version');"
                       "return el.getBoundingClientRect().right <= innerWidth && el.clientWidth > 0")
     print("Versioned sharing, draft changes, legacy and current impacts and invalid versions passed")
+
+    # Verify Setup (P) cancel does not mutate the live simulation and bare-seed replay preserves model.
+    viewport(1240, 800)
+    browser.get(base + "?scenario=solar-analog&seed=20260101&model=kanagawa&physics=2")
+    wait.until(lambda _: element("stamp-age").text not in ("", "0.00 Myr"))
+    open_controls("tab-disk")
+    assert element("metallicity-readout").text == "1.15 Z☉"
+    Select(element("formation-model")).select_by_value("annulus")
+    assert element("formation-study").get_attribute("href").endswith("/growth")
+    click("discard-config")
+    assert Select(element("formation-model")).first_selected_option.get_attribute("value") == "kanagawa"
+    open_controls("tab-run")
+    click("open-setup")
+    wait.until(lambda _: element("setup-dialog").is_displayed())
+    Select(element("setup-scenario")).select_by_value("circumbinary")
+    click("setup-close")
+    wait.until(lambda _: not element("setup-dialog").is_displayed())
+    assert Select(element("scenario-select")).first_selected_option.get_attribute("value") == "solar-analog"
+    open_controls("tab-run")
+    seed_box = element("seed-input")
+    seed_box.clear()
+    seed_box.send_keys("20260102")
+    click("seed-load-btn")
+    wait.until(lambda _: element("seed-input").get_property("value") == "20260102")
+    assert Select(element("formation-model")).first_selected_option.get_attribute("value") == "kanagawa"
+    print("Setup cancel isolation, Disk tab compact readout, and bare-seed model retention passed")
+
+    # Verify Parallel Batch Runner (/batch) on desktop and mobile widths.
+    browser.get(base + "batch")
+    wait.until(lambda _: element("batch-run-btn").is_displayed())
+    assert js("return getComputedStyle(document.querySelector('.batch-overrides')).borderLeftWidth") == "0px"
+    Select(element("batch-count")).select_by_value("4")
+    age_input = element("batch-age")
+    age_input.clear()
+    age_input.send_keys("3.0")
+    click("batch-run-btn")
+    wait.until(lambda _: element("sum-done").text == "4 / 4")
+    assert element("batch-csv-btn").is_enabled()
+    for width, height in [(1240, 800), (390, 844)]:
+        viewport(width, height)
+        assert js("return document.documentElement.scrollWidth <= innerWidth"), (width, height)
+    print("Parallel Batch Runner execution and responsive layout passed")
 
 
 if __name__ == "__main__":

@@ -267,15 +267,28 @@ export function createSystemLab(app, actions, signal) {
     actions.syncPlay();
     actions.dirty();
   });
+  const isPopoverOpen = () => {
+    try {
+      return lab.matches(':popover-open');
+    } catch {
+      return false;
+    }
+  };
   return {
-    open: () => show(Boolean(reference)), update,
-    isOpen: () => lab.matches(':popover-open'),
+    open: () => show(Boolean(reference)),
+    close: () => { if (isPopoverOpen()) lab.hidePopover(); },
+    toggle: () => {
+      if (isPopoverOpen()) lab.hidePopover();
+      else show(Boolean(reference));
+    },
+    update,
+    isOpen: isPopoverOpen,
     reset() { intervention = false; finish(); },
     encounter() { intervention = true; },
     afterFrame() {
       if (trial && !app.matching_age()) {
         finish('Reached the pinned age within one model step.', true);
-        if (!lab.matches(':popover-open')) actions.toast('Comparison ready · D to review');
+        if (!isPopoverOpen()) actions.toast('Comparison ready · D to review');
       }
     },
   };

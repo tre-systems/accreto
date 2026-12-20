@@ -1,6 +1,6 @@
 // Paired headless Solar System Analog study comparing Standard, Moderate+inertia,
 // and Kanagawa+rings (gap-depth & inertia-limited Type II migration + gap-throttled gas supply)
-// on the exact census Solar preset seed series (186000000..186000023) at 5.55, 11.1, and 22.2 Myr.
+// on the census Solar preset seed series (starting at 186000000; default 12 seeds) at 5.55, 11.1, and 16.65 Myr.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { availableParallelism } from 'node:os';
@@ -127,7 +127,8 @@ if (!isMainThread) {
       const sum = k => sub.reduce((s, r) => s + r[k], 0);
       const hosts = k => sub.filter(r => r[k] > 0).length;
       const sortedG = sub.map(r => r.maxGiantMe).sort((a, b) => a - b);
-      const medG = sortedG[Math.floor(sortedG.length / 2)];
+      const mid = Math.floor(sortedG.length / 2);
+      const medG = (sortedG.length % 2 ? sortedG[mid] : (sortedG[mid - 1] + sortedG[mid]) / 2).toFixed(2);
       console.log(
         `${c.label.padEnd(16)} | ${String(sum('broadSolar')).padStart(5)} | ${String(sum('mixed')).padStart(5)} | ${String(sum('warmGiant')).padStart(5)} | ${String(sum('hotGiant')).padStart(4)} | ${String(hosts('g28')).padStart(5)} | ${String(hosts('g832')).padStart(6)} | ${String(hosts('hzSolid')).padStart(5)} | ${String(hosts('earth')).padStart(5)} | ${String(medG).padStart(7)}`
       );

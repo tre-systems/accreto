@@ -112,7 +112,7 @@ impl Simulation {
         let mut kept: Vec<&Body> = self
             .bodies
             .iter()
-            .filter(|b| b.alive && !b.is_rogue && b.total_mass_me() >= 0.12)
+            .filter(|b| b.alive && !b.is_rogue && b.resolved_orbit && b.total_mass_me() >= 0.12)
             .collect();
         kept.sort_by(|a, b| a.semi_major_axis_au.total_cmp(&b.semi_major_axis_au));
         kept.truncate(64);
@@ -194,16 +194,20 @@ impl Simulation {
     /// Export surviving bodies (>= 0.015 M_earth) as a clean CSV table for spreadsheet/script analysis.
     pub(crate) fn export_planets_csv(&self) -> String {
         let snap = self.snapshot();
+        let profile = serde_json::to_value(self.config.profile)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "standard".into());
         let mut out = String::with_capacity(2048);
         out.push_str(&format!(
-            "# Accreto CSV · scenario={} · seed={} · physics=V{} · model={:?} · age_myr={:.4} · orbital_yr={:.2} · gas_frac={:.5} · star_msun={:.3} · disk_mmsn={:.3} · slope={:.2} · z_solar={:.3} · alpha={:.6}\n",
+            "# Accreto CSV · scenario={} · seed={} · physics=V{} · model={} · age_myr={:.4} · orbital_yr={:.2} · gas_frac={:.5} · star_msun={:.3} · disk_mmsn={:.3} · slope={:.2} · z_solar={:.3} · alpha={:.6}\n",
             snap.scenario.as_str(),
             snap.seed_str,
             match self.config.physics_version {
                 PhysicsVersion::V1 => 1,
                 PhysicsVersion::V2 => 2,
             },
-            self.config.profile,
+            profile,
             snap.age_myr,
             snap.orbital_years,
             snap.gas_fraction,
@@ -346,6 +350,44 @@ mod tests {
         assert!(
             (lab_inc_deg - 20.0).abs() < 1e-9,
             "expected 20 deg in Lab Z-up frame, got {lab_inc_deg}"
+        );
+    }
+
+    #[test]
+    fn lab_export_excludes_unbound_bodies_and_csv_uses_canonical_model_slug() {
+        let mut cfg = SimConfig::for_scenario(ScenarioId::SolarAnalog);
+        cfg.profile = crate::scenarios::FormationModel::Kanagawa;
+        let mut sim = Simulation::new(cfg);
+        sim.bodies.truncate(2);
+        // Body 0: bound 1 M_E planet at 1 AU
+        sim.bodies[0].iron_me = 1.0;
+        sim.bodies[0].silicate_me = 0.0;
+        sim.bodies[0].water_me = 0.0;
+        sim.bodies[0].gas_me = 0.0;
+        sim.bodies[0].pos = DVec3::new(1.0, 0.0, 0.0);
+        sim.bodies[0].vel = DVec3::new(0.0, 0.0, -1.0);
+        sim.bodies[0].update_elements(1.0);
+        // Body 1: hyperbolic unbound body (e >= 1, resolved_orbit = false)
+        sim.bodies[1].iron_me = 1.0;
+        sim.bodies[1].silicate_me = 0.0;
+        sim.bodies[1].water_me = 0.0;
+        sim.bodies[1].gas_me = 0.0;
+        sim.bodies[1].pos = DVec3::new(1.0, 0.0, 0.0);
+        sim.bodies[1].vel = DVec3::new(0.0, 0.0, -2.5);
+        sim.bodies[1].update_elements(1.0);
+        assert!(sim.bodies[0].resolved_orbit);
+        assert!(!sim.bodies[1].resolved_orbit);
+
+        let json: serde_json::Value =
+            serde_json::from_str(&sim.export_lab_checkpoint().unwrap()).unwrap();
+        let rows = json["state"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "only star + bound body should be exported");
+
+        let csv = sim.export_planets_csv();
+        assert!(
+            csv.contains("model=kanagawa"),
+            "CSV header must use canonical kebab-case model slug, got: {}",
+            csv.lines().next().unwrap_or("")
         );
     }
 }

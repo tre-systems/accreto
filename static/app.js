@@ -91,26 +91,61 @@ function createToast() {
   };
 }
 
-function showErrorOverlay(title, message, detail) {
+const matchesPopoverOpen = (el) => {
+  if (!el) return false;
+  try {
+    return el.matches(':popover-open');
+  } catch {
+    return false;
+  }
+};
+
+function showErrorOverlay(title, message, detail, { showReload = true } = {}) {
   const loading = document.getElementById('loading');
   if (loading) loading.hidden = true;
   const banner = document.getElementById('error-banner');
   const titleEl = document.getElementById('error-title');
   const msgEl = document.getElementById('error-message');
   const detEl = document.getElementById('error-details');
+  const reloadBtn = document.getElementById('error-reload');
+  const batchLink = document.getElementById('error-batch-link');
   if (!banner) return;
 
   if (titleEl && title) titleEl.textContent = title;
   if (msgEl && message) msgEl.textContent = message;
+  if (reloadBtn) reloadBtn.hidden = !showReload;
+  if (batchLink) {
+    const cur = new URLSearchParams(window.location.search);
+    const fwd = new URLSearchParams();
+    for (const key of ['scenario', 'seed', 'model', 'age', 'physics', 'd', 'z', 'lt', 'mig', 'alpha', 'p', 'fine']) {
+      const val = cur.get(key);
+      if (val) fwd.set(key, val);
+    }
+    const qs = fwd.toString();
+    batchLink.href = qs ? `/batch?${qs}` : '/batch';
+  }
   detEl.textContent = detail || '';
   detEl.parentElement.hidden = !detail;
-  // Popovers occupy the browser's top layer, above any z-index.
-  for (const popover of document.querySelectorAll(':popover-open')) popover.hidePopover();
+  // Popovers & open dialogs occupy the browser's top layer, above any z-index.
+  try {
+    for (const popover of document.querySelectorAll(':popover-open')) popover.hidePopover();
+  } catch {
+    // Older browsers without Popover API throw SyntaxError on :popover-open.
+  }
+  for (const dlg of document.querySelectorAll('dialog[open]')) {
+    try {
+      dlg.close();
+    } catch {
+      // ignore
+    }
+  }
+  const updatePill = document.getElementById('update-pill');
+  if (updatePill) updatePill.hidden = true;
   for (const child of document.body.children) {
     if (child !== banner) child.hidden = true;
   }
   banner.hidden = false;
-  document.getElementById('error-reload')?.focus();
+  (showReload ? reloadBtn : batchLink)?.focus();
 }
 
 async function boot() {
@@ -136,7 +171,7 @@ async function boot() {
   const sessionAbort = new AbortController();
   const { signal } = sessionAbort;
 
-  const haltSession = (title, message, detail) => {
+  const haltSession = (title, message, detail, opts) => {
     if (halted) return;
     halted = true;
     sessionAbort.abort();
@@ -156,7 +191,7 @@ async function boot() {
       }
       app = null;
     }
-    showErrorOverlay(title, message, detail);
+    showErrorOverlay(title, message, detail, opts);
   };
 
   window.addEventListener(
@@ -183,7 +218,19 @@ async function boot() {
     if (!navigator.gpu) {
       haltSession(
         'WebGPU unavailable',
-        'Accreto needs WebGPU to draw the simulation. Try a browser and device with WebGPU enabled, or explore the physics below.',
+        'The 3D view needs WebGPU in your browser. You can still run the full Accreto physics engine on CPU via the Parallel Batch Runner below, or explore the census and physics guides.',
+        '',
+        { showReload: false },
+      );
+      return;
+    }
+    const probeAdapter = await navigator.gpu.requestAdapter().catch(() => null);
+    if (!probeAdapter) {
+      haltSession(
+        'WebGPU graphics adapter unavailable',
+        'Your browser supports WebGPU, but no compatible graphics adapter was available. You can still run the full Accreto physics engine on CPU via the Parallel Batch Runner below, or explore the census and physics guides.',
+        '',
+        { showReload: true },
       );
       return;
     }
@@ -308,6 +355,13 @@ async function boot() {
     const epochStamp = document.getElementById('epoch-stamp');
     const chartCard = document.getElementById('chart-card');
     const inspectorCard = document.getElementById('inspector-card');
+    const expandInspector = document.getElementById('insp-expand');
+    const setInspectorExpanded = (expanded) => {
+      if (!expandInspector) return;
+      expandInspector.setAttribute('aria-expanded', String(expanded));
+      expandInspector.textContent = expanded ? 'Less' : 'Details';
+      inspectorCard.scrollTop = 0;
+    };
     const systemLineup = document.getElementById('system-lineup');
     const shortcutsPopover = document.getElementById('shortcuts-popover');
 
@@ -508,6 +562,9 @@ async function boot() {
     const views = createViews(app, (previous, next) => {
       if (next === 'flow' || next === 'orrery') {
         panelCtrl.collapse();
+        if (window.innerWidth <= 640 && expandInspector) {
+          setInspectorExpanded(false);
+        }
       }
       if (next === 'orrery') {
         savedFocus = { follow, savedSpeedBeforeMoons, view: viewSelect.value };
@@ -619,12 +676,20 @@ async function boot() {
         const targetSc = q?.get('scenario') || scenarioSelect.value;
         const seed = parsed.seed || (targetSc === 'discovery' ? randomSeed() : '');
         const changes = q ? linkSettings(q, [...formationModel.options]) : [];
-        let cfgJson = app.load_scenario_with_seed(targetSc, seed);
-        scenarioSelect.value = targetSc;
-        captureScenarioBase(cfgJson);
-        if (changes.length) {
-          for (const [method, value] of changes) app[method](value);
+        let cfgJson;
+        if (q) {
+          cfgJson = app.load_scenario_with_seed(targetSc, seed);
+          scenarioSelect.value = targetSc;
+          captureScenarioBase(cfgJson);
+          if (changes.length) {
+            for (const [method, value] of changes) app[method](value);
+            cfgJson = app.apply_config_keep_seed();
+          }
+        } else {
+          // Bare seed replay keeps current scenario, formation model, and disk parameters.
+          app.set_seed(seed);
           cfgJson = app.apply_config_keep_seed();
+          if (targetSc === 'discovery') captureScenarioBase(cfgJson);
         }
         const urlAge = q ? Number(q.get('age')) : 0;
         const targetAge = stopAge != null && stopAge > 0 ? stopAge : urlAge > 0 && urlAge <= 1000 ? urlAge : 0;
@@ -646,10 +711,13 @@ async function boot() {
 
     seedForm?.addEventListener('submit', (e) => {
       e.preventDefault();
-      const res = loadSeedOrUrl(seedInput.value, { startPaused: false });
+      const raw = seedInput.value;
+      seedInput.blur();
+      const res = loadSeedOrUrl(raw, { startPaused: false });
       if (!res.ok) {
         toast(res.error);
         seedInput.setAttribute('aria-invalid', 'true');
+        seedInput.focus();
         return;
       }
       seedInput.removeAttribute('aria-invalid');
@@ -717,14 +785,15 @@ async function boot() {
     };
 
     let setupDraftApplied = false;
+    let setupTouched = false;
     const openSetupDialog = () => {
       if (!setupDialog || setupDialog.open) return;
       views.exitPreview();
       if (panelCtrl.isOpen()) panelCtrl.collapse();
       setupDraftApplied = false;
-      app.discard_config();
+      setupTouched = false;
       setupDialog.showModal();
-      syncSetupFromConfig(JSON.parse(app.config_json()));
+      syncSetupFromConfig(JSON.parse(app.draft_config_json()));
     };
 
     // Light-dismiss fallback for browsers without native closedby="any" (Safari)
@@ -739,7 +808,7 @@ async function boot() {
     }
 
     setupDialog?.addEventListener('close', () => {
-      if (!setupDraftApplied && app) {
+      if (!setupDraftApplied && setupTouched && app) {
         syncConfigSliders(app.discard_config());
       }
       setupDialog.returnValue = '';
@@ -753,19 +822,19 @@ async function boot() {
     }, { signal });
 
     setupScenario?.addEventListener('change', () => {
+      setupTouched = true;
       const target = setupScenario.value;
       const seed = target === 'discovery' ? randomSeed() : '';
-      const cfgJson = app.load_scenario_with_seed(target, seed);
-      scenarioSelect.value = target;
-      captureScenarioBase(cfgJson);
-      syncConfigSliders(cfgJson);
-      syncSeedInput();
-      app.set_paused(true);
-      syncPlayPauseUi();
-      syncSetupFromConfig(JSON.parse(cfgJson));
+      try {
+        const cfgJson = app.set_draft_scenario(target, seed);
+        syncSetupFromConfig(JSON.parse(cfgJson));
+      } catch (err) {
+        setupError.textContent = typeof err === 'string' ? err : err?.message || String(err);
+      }
     }, { signal });
 
     document.getElementById('setup-random-seed')?.addEventListener('click', () => {
+      setupTouched = true;
       const seed = randomSeed();
       setupSeed.value = seed;
       try {
@@ -778,6 +847,7 @@ async function boot() {
 
     for (const c of setupControls) {
       c.el?.addEventListener('input', () => {
+        setupTouched = true;
         const raw = c.el.valueAsNumber;
         const val = c.log ? Number((10 ** raw).toPrecision(3)) : raw;
         app[c.set](val);
@@ -787,11 +857,13 @@ async function boot() {
     }
 
     setupModel?.addEventListener('change', () => {
+      setupTouched = true;
       app.set_formation_model(setupModel.value);
       updateDiskSummary();
     }, { signal });
 
     setupFine?.addEventListener('change', () => {
+      setupTouched = true;
       app.set_fine_orbits(setupFine.value === 'fine');
     }, { signal });
 
@@ -831,17 +903,26 @@ async function boot() {
       }
 
       try {
-        app.set_seed(parsed.seed);
+        const draftBefore = JSON.parse(app.draft_config_json());
+        if (parsed.seed !== String(draftBefore.seed)) {
+          app.set_seed(parsed.seed);
+        }
         views.exitPreview();
         restoreFollowSpeed();
+        const prevScenario = scenarioSelect.value;
         const cfgJson = app.apply_config_keep_seed();
+        const committed = JSON.parse(cfgJson);
+        scenarioSelect.value = committed.scenario;
+        if (committed.scenario !== prevScenario || committed.scenario === 'discovery') {
+          captureScenarioBase(cfgJson);
+        }
         if (stopAge > 0) app.pause_at(stopAge);
         else app.clear_stop_age();
         app.set_paused(Boolean(startPaused));
         lab.reset();
         syncConfigSliders(cfgJson);
         syncSeedInput();
-        viewSelect.value = initialView(scenarioSelect.value);
+        viewSelect.value = initialView(committed.scenario);
         syncAutopilotUi();
         syncPlayPauseUi();
         markTelemetryDirty();
@@ -855,7 +936,7 @@ async function boot() {
               : `Running seed ${app.current_seed()}`,
         );
       } catch (err) {
-        setupError.textContent = err?.message || String(err);
+        setupError.textContent = typeof err === 'string' ? err : err?.message || String(err);
       }
     };
 
@@ -1032,6 +1113,7 @@ async function boot() {
     app.set_show_orbits(true);
     setClockVisible(true);
     const compactScreen = window.matchMedia('(max-width: 640px), (max-height: 540px)');
+    const narrowInspector = window.matchMedia('(max-width: 640px)');
     setChartVisible(!compactScreen.matches);
     compactScreen.addEventListener('change', () => {
       if (compactScreen.matches) setChartVisible(false);
@@ -1146,7 +1228,7 @@ async function boot() {
 
     shareSeedBtn?.addEventListener('click', async () => {
       if (halted || !app) return;
-      const u = new URL(window.location.href);
+      const u = new URL(window.location.pathname, window.location.origin);
       u.searchParams.set('scenario', scenarioSelect.value);
       u.searchParams.set('seed', app.current_seed());
       const current = JSON.parse(app.config_json());
@@ -1181,7 +1263,7 @@ async function boot() {
         downloadTextFile(`accreto-${tel.scenario}-${tel.seed_str}-${age}Myr.csv`, app.export_csv(), 'text/csv;charset=utf-8');
         toast('Planet table CSV saved');
       } catch (err) {
-        toast(err?.message || 'CSV export unavailable');
+        toast(typeof err === 'string' ? err : err?.message || 'CSV export unavailable');
       }
     });
 
@@ -1194,7 +1276,7 @@ async function boot() {
         downloadTextFile(`accreto-lab-${tel.seed_str}-${age}Myr.json`, json, 'application/json');
         toast('Accreto Lab JSON checkpoint saved');
       } catch (err) {
-        toast(err?.message || 'Lab export requires a single-star system with planets');
+        toast(typeof err === 'string' ? err : err?.message || 'Lab export requires a single-star system with planets');
       }
     });
 
@@ -1349,6 +1431,9 @@ async function boot() {
         const activeEl = document.activeElement;
         const tag = activeEl?.tagName;
         const isTextControl = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+        const isEditableText =
+          tag === 'TEXTAREA' ||
+          (tag === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(activeEl.type));
 
         if (chronicle.active || setupDialog?.open) return;
         if (analysis.active) {
@@ -1359,12 +1444,22 @@ async function boot() {
           }
           return;
         }
-        if (document.querySelector('.science-note:popover-open')) return;
+        const hasOpenScienceNote = (() => {
+          try {
+            return Boolean(document.querySelector('.science-note:popover-open'));
+          } catch {
+            return false;
+          }
+        })();
+        if (hasOpenScienceNote) return;
         if (e.key === 'Escape') {
-          if (infoCtrl.isOpen()) {
+          if (isEditableText) {
+            e.preventDefault();
+            activeEl.blur();
+          } else if (infoCtrl.isOpen()) {
             e.preventDefault();
             infoCtrl.close();
-          } else if (shortcutsPopover?.matches(':popover-open')) {
+          } else if (matchesPopoverOpen(shortcutsPopover)) {
             e.preventDefault();
             shortcutsPopover.hidePopover();
             document.getElementById('shortcuts-btn')?.focus();
@@ -1385,7 +1480,7 @@ async function boot() {
           return;
         }
 
-        if (isTextControl || shortcutsPopover?.matches(':popover-open') || infoCtrl.isOpen()) return;
+        if (isTextControl || matchesPopoverOpen(shortcutsPopover) || infoCtrl.isOpen()) return;
 
         // Keep native Space handling for focused controls.
         if (e.code === 'Space') {
@@ -1419,7 +1514,7 @@ async function boot() {
         } else if (key === 'x') { views.exitPreview(); analysis.open(); }
         else if (key === 'p') openSetupDialog();
         else if (key === 'z') setAxesVisible(!app.show_axes(), true);
-        else if (key === 'd') lab.open();
+        else if (key === 'd') lab.toggle();
         else if (key === '1') applyViewPreset('oblique');
         else if (key === '2') applyViewPreset('top');
         else if (key === '3') applyViewPreset('inner');
@@ -1509,12 +1604,6 @@ async function boot() {
     const stageSnow = document.getElementById('stage-snow');
     const stageLate = document.getElementById('stage-late');
     const stageImpacts = document.getElementById('stage-impacts');
-    const expandInspector = document.getElementById('insp-expand');
-    const setInspectorExpanded = (expanded) => {
-      expandInspector.setAttribute('aria-expanded', String(expanded));
-      expandInspector.textContent = expanded ? 'Less' : 'Details';
-      inspectorCard.scrollTop = 0;
-    };
     expandInspector.addEventListener('click', () => {
       setInspectorExpanded(expandInspector.getAttribute('aria-expanded') !== 'true');
       markTelemetryDirty();
@@ -1639,8 +1728,8 @@ async function boot() {
         inspectorCard.hidden = false;
         inspName.textContent = sel.label;
         const orbit = sel.resolved_orbit ? sel.semi_major_axis_au : null;
-        const showingHistory = point && (!compactScreen.matches || expandInspector.getAttribute('aria-expanded') === 'true');
-        inspKind.textContent = showingHistory ? `Now · ${sel.kind_label}` : compactScreen.matches
+        const showingHistory = point && (!narrowInspector.matches || expandInspector.getAttribute('aria-expanded') === 'true');
+        inspKind.textContent = showingHistory ? `Now · ${sel.kind_label}` : narrowInspector.matches
           ? `${sel.kind_label} · ${formatMass(sel.mass_me, sel.mass_mj)}${orbit ? ' · ' + formatAuLabel(orbit) : ''}`
           : sel.kind_label;
         inspHzBadge.hidden = !sel.in_habitable_zone;
@@ -1800,17 +1889,21 @@ async function boot() {
           rafId = requestAnimationFrame(tick);
           return;
         }
-        const advancingOrbit = views.preview && !app.is_paused();
+        const wasPaused = app.is_paused();
+        const wasMatching = app.matching_age();
         frame(dtSec, analysis.active);
-        if (advancingOrbit && app.is_paused()) {
-          syncPlayPauseUi();
-          markTelemetryDirty();
-        }
         if (replayingLink && !app.matching_age()) {
           replayingLink = false;
           if (app.speed() === REPLAY_SPEED) setSpeedUi(DEFAULT_SPEED);
           syncPlayPauseUi();
           markTelemetryDirty();
+        } else if (!wasPaused && app.is_paused()) {
+          syncPlayPauseUi();
+          markTelemetryDirty();
+          if (wasMatching && !views.preview) {
+            const tel = JSON.parse(app.telemetry_json());
+            toast(`Paused at ${formatAge(tel.age_myr)}`);
+          }
         }
         if (firstFrame) countLaunch();
         lab.afterFrame();

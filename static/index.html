@@ -66,6 +66,8 @@
       <p id="error-message"></p>
       <div class="error-actions">
         <button id="error-reload" type="button" class="action-pill">Reload simulator</button>
+        <a id="error-batch-link" class="action-pill" href="/batch">Parallel Batch Runner (no GPU needed)</a>
+        <a class="doclink" href="/census">Planet census</a>
         <a class="doclink" href="/physics">Read the physics</a>
       </div>
       <details hidden>
@@ -92,7 +94,7 @@
       <button id="update-dismiss-btn" type="button" class="close-btn" aria-label="Dismiss update notice" title="Dismiss">✕</button>
     </div>
 
-    <!-- Minimal chip shown only when the main top-right control card is hidden via Clock/T -->
+    <!-- Minimal chip shown only when the main top-left control card is hidden via Clock/T -->
     <button
       id="hud-restore-btn"
       type="button"
@@ -109,7 +111,7 @@
       <span>Controls</span>
     </button>
 
-    <!-- Unified top-left control card: rests at Epoch + Speed, expands on hover/focus/tap into tabs -->
+    <!-- Unified top-left control card: rests at Epoch + Speed, expands on click or keyboard (C / ,) into tabs -->
     <aside id="epoch-stamp" class="glass-card hud-card collapsed" aria-label="Simulation controls, age, epoch, and playback speed">
       <div class="hud-head">
         <button type="button" class="epoch-pill" aria-label="Explore the current formation stage and clocks" popovertarget="epoch-guide" title="Explore this stage of formation">
@@ -136,7 +138,7 @@
         </button>
         <input
           id="clock-speed-slider"
-          title="Target speed up to 100×. Open the clock readout to see the measured rate during fast playback."
+          title="Target speed up to 100×. Open the epoch readout (ⓘ) to see the measured rate during fast playback."
           type="range"
           min="0"
           max="100"
@@ -268,7 +270,7 @@
                       class="info"
                       aria-expanded="false"
                       aria-label="About Cosmic Events"
-                      data-info="Inject an unbound ~1.2 M♃ rogue giant intruder or trigger a passing 0.45–0.75 M☉ field star flyby to perturb orbits and carve tidal arms."
+                      data-info="Inject an unbound ~1.2 M♃ rogue giant intruder or trigger a passing 0.22–0.72 M☉ field star flyby to perturb orbits and carve tidal arms."
                     >
                       ?
                     </button>
@@ -384,13 +386,13 @@
                       <option value="balanced">Rings + traps</option>
                       <option value="evolution">Interiors + escape</option>
                     </optgroup>
-                    <optgroup label="Experiments · Embryos">
+                    <optgroup label="Experiments · Embryos" data-study="/growth">
                       <option value="annulus">Inner annulus</option>
                       <option value="rocky">Larger rocky seeds</option>
                       <option value="concentrated">Annulus + rocky seeds</option>
                       <option value="icy">Larger icy seeds</option>
                     </optgroup>
-                    <optgroup label="Experiments · Disk">
+                    <optgroup label="Experiments · Disk" data-study="/growth">
                       <option value="ring">Pressure ring</option>
                       <option value="icy-ring">Ring + icy seeds</option>
                       <option value="reduced">Reduced Type I</option>

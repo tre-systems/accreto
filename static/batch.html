@@ -9,12 +9,30 @@
       content="Run multiple Accreto planetary system seeds in parallel across browser Web Workers, compare system architectures side-by-side on a shared log-distance axis, export CSV, and open any system in 3D."
     />
     <link rel="canonical" href="https://accreto.tre.systems/batch" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Accreto" />
+    <meta property="og:title" content="Parallel Batch Runner · Accreto" />
+    <meta
+      property="og:description"
+      content="Run multiple Accreto planetary system seeds in parallel across browser Web Workers, compare system architectures side-by-side, and export CSV — no WebGPU required."
+    />
+    <meta property="og:url" content="https://accreto.tre.systems/batch" />
+    <meta property="og:image" content="https://accreto.tre.systems/og-card.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Parallel Batch Runner · Accreto" />
+    <meta
+      name="twitter:description"
+      content="Run multiple Accreto planetary system seeds in parallel across browser Web Workers, compare system architectures side-by-side, and export CSV."
+    />
+    <meta name="twitter:image" content="https://accreto.tre.systems/og-card.png" />
     <meta name="theme-color" content="#05070d" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/article.css" />
     <style>
       .study main,
       .study .hero { max-width: 72rem; }
+      .study main section { padding: 1rem 0; border-top: 0; }
+      .study main section.summary-strip { padding: 0; }
       .batch-card {
         background: rgba(12, 18, 34, 0.72);
         border: 1px solid var(--border);
@@ -62,12 +80,13 @@
         gap: 0.4rem;
       }
       .seed-inline input { flex: 1 1 auto; min-width: 0; }
-      .batch-overrides {
-        margin-top: 0.9rem;
+      details.batch-overrides:not(.figure-zoom) {
+        margin: 0.9rem 0 0;
+        border: 0;
         border-top: 1px solid rgba(255, 255, 255, 0.08);
-        padding-top: 0.75rem;
+        padding: 0.75rem 0 0;
       }
-      .batch-overrides summary {
+      details.batch-overrides summary {
         cursor: pointer;
         font-size: 0.84rem;
         color: var(--cyan);
@@ -307,6 +326,12 @@
         .run-row { grid-template-columns: 1fr; }
         .run-right { flex-direction: row; justify-content: space-between; align-items: center; }
       }
+      @media (max-width: 640px) {
+        .field select,
+        .field input { font-size: 16px; }
+        .run-probe { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; }
+        .batch-status { margin-left: 0; width: 100%; }
+      }
       @media (max-width: 540px) {
         .batch-grid, .overrides-grid { grid-template-columns: 1fr; }
         .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -399,7 +424,7 @@
 
           <div class="field">
             <label for="batch-age">Target Age (Myr)</label>
-            <input id="batch-age" name="age" type="number" min="0.5" max="100" step="0.5" value="16.65" />
+            <input id="batch-age" name="age" type="number" min="0.5" max="100" step="any" value="16.65" />
           </div>
 
           <div class="field">
@@ -436,7 +461,7 @@
             </div>
             <div class="field">
               <label for="ov-alpha">Viscosity α (×10⁻⁴, 2.0–12.5)</label>
-              <input id="ov-alpha" type="number" min="2.0" max="12.5" step="0.1" placeholder="Default (4.0)" />
+              <input id="ov-alpha" type="number" min="2.0" max="12.5" step="0.1" placeholder="Default" />
             </div>
             <div class="field">
               <label for="ov-physics">Physics Version</label>
@@ -468,12 +493,12 @@
       </form>
 
       <section class="summary-strip" aria-label="Batch summary">
-        <div class="metric-box"><span>Completed</span><strong id="sum-done">0 / 0</strong></div>
-        <div class="metric-box"><span>Median planets</span><strong id="sum-planets">—</strong></div>
-        <div class="metric-box"><span>Gas-giant hosts</span><strong id="sum-giants">—</strong></div>
-        <div class="metric-box"><span>Hot Jupiters (&lt;0.1 AU)</span><strong id="sum-hj">—</strong></div>
-        <div class="metric-box"><span>Warm giants (&lt;2 AU)</span><strong id="sum-warm">—</strong></div>
-        <div class="metric-box"><span>HZ rocky hosts</span><strong id="sum-hz">—</strong></div>
+        <div class="metric-box" title="Completed systems out of total seeds in this batch"><span>Completed</span><strong id="sum-done">0 / 0</strong></div>
+        <div class="metric-box" title="Median number of planets ≥ 0.05 M⊕ per completed system"><span>Median planets</span><strong id="sum-planets">—</strong></div>
+        <div class="metric-box" title="Systems hosting at least one gas giant or planet ≥ 50 M⊕"><span>Gas-giant hosts</span><strong id="sum-giants">—</strong></div>
+        <div class="metric-box" title="Systems with a gas giant (or ≥ 50 M⊕ planet) orbiting inside 0.1 AU"><span>Hot Jupiters (&lt;0.1 AU)</span><strong id="sum-hj">—</strong></div>
+        <div class="metric-box" title="Systems with a gas giant (or ≥ 50 M⊕ planet) orbiting inside 2.0 AU"><span>Warm giants (&lt;2 AU)</span><strong id="sum-warm">—</strong></div>
+        <div class="metric-box" title="Systems with a 0.3–10 M⊕ rocky/volatile planet (<5% gas) inside the mature habitable zone"><span>HZ rocky hosts</span><strong id="sum-hz">—</strong></div>
       </section>
 
       <section aria-label="Simulated planetary systems">
@@ -486,7 +511,7 @@
           <span class="legend-item"><i class="swatch" style="background:#f5d28e"></i>Gas Giant</span>
           <span class="legend-item"><i class="swatch" style="background:rgba(110,231,183,0.45)"></i>Mature HZ</span>
           <span class="legend-item"><i class="swatch" style="background:#6be6ff"></i>Snow line</span>
-          <span>Hover any planet dot for details · Shared log axis: 0.04 → 60 AU</span>
+          <span>Hover or tap any planet dot for details · Shared log axis: 0.04 → 60 AU (0.01 AU floor for close-in worlds) · <code>GG</code> = gas giant (≥50 M⊕), <code>Tight pair</code> = adjacent a₂/a₁ &lt; 1.18</span>
         </div>
         <div id="gallery-list" class="gallery-list">
           <div class="empty-hint">

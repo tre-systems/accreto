@@ -82,7 +82,7 @@ fn star_layer_oct(uv: vec2<f32>, pixel: f32, scale: f32, density_cut: f32, boost
     let width2 = radius * radius * 0.22;
     let filtered = width2 + (pixel * scale) * (pixel * scale) / 6.0;
     let core = exp(-d * d / filtered) * (width2 / filtered);
-    let halo = exp(-d * 24.0) * 0.14 * (1.0 - smoothstep(0.06, 0.16, d)) * pow(rnd.z, 2.0);
+    let halo = exp(-d * 24.0) * 0.14 * (1.0 - smoothstep(0.06, 0.16, d)) * (rnd.z * rnd.z);
     let mag = pow(rnd.z, 3.8) * boost;
     let tint = star_spectral_tint(fract(rnd.y * 1.73 + rnd.x * 0.61));
     return tint * (core + halo) * mag;

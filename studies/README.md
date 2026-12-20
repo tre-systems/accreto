@@ -66,7 +66,7 @@ The pilot keeps bodies from 0.12 Earth masses for giant tests. The remaining pha
 
 ## Reproducing the formation experiments
 
-Compare [Standard](https://accreto.tre.systems/?scenario=discovery&seed=189000001&age=5.55&view=analysis) and [Pressure ring](https://accreto.tre.systems/?scenario=discovery&seed=189000001&age=5.55&view=analysis&model=ring) on the same disk. Level 0 uses browser steps. Nine level 1 runs halve the formation and orbital intervals and have no replay URL.
+Compare [Standard](https://accreto.tre.systems/?scenario=discovery&seed=189000001&age=5.55&view=analysis&physics=2) and [Pressure ring](https://accreto.tre.systems/?scenario=discovery&seed=189000001&age=5.55&view=analysis&model=ring&physics=2) on the same disk. Level 0 uses browser steps. Nine level 1 runs halve the formation and orbital intervals and have no replay URL.
 
 | Phase | Selection |
 | --- | --- |

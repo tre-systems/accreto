@@ -88,7 +88,12 @@ impl AccretoApp {
             self.sim = frame.sim;
             frame.elapsed
         };
-        self.draw(dt.clamp(0., 0.05), analysis, orb, age);
+        let safe_dt = if dt.is_finite() {
+            dt.clamp(0., 0.05)
+        } else {
+            0.0
+        };
+        self.draw(safe_dt, analysis, orb, age);
         true
     }
 }

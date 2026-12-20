@@ -127,7 +127,11 @@ impl AccretoApp {
     /// Draw an isolated movie frame. A skipped swapchain frame is retried
     /// even when the user is paused at a particular point in the recording.
     pub fn replay_frame(&mut self, params: &[f32]) -> bool {
-        if params.len() != FLOATS || self.graphics.is_device_lost() {
+        if params.len() != FLOATS
+            || self.graphics.is_device_lost()
+            || !params.iter().all(|v| v.is_finite())
+            || params[3] <= 0.0
+        {
             return false;
         }
         let Some((frame, resize)) = self.acquire_frame() else {

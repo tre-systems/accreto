@@ -139,7 +139,10 @@ export function setupConfigControls(app, signal, onDraftChange) {
     const text = value.toFixed(wide || key === 'lt' ? 1 : 2);
     slider.value = text;
     if (key === 'z') {
-      setSliderText(slider, readout, `${text} Z☉ (${formatGasDust(value)})`);
+      const ratio = formatGasDust(value);
+      setSliderText(slider, readout, `${text} Z☉`);
+      slider.setAttribute('aria-valuetext', `${text} Z☉ (gas:dust ${ratio})`);
+      if (readout) readout.title = `Gas-to-dust ratio ~${ratio}`;
     } else if (key === 'p') {
       setSliderText(slider, readout, `r⁻${text}`);
     } else {
@@ -242,6 +245,7 @@ export function setupControlPanel(onOpenStateChange) {
 
   let opened = false;
   let hideTimer = null;
+  let lastTabId = tabs[0]?.id || 'tab-run';
 
   const syncScrollFades = () => {
     if (!panelsScroller || supportsScrollTimeline) return;
@@ -290,6 +294,7 @@ export function setupControlPanel(onOpenStateChange) {
   const selectTab = (tabId, focusTab = false) => {
     const target = tabs.find((t) => t.id === tabId) || tabs[0];
     if (!target) return;
+    lastTabId = target.id;
     for (const tab of tabs) {
       const selected = tab === target;
       tab.setAttribute('aria-selected', String(selected));
@@ -350,7 +355,7 @@ export function setupControlPanel(onOpenStateChange) {
       const nextOpen = !opened;
       setOpen(nextOpen);
       if (nextOpen) {
-        selectTab('tab-run', true);
+        selectTab(lastTabId, true);
       } else {
         handle.focus({ preventScroll: true });
       }

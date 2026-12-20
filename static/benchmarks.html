@@ -9,6 +9,16 @@
       content="Native Rust numerical controls, Fogg–Nelson giant-passage experiments, migration sensitivity audits, disk calibration, and timestep convergence checks for Accreto."
     />
     <link rel="canonical" href="https://accreto.tre.systems/benchmarks" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Accreto" />
+    <meta property="og:title" content="Native benchmarks &amp; migration tests · Accreto" />
+    <meta property="og:description" content="Native Rust numerical controls, Fogg–Nelson giant-passage experiments, migration sensitivity audits, disk calibration, and timestep convergence checks for Accreto." />
+    <meta property="og:url" content="https://accreto.tre.systems/benchmarks" />
+    <meta property="og:image" content="https://accreto.tre.systems/og-card.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Native benchmarks &amp; migration tests · Accreto" />
+    <meta name="twitter:description" content="Controlled Rust experiments isolating collision radii, cavity damping, giant passage, disk mass, and timestep resolution." />
+    <meta name="twitter:image" content="https://accreto.tre.systems/og-card.png" />
     <meta name="theme-color" content="#05070d" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/article.css" />
@@ -22,6 +32,7 @@
       <span class="spacer"></span>
       <a href="/physics">Physics</a>
       <a href="/census">Census</a>
+      <a href="/batch">Batch</a>
       <a href="https://github.com/tre-systems/accreto" target="_blank" rel="noopener noreferrer">Source</a>
     </nav>
 
@@ -298,10 +309,9 @@
           </table>
         </div>
         <p>
-          Entries are means for seeds 7007–7012. In all enlarged-radius controls
-          each radius grows by a factor of up to 14, capped at 25% of its Hill
-          radius. At 8% gas or less, the limits become 34 and 34%. Neither cap
-          shrinks the physical surface. In the longer one-giant runs,
+          Entries are means for seeds 7007–7012 using the same enlarged-radius rule
+          defined under <a href="#post-migration">Giant survival</a> above (14× above 8% gas,
+          34× at or below, Hill-capped). In the longer one-giant runs,
           the giant takes up 10.87&nbsp;M⊕ with enlarged encounter radii and
           1.33&nbsp;M⊕ with physical contact. This sensitivity exceeds the mean
           difference from adding a companion. Even the longer run compresses
@@ -536,10 +546,10 @@
           (0.1461 versus 0.2476 for 0.85). On the 180 new stars, 1.00 yields
           28.6 and 15.6 projected planets per 100 stars in the two bands.
           The 0.85 draw gives 22.5 and 10.1, closer to both survey estimates.
-          The preferred multiplier depends on the sample. In the
-          <a href="https://vizier.cds.unistra.fr/viz-bin/VizieR-3?-source=J/ApJS/255/8/table2" target="_blank" rel="noopener noreferrer">California Legacy Survey stellar catalogue</a>,
-          121 of 719 stars have catalogued masses below 0.60&nbsp;M☉. Using that share
-          matches a single mass split. The models still cover a narrower range in stellar mass.
+          The preferred multiplier depends on the sample; reweighting toward the
+          <a href="https://vizier.cds.unistra.fr/viz-bin/VizieR-3?-source=J/ApJS/255/8/table2" target="_blank" rel="noopener noreferrer">California Legacy Survey stellar catalogue</a>
+          (121 of 719 stars below 0.60&nbsp;M☉) aligns only that single mass split,
+          not the full stellar-mass distribution.
         </p>
       </section>
 
@@ -562,12 +572,10 @@
           </table>
         </div>
         <p>
-          The sample has too many giants at 2–8&nbsp;AU and too few at 8–32&nbsp;AU
-          compared with the survey’s central estimates. Giving more weight to FGK
-          stars widens the inner discrepancy. In the outer band none of the 60 M-dwarf
-          systems contributes a giant, so the uncertainty there is particularly hard
-          to estimate. These experiments illustrate formation mechanisms. They cannot
-          predict how often a real star hosts a giant.
+          The fresh sample still overproduces giants at 2–8&nbsp;AU and underproduces
+          them at 8–32&nbsp;AU relative to the survey’s central estimates; reweighting
+          toward FGK stars widens the inner gap, while zero outer giants among the
+          60 M dwarfs leaves outer-band uncertainty poorly constrained.
         </p>
         <p>
           Run <code>cargo run --release --example population_benchmark -- --audit --control</code>
@@ -620,6 +628,7 @@
     <footer>
       <nav aria-label="Accreto documentation" class="doc-nav">
         <a href="/">Simulator</a> ·
+        <a href="/batch">Batch runner</a> ·
         <a href="/physics">Physics guide</a> ·
         <a href="/census">Planet census</a> ·
         <a href="/growth">Formation</a> ·

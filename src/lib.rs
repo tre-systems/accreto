@@ -33,11 +33,15 @@ use crate::units::{PlanetScaleMode, adaptive_zoom_scale};
 use glam::Vec2;
 use wasm_bindgen::prelude::*;
 
-fn seeded_config(scenario_id: &str, seed_str: &str) -> Result<SimConfig, JsValue> {
+fn seeded_config(scenario_id: &str, seed_str: &str) -> Result<SimConfig, AppError> {
     let scenario = ScenarioId::from_str_id(scenario_id)
         .ok_or_else(|| AppError::Config(format!("Unknown scenario: {scenario_id}")))?;
     let mut cfg = SimConfig::for_scenario(scenario);
-    if let Ok(seed) = seed_str.trim().parse::<u64>() {
+    let trimmed = seed_str.trim();
+    if !trimmed.is_empty() {
+        let seed = trimmed.parse::<u64>().map_err(|_| {
+            AppError::Config("Seed must be an integer between 0 and 18446744073709551615".into())
+        })?;
         if scenario == ScenarioId::Discovery {
             cfg = population::discovery_draw(seed);
         } else {
@@ -45,6 +49,40 @@ fn seeded_config(scenario_id: &str, seed_str: &str) -> Result<SimConfig, JsValue
         }
     }
     Ok(cfg)
+}
+
+fn apply_disk_overrides(
+    sim: &mut Simulation,
+    metallicity: Option<f64>,
+    lifetime_myr: Option<f64>,
+    alpha_visc: Option<f64>,
+    sigma_slope: Option<f64>,
+) -> Result<(), AppError> {
+    if sim.age_myr != 0. {
+        return Err(AppError::Config("Expected an unstarted run".into()));
+    }
+    if [metallicity, lifetime_myr, alpha_visc, sigma_slope]
+        .into_iter()
+        .flatten()
+        .any(|v| !v.is_finite())
+    {
+        return Err(AppError::Config("Expected finite disk overrides".into()));
+    }
+    let mut cfg = sim.config.clone();
+    if let Some(z) = metallicity {
+        cfg.metallicity = z.clamp(0.25, 3.0);
+    }
+    if let Some(lt) = lifetime_myr {
+        cfg.disk_lifetime_myr = lt.clamp(1.5, 10.0);
+    }
+    if let Some(a) = alpha_visc {
+        cfg.alpha_visc = a.clamp(2e-4, 1.25e-3);
+    }
+    if let Some(p) = sigma_slope {
+        cfg.sigma_slope = p.clamp(0.5, 1.5);
+    }
+    sim.reset(cfg);
+    Ok(())
 }
 
 fn parse_profile(name: &str) -> Result<FormationModel, JsValue> {
@@ -126,23 +164,13 @@ impl HeadlessSystem {
         alpha_visc: Option<f64>,
         sigma_slope: Option<f64>,
     ) -> Result<(), JsValue> {
-        if self.0.age_myr != 0. {
-            return Err(AppError::Config("Expected an unstarted run".into()).into());
-        }
-        let mut cfg = self.0.config.clone();
-        if let Some(z) = metallicity {
-            cfg.metallicity = z.clamp(0.25, 3.0);
-        }
-        if let Some(lt) = lifetime_myr {
-            cfg.disk_lifetime_myr = lt.clamp(1.5, 10.0);
-        }
-        if let Some(a) = alpha_visc {
-            cfg.alpha_visc = a.clamp(2e-4, 1.25e-3);
-        }
-        if let Some(p) = sigma_slope {
-            cfg.sigma_slope = p.clamp(0.5, 1.5);
-        }
-        self.0 = Simulation::new(cfg);
+        apply_disk_overrides(
+            &mut self.0,
+            metallicity,
+            lifetime_myr,
+            alpha_visc,
+            sigma_slope,
+        )?;
         Ok(())
     }
 
@@ -304,7 +332,11 @@ impl AccretoApp {
         if self.graphics.is_device_lost() {
             return;
         }
-        let dt = dt_sec.clamp(0.0, 0.05);
+        let dt = if dt_sec.is_finite() {
+            dt_sec.clamp(0.0, 0.05)
+        } else {
+            0.0
+        };
         let (dt_orb_code, dt_myr) = if !self.paused {
             // Leave room for input, drawing and the browser compositor. The
             // clock only limits work between complete gravitational steps.
@@ -580,7 +612,9 @@ impl AccretoApp {
     }
 
     pub fn set_speed(&mut self, speed: f64) {
-        self.speed_mult = speed.clamp(0.00001, 100.0);
+        if speed.is_finite() {
+            self.speed_mult = speed.clamp(0.00001, 100.0);
+        }
     }
 
     pub fn speed(&self) -> f64 {
@@ -602,6 +636,24 @@ impl AccretoApp {
         Ok(self.apply_config_keep_seed())
     }
 
+    /// Update only the draft configuration to a scenario preset (without altering the running simulation).
+    pub fn set_draft_scenario(
+        &mut self,
+        scenario_id: &str,
+        seed_str: &str,
+    ) -> Result<String, JsValue> {
+        let mut next = seeded_config(scenario_id, seed_str)?;
+        next.profile = self.draft.profile;
+        next.physics_version = self.draft.physics_version;
+        next.fine_orbits = self.draft.fine_orbits;
+        self.draft = next;
+        Ok(serde_json::to_string(&self.draft).unwrap_or_default())
+    }
+
+    pub fn draft_config_json(&self) -> String {
+        serde_json::to_string(&self.draft).unwrap_or_default()
+    }
+
     pub fn pin_reference(&mut self) -> String {
         self.reference = Some((self.sim.config.clone(), self.sim.age_myr));
         self.telemetry_json()
@@ -617,7 +669,7 @@ impl AccretoApp {
         self.draft = cfg;
         self.set_metallicity(metallicity);
         let json = self.apply_config_keep_seed();
-        self.stop_age = Some(age);
+        self.stop_age = (age > 0.0).then_some(age);
         self.paused = false;
         Some(json)
     }
@@ -717,6 +769,7 @@ impl AccretoApp {
         if cfg.scenario == ScenarioId::Discovery {
             cfg = population::discovery_draw(cfg.seed);
             cfg.profile = self.sim.config.profile;
+            cfg.fine_orbits = self.sim.config.fine_orbits;
         }
         cfg.physics_version = PhysicsVersion::CURRENT;
         self.sim.reset(cfg);
@@ -762,10 +815,15 @@ impl AccretoApp {
     }
 
     pub fn set_companion_mass(&mut self, mass_solar: f64) {
-        self.draft.companion_mass_solar = mass_solar.clamp(0.10, 1.50);
+        if mass_solar.is_finite() {
+            self.draft.companion_mass_solar = mass_solar.clamp(0.10, 1.50);
+        }
     }
 
     pub fn set_binary_sep(&mut self, sep_au: f64) {
+        if !sep_au.is_finite() {
+            return;
+        }
         let clamped = match self.draft.star_architecture {
             StarArchitecture::WideBinary => sep_au.clamp(10.0, 36.0),
             _ => sep_au.clamp(0.15, 0.65),
@@ -775,15 +833,19 @@ impl AccretoApp {
     }
 
     pub fn set_binary_ecc(&mut self, ecc: f64) {
-        self.draft.binary_ecc = ecc.clamp(0.0, 0.40);
+        if ecc.is_finite() {
+            self.draft.binary_ecc = ecc.clamp(0.0, 0.40);
+        }
     }
 
     pub fn set_outer_star_mass(&mut self, mass_solar: f64) {
-        self.draft.outer_star_mass_solar = mass_solar.clamp(0.10, 1.20);
+        if mass_solar.is_finite() {
+            self.draft.outer_star_mass_solar = mass_solar.clamp(0.10, 1.20);
+        }
     }
 
     pub fn set_outer_star_sep(&mut self, sep_au: f64) {
-        if self.draft.star_architecture != StarArchitecture::Trinary {
+        if self.draft.star_architecture != StarArchitecture::Trinary || !sep_au.is_finite() {
             return;
         }
         let min_sep = (self.draft.binary_sep_au * 28.0).max(16.0);
@@ -791,15 +853,21 @@ impl AccretoApp {
     }
 
     pub fn set_star_mass(&mut self, mass_solar: f64) {
-        self.draft.star_mass_solar = mass_solar.clamp(0.10, 2.0);
+        if mass_solar.is_finite() {
+            self.draft.star_mass_solar = mass_solar.clamp(0.10, 2.0);
+        }
     }
 
     pub fn set_viscosity(&mut self, alpha: f64) {
-        self.draft.alpha_visc = alpha.clamp(2e-4, 1.25e-3);
+        if alpha.is_finite() {
+            self.draft.alpha_visc = alpha.clamp(2e-4, 1.25e-3);
+        }
     }
 
     pub fn set_sigma_slope(&mut self, slope: f64) {
-        self.draft.sigma_slope = slope.clamp(0.5, 1.5);
+        if slope.is_finite() {
+            self.draft.sigma_slope = slope.clamp(0.5, 1.5);
+        }
     }
 
     pub fn set_seed(&mut self, seed_str: &str) -> Result<String, JsValue> {
@@ -807,6 +875,9 @@ impl AccretoApp {
             .trim()
             .parse::<u64>()
             .map_err(|_| AppError::Config("Seed must be a non-negative integer".into()))?;
+        if seed == self.draft.seed {
+            return Ok(serde_json::to_string(&self.draft).unwrap_or_default());
+        }
         if self.draft.scenario == ScenarioId::Discovery {
             let mut drawn = population::discovery_draw(seed);
             drawn.profile = self.draft.profile;
@@ -862,11 +933,13 @@ impl AccretoApp {
     }
 
     pub fn export_lab_json(&self) -> Result<String, JsValue> {
-        Ok(self.sim.export_lab_checkpoint()?)
+        let sim = self.preview.as_ref().map_or(&self.sim, |p| &p.formation);
+        Ok(sim.export_lab_checkpoint()?)
     }
 
     pub fn export_csv(&self) -> String {
-        self.sim.export_planets_csv()
+        let sim = self.preview.as_ref().map_or(&self.sim, |p| &p.formation);
+        sim.export_planets_csv()
     }
 
     pub fn set_fine_orbits(&mut self, enabled: bool) {
@@ -884,19 +957,27 @@ impl AccretoApp {
     }
 
     pub fn set_disk_mass(&mut self, mmsn: f64) {
-        self.draft.disk_mass_mmsn = mmsn.clamp(0.3, 3.0);
+        if mmsn.is_finite() {
+            self.draft.disk_mass_mmsn = mmsn.clamp(0.3, 3.0);
+        }
     }
 
     pub fn set_metallicity(&mut self, z: f64) {
-        self.draft.metallicity = z.clamp(0.25, 3.0);
+        if z.is_finite() {
+            self.draft.metallicity = z.clamp(0.25, 3.0);
+        }
     }
 
     pub fn set_disk_lifetime(&mut self, myr: f64) {
-        self.draft.disk_lifetime_myr = myr.clamp(1.5, 10.0);
+        if myr.is_finite() {
+            self.draft.disk_lifetime_myr = myr.clamp(1.5, 10.0);
+        }
     }
 
     pub fn set_migration_strength(&mut self, strength: f64) {
-        self.draft.migration_strength = strength.clamp(0.0, 2.5);
+        if strength.is_finite() {
+            self.draft.migration_strength = strength.clamp(0.0, 2.5);
+        }
     }
 
     pub fn set_particle_count(&mut self, count: u32) {
@@ -993,11 +1074,15 @@ impl AccretoApp {
     // === Camera & Interactive Planet Picking ===
 
     pub fn orbit_camera(&mut self, dx: f32, dy: f32) {
-        self.camera.orbit(dx, dy);
+        if dx.is_finite() && dy.is_finite() {
+            self.camera.orbit(dx, dy);
+        }
     }
 
     pub fn zoom_camera(&mut self, delta: f32) {
-        self.camera.zoom(delta);
+        if delta.is_finite() {
+            self.camera.zoom(delta);
+        }
     }
 
     pub fn set_camera_preset(&mut self, preset_id: &str) {
@@ -1038,6 +1123,9 @@ impl AccretoApp {
     }
 
     pub fn pick_at_ndc(&mut self, ndc_x: f32, ndc_y: f32) -> u32 {
+        if !ndc_x.is_finite() || !ndc_y.is_finite() {
+            return 0;
+        }
         let star_r = self.sim.star_visual_radius_for_mode(
             self.camera.eye_position().length() as f64,
             self.visual.scale_mode,
@@ -1151,6 +1239,7 @@ mod tests {
             ("discovery", "183000000", "standard"),
             ("discovery", "183000002", "standard"),
             ("solar-analog", "186000000", "standard"),
+            ("solar-analog", "186000000", "kanagawa"),
             ("discovery", "183000013", "free"),
             ("discovery", "183000265", "icy-ring"),
             ("discovery", "189000000", "coupled"),
@@ -1305,5 +1394,108 @@ mod tests {
                 "planets.wgsl shading must not contain discrete planet branch `{forbidden}`"
             );
         }
+    }
+
+    #[test]
+    fn wgsl_shaders_have_no_pow_square_hazards() {
+        // In WGSL/Metal, `pow(x, y)` is undefined/NaN whenever `x < 0`, even for `y == 2.0`.
+        // Guard every shader statically against `pow(..., 2.0)` regressions.
+        for (name, src, _) in crate::shaders::PROGRAMS {
+            let bytes = src.as_bytes();
+            let mut offset = 0usize;
+            while let Some(rel) = src[offset..].find("pow(") {
+                let before = if offset + rel > 0 {
+                    bytes[offset + rel - 1]
+                } else {
+                    b' '
+                };
+                let start = offset + rel + "pow(".len();
+                if before.is_ascii_alphanumeric() || before == b'_' {
+                    offset = start;
+                    continue;
+                }
+                let mut depth = 1usize;
+                let mut j = start;
+                let mut args: Vec<&str> = Vec::new();
+                let mut cur = start;
+                while j < bytes.len() && depth > 0 {
+                    match bytes[j] {
+                        b'(' => depth += 1,
+                        b')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                args.push(src[cur..j].trim());
+                            }
+                        }
+                        b',' if depth == 1 => {
+                            args.push(src[cur..j].trim());
+                            cur = j + 1;
+                        }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if args.len() == 2
+                    && args[1]
+                        .parse::<f64>()
+                        .is_ok_and(|e| (e - 2.0).abs() < 1e-12)
+                {
+                    let line = src[..start].matches('\n').count() + 1;
+                    panic!(
+                        "{name}:{line}: use explicit squaring instead of pow({}, 2.0) to avoid negative-base NaNs on Metal/WebGPU",
+                        args[0]
+                    );
+                }
+                offset = start;
+            }
+        }
+    }
+
+    #[test]
+    fn seeded_config_rejects_unparseable_or_overflow_seed_strings() {
+        assert!(super::seeded_config("solar-analog", "").is_ok());
+        assert!(super::seeded_config("solar-analog", "18446744073709551615").is_ok());
+        assert!(super::seeded_config("solar-analog", "18446744073709551616").is_err());
+        assert!(super::seeded_config("solar-analog", "-5").is_err());
+        assert!(super::seeded_config("solar-analog", "not-a-seed").is_err());
+        assert!(super::seeded_config("unknown-scenario", "42").is_err());
+    }
+
+    #[test]
+    fn disk_overrides_preserve_refinement_and_reject_non_finite_values() {
+        let mut sim = super::Simulation::with_refinement(
+            super::SimConfig::for_scenario(super::ScenarioId::SolarAnalog),
+            2,
+        );
+        assert!(super::apply_disk_overrides(&mut sim, Some(f64::NAN), None, None, None).is_err());
+        assert!(
+            super::apply_disk_overrides(&mut sim, None, Some(f64::INFINITY), None, None).is_err()
+        );
+        super::apply_disk_overrides(&mut sim, Some(1.4), Some(4.5), Some(6e-4), Some(1.35))
+            .unwrap();
+        assert!((sim.config.metallicity - 1.4).abs() < 1e-12);
+        assert!((sim.config.disk_lifetime_myr - 4.5).abs() < 1e-12);
+        assert!((sim.config.alpha_visc - 6e-4).abs() < 1e-12);
+        assert!((sim.config.sigma_slope - 1.35).abs() < 1e-12);
+
+        let mut expected = super::Simulation::with_refinement(sim.config.clone(), 2);
+        let mut unrefined = super::Simulation::with_refinement(sim.config.clone(), 0);
+        while sim.age_myr + 1e-10 < 0.02 {
+            sim.step_until(0.05, 10., 0.02);
+        }
+        while expected.age_myr + 1e-10 < 0.02 {
+            expected.step_until(0.05, 10., 0.02);
+        }
+        while unrefined.age_myr + 1e-10 < 0.02 {
+            unrefined.step_until(0.05, 10., 0.02);
+        }
+        let fp_actual = super::HeadlessSystem(sim).formation_fingerprint();
+        let fp_expected = super::HeadlessSystem(expected).formation_fingerprint();
+        let fp_unrefined = super::HeadlessSystem(unrefined).formation_fingerprint();
+        assert_eq!(fp_actual, fp_expected);
+        assert_ne!(
+            fp_actual, fp_unrefined,
+            "refinement level 2 should preserve finer time steps rather than resetting to level 0"
+        );
     }
 }

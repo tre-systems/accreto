@@ -1,8 +1,11 @@
 import { PLANET_MASS, bodyColor, formatAuLabel, formatMass } from './display.js';
 
-const LOG_MIN = Math.log10(0.04);
-const LOG_MAX = Math.log10(60);
-const AXIS_TICKS = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];
+const U64_MAX = 18446744073709551615n;
+const DEFAULT_AU_MIN = 0.04;
+const CLOSE_AU_MIN = 0.01;
+const AU_MAX = 60;
+const AXIS_TICKS_DEFAULT = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];
+const AXIS_TICKS_CLOSE = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];
 const SOLAR_REF = [
   ['Me', 0.387],
   ['V', 0.723],
@@ -48,11 +51,17 @@ const sumHz = byId('sum-hz');
 let workers = [];
 let activeRun = null;
 
-function parseOptNum(input) {
+function parseClampedOpt(input, min, max) {
   const raw = input.value.trim();
   if (!raw) return null;
   const n = Number(raw);
-  return Number.isFinite(n) ? n : null;
+  if (!Number.isFinite(n)) {
+    input.value = '';
+    return null;
+  }
+  const clamped = Math.max(min, Math.min(max, n));
+  if (clamped !== n) input.value = String(clamped);
+  return clamped;
 }
 
 function randomBaseSeed() {
@@ -68,11 +77,13 @@ function median(values) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-function auToX(au, width) {
+function auToX(au, width, auMin = DEFAULT_AU_MIN) {
   const padL = 16;
   const padR = 16;
-  const clamped = Math.max(0.04, Math.min(60, au));
-  const frac = (Math.log10(clamped) - LOG_MIN) / (LOG_MAX - LOG_MIN);
+  const logMin = Math.log10(auMin);
+  const logMax = Math.log10(AU_MAX);
+  const clamped = Math.max(auMin, Math.min(AU_MAX, au));
+  const frac = (Math.log10(clamped) - logMin) / (logMax - logMin);
   return padL + frac * (width - padL - padR);
 }
 
@@ -136,13 +147,17 @@ function drawSystemCanvas(canvas, tel, showSolar, hitList) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
+  const bodies = (tel.chart_bodies || []).filter(b => b.mass_me >= PLANET_MASS);
+  const hasCloseIn = bodies.some(b => b.semi_major_axis_au > 0 && b.semi_major_axis_au < DEFAULT_AU_MIN);
+  const auMin = hasCloseIn ? CLOSE_AU_MIN : DEFAULT_AU_MIN;
+  const ticks = hasCloseIn ? AXIS_TICKS_CLOSE : AXIS_TICKS_DEFAULT;
   const midY = 27;
 
   // Grid ticks + AU labels along bottom
   ctx.font = '10px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
-  for (const tick of AXIS_TICKS) {
-    const x = auToX(tick, w);
+  for (const tick of ticks) {
+    const x = auToX(tick, w, auMin);
     ctx.fillStyle = 'rgba(184, 214, 255, 0.12)';
     ctx.fillRect(Math.round(x), 4, 1, h - 18);
     ctx.fillStyle = 'rgba(177, 191, 210, 0.72)';
@@ -151,15 +166,15 @@ function drawSystemCanvas(canvas, tel, showSolar, hitList) {
 
   // Habitable zone band
   if (tel.hz_inner_au > 0 && tel.hz_outer_au > tel.hz_inner_au) {
-    const x1 = auToX(tel.hz_inner_au, w);
-    const x2 = auToX(tel.hz_outer_au, w);
+    const x1 = auToX(tel.hz_inner_au, w, auMin);
+    const x2 = auToX(tel.hz_outer_au, w, auMin);
     ctx.fillStyle = 'rgba(110, 231, 183, 0.16)';
     ctx.fillRect(x1, 4, Math.max(2, x2 - x1), h - 18);
   }
 
   // Water snow line
   if (tel.snow_line_au > 0) {
-    const sx = auToX(tel.snow_line_au, w);
+    const sx = auToX(tel.snow_line_au, w, auMin);
     ctx.save();
     ctx.strokeStyle = 'rgba(107, 230, 255, 0.65)';
     ctx.setLineDash([3, 3]);
@@ -174,7 +189,7 @@ function drawSystemCanvas(canvas, tel, showSolar, hitList) {
   if (showSolar) {
     ctx.font = '9px system-ui, -apple-system, sans-serif';
     for (const [abbr, au] of SOLAR_REF) {
-      const rx = auToX(au, w);
+      const rx = auToX(au, w, auMin);
       ctx.fillStyle = 'rgba(255, 226, 158, 0.25)';
       ctx.fillRect(Math.round(rx), 4, 1, 8);
       ctx.fillStyle = 'rgba(255, 226, 158, 0.55)';
@@ -188,13 +203,12 @@ function drawSystemCanvas(canvas, tel, showSolar, hitList) {
 
   // Planets
   hitList.length = 0;
-  const bodies = (tel.chart_bodies || []).filter(b => b.mass_me >= PLANET_MASS);
   for (const b of bodies) {
-    const x = auToX(b.semi_major_axis_au, w);
+    const x = auToX(b.semi_major_axis_au, w, auMin);
     const r = planetRadiusPx(b.mass_me);
     const col = bodyColor(b.kind);
 
-    if (b.has_rings) {
+    if ((b.has_rings || 0) > 0.15) {
       ctx.save();
       ctx.strokeStyle = 'rgba(245, 218, 165, 0.65)';
       ctx.lineWidth = 1.25;
@@ -216,14 +230,17 @@ function drawSystemCanvas(canvas, tel, showSolar, hitList) {
     ctx.lineWidth = 0.8;
     ctx.stroke();
 
-    hitList.push({ x, y: midY, r: Math.max(8, r + 4), body: b });
+    hitList.push({ x, y: midY, r: Math.max(9, r + 5), body: b });
   }
+  canvas.dataset.logicalW = String(w);
+  canvas.dataset.logicalH = String(h);
 }
 
-function makeTag(text, cls) {
+function makeTag(text, cls, title) {
   const span = document.createElement('span');
   span.className = cls ? `tag-pill ${cls}` : 'tag-pill';
   span.textContent = text;
+  if (title) span.title = title;
   return span;
 }
 
@@ -281,31 +298,39 @@ function createRunRow(seed, job) {
     const bodies = (tel.chart_bodies || []).filter(b => b.mass_me >= PLANET_MASS);
     if (!bodies.length) return `No planets ≥ ${PLANET_MASS} M⊕ · Gas ${(tel.gas_fraction * 100).toFixed(1)}%`;
     const largest = bodies.reduce((top, b) => (b.mass_me > top.mass_me ? b : top), bodies[0]);
-    return `Largest: ${largest.label} (${formatMass(largest.mass_me, largest.mass_mj)} at ${formatAuLabel(largest.semi_major_axis_au)}) · hover dots to inspect`;
+    return `Largest: ${largest.label} (${formatMass(largest.mass_me, largest.mass_mj)} at ${formatAuLabel(largest.semi_major_axis_au)}) · hover or tap dots to inspect`;
   };
 
-  canvas.addEventListener('pointermove', (e) => {
+  const probeAtEvent = (e) => {
     if (!completedTel || !hitList.length) return;
     const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const logicalW = Number(canvas.dataset.logicalW) || rect.width;
+    const logicalH = Number(canvas.dataset.logicalH) || rect.height;
+    const mx = (e.clientX - rect.left) * (logicalW / rect.width);
+    const my = (e.clientY - rect.top) * (logicalH / rect.height);
+    const hitPad = e.pointerType === 'touch' ? 8 : 0;
     let best = null;
     let bestDist = Infinity;
     for (const item of hitList) {
       const d = Math.hypot(mx - item.x, my - item.y);
-      if (d <= item.r && d < bestDist) {
+      if (d <= item.r + hitPad && d < bestDist) {
         best = item.body;
         bestDist = d;
       }
     }
     if (best) {
       probe.textContent = `${best.label} · ${best.kind_label || best.kind} · ${formatMass(best.mass_me, best.mass_mj)} · ${formatAuLabel(best.semi_major_axis_au)} · e=${best.eccentricity.toFixed(2)} · i=${best.inclination_deg.toFixed(1)}° · ${best.impact_count ?? 0} imp`;
-    } else {
+    } else if (e.type !== 'pointerdown') {
       probe.textContent = describeDefault(completedTel);
     }
-  });
-  canvas.addEventListener('pointerleave', () => {
-    if (completedTel) probe.textContent = describeDefault(completedTel);
+  };
+  canvas.addEventListener('pointermove', probeAtEvent);
+  canvas.addEventListener('pointerdown', probeAtEvent);
+  canvas.addEventListener('pointerleave', (e) => {
+    if (e.pointerType === 'mouse' && completedTel) {
+      probe.textContent = describeDefault(completedTel);
+    }
   });
 
   return {
@@ -328,11 +353,11 @@ function createRunRow(seed, job) {
       sub.textContent = `${tel.host_mass_solar.toFixed(2)} M☉ · ${tel.age_myr.toFixed(2)} Myr · ${(elapsedMs / 1000).toFixed(1)}s`;
       counts.textContent = `${stats.planets.length} pl · ${stats.giants.length} GG · ${tel.total_impacts} imp`;
       badges.replaceChildren();
-      if (stats.hasHotJupiter) badges.append(makeTag('Hot Jupiter', 'hj'));
-      else if (stats.hasWarmGiant) badges.append(makeTag('Warm Giant', 'warm'));
-      if (stats.hzRocky) badges.append(makeTag('HZ Rocky', 'hz'));
-      if (stats.tightPair) badges.append(makeTag('Tight pair', 'tight'));
-      if (!stats.giants.length) badges.append(makeTag('Giant-free'));
+      if (stats.hasHotJupiter) badges.append(makeTag('Hot Jupiter', 'hj', 'Gas giant (or ≥50 M⊕) orbiting inside 0.1 AU'));
+      else if (stats.hasWarmGiant) badges.append(makeTag('Warm Giant', 'warm', 'Gas giant (or ≥50 M⊕) orbiting inside 2.0 AU'));
+      if (stats.hzRocky) badges.append(makeTag('HZ Rocky', 'hz', '0.3–10 M⊕ rocky/volatile planet (<5% gas) in the mature habitable zone'));
+      if (stats.tightPair) badges.append(makeTag('Tight pair', 'tight', 'Adjacent planets with semi-major axis ratio a₂/a₁ < 1.18'));
+      if (!stats.giants.length) badges.append(makeTag('Giant-free', '', 'No gas giant or planet ≥ 50 M⊕'));
       probe.textContent = describeDefault(tel);
       drawSystemCanvas(canvas, tel, solarRefEl.checked, hitList);
       return { tel, cfg, stats };
@@ -379,7 +404,7 @@ function stopWorkers() {
 
 function csvCell(v) {
   const s = v == null ? '' : String(v);
-  return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
 function exportCsv() {
@@ -390,7 +415,8 @@ function exportCsv() {
     'a_au', 'ecc', 'inc_deg', 'water_pct', 'gas_pct', 'planet_impacts', 'in_hz',
   ];
   const lines = [header.join(',')];
-  for (const { seed, tel, cfg } of activeRun.results) {
+  const ordered = [...activeRun.results].sort((a, b) => a.jobId - b.jobId);
+  for (const { seed, tel, cfg } of ordered) {
     const planets = (tel.chart_bodies || []).filter(b => b.mass_me >= PLANET_MASS);
     const common = [
       seed, cfg.scenario, cfg.profile, `V${cfg.physics_version}`,
@@ -402,7 +428,7 @@ function exportCsv() {
       continue;
     }
     for (const b of planets) {
-      const inHz = b.semi_major_axis_au >= tel.hz_inner_au && b.semi_major_axis_au <= tel.hz_outer_au;
+      const inHz = Boolean(b.in_habitable_zone);
       lines.push(
         [
           ...common,
@@ -421,32 +447,36 @@ function exportCsv() {
   a.href = url;
   a.download = `accreto-batch-${activeRun.job.scenario}-${activeRun.job.profile}-${activeRun.results.length}runs.csv`;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 function startBatch() {
   stopWorkers();
 
+  const count = Math.max(1, Math.min(24, Number(countEl.value) || 8));
+  const maxBaseSeed = U64_MAX - BigInt(count - 1);
   const rawSeed = seedEl.value.trim();
-  const baseSeed = /^\d+$/.test(rawSeed) ? BigInt(rawSeed) : BigInt(randomBaseSeed());
+  let baseSeed = /^\d+$/.test(rawSeed) ? BigInt(rawSeed) : BigInt(randomBaseSeed());
+  if (baseSeed > maxBaseSeed) baseSeed = maxBaseSeed;
   seedEl.value = baseSeed.toString();
 
-  const count = Math.max(1, Math.min(24, Number(countEl.value) || 8));
-  const age = Math.max(0.5, Math.min(100, Number(ageEl.value) || 16.65));
+  const rawAgeStr = ageEl.value.trim();
+  const parsedAge = rawAgeStr === '' ? 16.65 : Number(rawAgeStr);
+  const age = Number.isFinite(parsedAge) ? Math.max(0.5, Math.min(100, parsedAge)) : 16.65;
   ageEl.value = String(age);
 
-  const alphaRaw = parseOptNum(ovAlpha);
+  const alphaRaw = parseClampedOpt(ovAlpha, 2.0, 12.5);
   const job = {
     scenario: scenarioEl.value,
     profile: modelEl.value,
     age,
     physics: ovPhysics.value,
     fine: ovFine.value === 'fine',
-    disk: parseOptNum(ovDisk),
-    metallicity: parseOptNum(ovZ),
-    lifetime: parseOptNum(ovLt),
-    migration: parseOptNum(ovMig),
-    slope: parseOptNum(ovSlope),
+    disk: parseClampedOpt(ovDisk, 0.3, 3.0),
+    metallicity: parseClampedOpt(ovZ, 0.25, 3.0),
+    lifetime: parseClampedOpt(ovLt, 1.5, 10.0),
+    migration: parseClampedOpt(ovMig, 0, 2.5),
+    slope: parseClampedOpt(ovSlope, 0.5, 1.5),
     alpha: alphaRaw != null ? Number((alphaRaw * 1e-4).toPrecision(3)) : null,
   };
 
@@ -459,6 +489,8 @@ function startBatch() {
     seeds,
     rows,
     results: [],
+    finished: 0,
+    errors: 0,
     queue: seeds.map((seed, idx) => ({ jobId: idx, seed })),
     started: performance.now(),
     cancelled: false,
@@ -479,6 +511,17 @@ function startBatch() {
     worker.postMessage({ ...job, jobId: next.jobId, seed: next.seed });
   };
 
+  const checkFinished = (worker) => {
+    if (run.finished >= run.seeds.length) {
+      const wall = ((performance.now() - run.started) / 1000).toFixed(1);
+      const errNote = run.errors ? ` · ${run.errors} failed` : '';
+      statusEl.textContent = `Completed ${run.results.length}/${run.seeds.length} systems in ${wall}s (${poolSize} workers${errNote})`;
+      stopWorkers();
+    } else {
+      dispatch(worker);
+    }
+  };
+
   for (let i = 0; i < poolSize; i++) {
     const worker = new Worker(new URL('./batch-worker.js', import.meta.url), { type: 'module' });
     workers.push(worker);
@@ -496,19 +539,16 @@ function startBatch() {
       }
       if (data.type === 'done') {
         const res = row.setResult(data.telemetry, data.config, data.elapsedMs);
-        run.results.push({ seed: data.seed, ...res });
+        run.results.push({ jobId: data.jobId, seed: data.seed, ...res });
+        run.finished += 1;
         updateSummary(run);
         csvBtn.disabled = run.results.length === 0;
-        if (run.results.length >= run.seeds.length) {
-          const wall = ((performance.now() - run.started) / 1000).toFixed(1);
-          statusEl.textContent = `Completed ${run.results.length} systems in ${wall}s (${poolSize} workers)`;
-          stopWorkers();
-        } else {
-          dispatch(worker);
-        }
+        checkFinished(worker);
       } else if (data.type === 'error') {
         row.setError(data.message);
-        dispatch(worker);
+        run.finished += 1;
+        run.errors += 1;
+        checkFinished(worker);
       }
     };
     worker.onerror = (err) => {
@@ -534,6 +574,32 @@ if (qp.get('age') && Number.isFinite(Number(qp.get('age')))) {
 }
 if (qp.get('seed') && /^\d+$/.test(qp.get('seed'))) {
   seedEl.value = qp.get('seed');
+}
+let hydratedOverride = false;
+if (qp.get('physics') === '1' || qp.get('physics') === '2') {
+  ovPhysics.value = qp.get('physics');
+  if (qp.get('physics') === '1') hydratedOverride = true;
+}
+if (qp.get('fine') === '1') {
+  ovFine.value = 'fine';
+  hydratedOverride = true;
+}
+for (const [param, input] of [['d', ovDisk], ['z', ovZ], ['lt', ovLt], ['mig', ovMig], ['p', ovSlope]]) {
+  const val = qp.get(param);
+  if (val && Number.isFinite(Number(val))) {
+    input.value = val;
+    hydratedOverride = true;
+  }
+}
+if (qp.get('alpha') && Number.isFinite(Number(qp.get('alpha')))) {
+  const raw = Number(qp.get('alpha'));
+  const scaled = raw < 0.01 ? raw * 1e4 : raw;
+  ovAlpha.value = String(Number(scaled.toPrecision(3)));
+  hydratedOverride = true;
+}
+if (hydratedOverride) {
+  const details = document.querySelector('.batch-overrides');
+  if (details) details.open = true;
 }
 
 form.addEventListener('submit', (e) => {

@@ -45,17 +45,19 @@ export function setupInstall() {
   const updateReloadBtn = document.getElementById('update-reload-btn');
   const updateDismissBtn = document.getElementById('update-dismiss-btn');
   const installReloadBtn = document.getElementById('install-reload-btn');
-  let updateDismissed = false;
+  let dismissedWorker = null;
   let reloadingForUpdate = false;
+  let activeRegistration = null;
 
   updateDismissBtn?.addEventListener('click', () => {
-    updateDismissed = true;
+    dismissedWorker = activeRegistration?.waiting || null;
     if (updatePill) updatePill.hidden = true;
   });
 
   const unavailable = () => { status.textContent = 'Offline files unavailable. Keep this device connected.'; };
   if (!navigator.serviceWorker) return unavailable();
   navigator.serviceWorker.register('/sw.js').then(registration => {
+    activeRegistration = registration;
     function applyUpdate() {
       const waiting = registration.waiting;
       if (!waiting || reloadingForUpdate) return;
@@ -68,9 +70,11 @@ export function setupInstall() {
     installReloadBtn?.addEventListener('click', applyUpdate);
 
     function sync() {
-      const hasUpdate = Boolean(registration.waiting && registration.active);
+      const waiting = registration.waiting;
+      const hasUpdate = Boolean(waiting && registration.active);
+      const errorVisible = Boolean(document.getElementById('error-banner') && !document.getElementById('error-banner').hidden);
       if (installReloadBtn) installReloadBtn.hidden = !hasUpdate;
-      if (updatePill) updatePill.hidden = !hasUpdate || updateDismissed;
+      if (updatePill) updatePill.hidden = !hasUpdate || waiting === dismissedWorker || errorVisible;
       if (hasUpdate) {
         status.textContent = 'Update ready. Reload when convenient to use the latest version.';
       } else if (registration.active) {
@@ -81,6 +85,7 @@ export function setupInstall() {
     }
     function watch() {
       registration.installing?.addEventListener('statechange', sync);
+      registration.waiting?.addEventListener('statechange', sync);
       sync();
     }
     registration.addEventListener('updatefound', watch);
