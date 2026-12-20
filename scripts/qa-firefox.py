@@ -350,13 +350,13 @@ def check(browser, base, downloads):
     wait.until(lambda _: element("reel-play").get_attribute("aria-label") == "Play")
     for kind in ["impact", "pass"]:
         Select(element("reel-filter")).select_by_value(kind)
-        wait.until(lambda _: ("Impact" if kind == "impact" else "Close pass") in element("reel-title").text)
+        wait.until(lambda _, k=kind: ("Impact" if k == "impact" else "Close pass") in element("reel-title").text)
         rows = element("reel-list").find_elements(By.TAG_NAME, "button")
         assert rows
         rows[-1].click()
         assert rows[-1].get_attribute("aria-current") == "true"
         click("reel-jump")
-        wait.until(lambda _: element("reel-current").text == ("Closest" if kind == "pass" else "Contact"))
+        wait.until(lambda _, k=kind: element("reel-current").text == ("Closest" if k == "pass" else "Contact"))
     assert "Closest sample" in element("reel-readout").text
     for width, height in [(390, 844), (320, 568), (844, 390), (1280, 800)]:
         viewport(width, height)
@@ -539,7 +539,7 @@ def check(browser, base, downloads):
         wait.until(lambda _: element("stamp-age").text == "5.00 Myr" and
                    element("clock-play-btn").get_attribute("aria-label") == "Resume simulation")
         click("controls-toggle")
-        wait.until(lambda _: element("pulse-impacts").get_property("textContent") == impacts)
+        wait.until(lambda _, imp=impacts: element("pulse-impacts").get_property("textContent") == imp)
         browser.find_element(By.CSS_SELECTOR, "#physics-details summary").click()
         picker = Select(element("physics-version"))
         assert picker.first_selected_option.get_attribute("value") == version

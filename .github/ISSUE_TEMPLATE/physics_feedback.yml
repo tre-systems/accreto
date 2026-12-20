@@ -1,0 +1,23 @@
+name: Physics & research feedback
+description: Suggest a physical refinement, discuss a study result, or flag a discrepancy with the literature.
+labels: ["physics"]
+body:
+  - type: textarea
+    id: observation
+    attributes:
+      label: Observation or question
+      description: What physical behavior or study result are you examining?
+    validations:
+      required: true
+
+  - type: input
+    id: seed-url
+    attributes:
+      label: Example Share Seed URL or study section (optional)
+      placeholder: "https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&physics=2&model=kanagawa"
+
+  - type: textarea
+    id: references
+    attributes:
+      label: Relevant papers or benchmarks (optional)
+      description: Links to papers (arXiv/DOI) or parameter regimes you would like compared.

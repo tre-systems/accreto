@@ -195,14 +195,14 @@ def tolerances():
             sim.ri_ias15.epsilon = epsilon
             initial = sim.energy()
             status = integrate(sim, 10_000)
-            yield dict(
-                seed=state["seed"],
-                profile=state["profile"],
-                epsilon=epsilon,
-                status=status,
-                years=sim.t,
-                energy=abs(sim.energy() / initial - 1) if status == "reached" else "",
-            )
+            yield {
+                "seed": state["seed"],
+                "profile": state["profile"],
+                "epsilon": epsilon,
+                "status": status,
+                "years": sim.t,
+                "energy": abs(sim.energy() / initial - 1) if status == "reached" else "",
+            }
 
 
 def main():

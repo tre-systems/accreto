@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a rendering, simulation, UI, or replay issue in Accreto.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly and concisely.
+    validations:
+      required: true
+
+  - type: input
+    id: seed-url
+    attributes:
+      label: Share Seed URL (optional)
+      description: Click "Share Seed" in Controls and paste the link if the bug depends on a specific system or seed.
+      placeholder: "https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&physics=2"
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Change ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Browser, OS, and GPU
+      description: WebGPU behavior can vary across browsers and graphics drivers.
+      placeholder: "e.g., Chrome 134 / Safari 18 / Firefox 136 on macOS 15 (Apple M3)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console output or screenshots (optional)
+      description: Paste any browser console errors or drag-and-drop screenshots.

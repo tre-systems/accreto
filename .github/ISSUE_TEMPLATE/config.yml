@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Live Simulator
+    url: https://accreto.tre.systems/
+    about: Run Accreto directly in a WebGPU browser.
+  - name: Physics Guide & Model Limits
+    url: https://accreto.tre.systems/physics
+    about: Equations, calibrated parameterizations, and known approximations.
+  - name: Security Vulnerability Report
+    url: https://github.com/tre-systems/accreto/security/advisories/new
+    about: Please report security issues privately rather than in public issues.

@@ -1,3 +1,5 @@
+//! Application error types bridged cleanly to `wasm_bindgen::JsValue`.
+
 use std::fmt;
 
 #[derive(Debug)]

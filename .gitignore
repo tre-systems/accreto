@@ -13,3 +13,7 @@ Thumbs.db
 *.key
 .vscode/
 .idea/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+.venv/

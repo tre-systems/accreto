@@ -1,3 +1,5 @@
+//! Cross-target browser console logging and WebAssembly panic hook utilities.
+
 #[cfg(target_arch = "wasm32")]
 #[macro_export]
 macro_rules! console_log {

@@ -23,13 +23,14 @@ npm run check
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 npm test
 npm run lint:js
+ruff check scripts/
 npm run build
 ```
 
 With the server running, use `uv run scripts/qa-firefox.py` to test WebGPU, playback, replay, portrait export, layouts and device recovery in Firefox. Pass a site URL to check a deployment. The [research replays](studies/README.md#check-a-replay-in-firefox) also compare fast playback with the published measurements.
 
 - Keep Rust free of unsafe code. The shader tests validate the [assembled WGSL](src/shaders.rs) against core WebGPU.
-- Use native browser APIs and ES modules. Keep the [physics guide](static/physics.html) in sync with equations, thresholds and approximations.
+- Use native browser APIs and ES modules. Keep the [physics guide](static/physics.html) and [native benchmarks](static/benchmarks.html) in sync with equations, thresholds and approximations.
 - For changes to dynamics or growth, run `cargo run --release --example population_benchmark -- --probe` first. The [research guide](studies/README.md) covers the full benchmark, matched seeds and timestep checks.
 
 ## Deploy

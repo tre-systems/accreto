@@ -81,6 +81,11 @@ jobs:
       - name: Lint JS and static hygiene
         run: npm run lint:js
 
+      - name: Lint Python scripts
+        uses: astral-sh/ruff-action@v3
+        with:
+          args: "check scripts/"
+
       - name: Install Rust wasm32 toolchain
         uses: dtolnay/rust-toolchain@stable
         with:

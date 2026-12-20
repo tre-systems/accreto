@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+title: "Accreto: Real-Time 3D Solar System Formation Simulator"
+message: "If you reference Accreto, its physics guide, or its published V2 studies in research, teaching, or writing, please cite it using this metadata."
+type: software
+authors:
+  - name: "Total Reality Engineering"
+repository-code: "https://github.com/tre-systems/accreto"
+url: "https://accreto.tre.systems"
+license: MIT
+version: "0.6.1"
+date-released: "2026-12-18"
+abstract: >-
+  Real-time 3D solar system formation simulation in Rust, WebAssembly, and
+  WebGPU combining a conservative 128-bin protoplanetary disk, Bondi-to-Hill
+  pebble accretion, core accretion with cooling-limited crossover, Kanagawa
+  gaps, emergent planet-disk migration, Leinhardt-Stewart giant impacts, and
+  reproducible V1/V2 seeded studies.
+keywords:
+  - astrophysics
+  - planet-formation
+  - protoplanetary-disk
+  - pebble-accretion
+  - n-body-simulation
+  - webgpu
+  - webassembly
+  - rust
