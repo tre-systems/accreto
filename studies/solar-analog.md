@@ -40,7 +40,7 @@ All four rows share the exact same 12 starting seeds from the V2 Solar preset se
 ### Takeaways
 - `kanagawa` eliminates the `10/12` Hot Jupiter failure mode seen in `standard`, cuts `< 2 AU` warm-giant invasion from `12/12` to `7/12`, keeps `12/12` systems with mixed inner rocky worlds + outer giants (`6/12` retaining `8–32 AU` giants), and centers the largest giant right around Jupiter’s mass (`300.6 M⊕ ≈ 0.95 M_J`).
 - Even with slower Type II migration, exact Solar System architectures remain a minority after post-gas dynamical relaxation (consistent with Bitsch et al. 2019 and Raymond & Morbidelli 2022), while lighter `~1.0 MMSN` disks shift the outcome toward quiescent HZ terrestrial worlds with Saturn-class outer giants.
-- `Standard` remains the default for V1/V2 census reproducibility; select **Kanagawa + rings** in **Setup (`P`)**, **Controls → Disk → Model**, the [Parallel Batch Runner](https://accreto.tre.systems/batch?scenario=solar-analog&model=kanagawa&seed=186000000&count=12&age=16.65), or append `&model=kanagawa` to any replay link.
+- **Kanagawa + rings** is the default model for fresh interactive browser sessions (except the *Hot Jupiter Migration* preset, which keeps `Standard` to demonstrate unbraked inward migration), while shared links without `&model=`, V1/V2 replays, and all headless census/benchmark scripts remain strictly pinned to `Standard`. Switch models any time in **Setup (`P`)**, **Controls → Disk → Model**, or the [Parallel Batch Runner](https://accreto.tre.systems/batch?scenario=solar-analog&model=kanagawa&seed=186000000&count=12&age=16.65).
 
 ## Reproduction
 

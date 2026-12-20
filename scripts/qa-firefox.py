@@ -237,6 +237,7 @@ def check(browser, base, downloads):
     viewport(1240, 800)
     browser.get(base)
     wait.until(lambda _: element("stamp-age").text not in ("", "0.00 Myr"))
+    assert element("formation-model").get_property("value") == "kanagawa"
     element("clock-speed-slider").send_keys(Keys.END)
     wait.until(lambda _: float(element("stamp-age").text.split()[0]) >= 6.0)
     click("clock-play-btn")
@@ -517,6 +518,7 @@ def check(browser, base, downloads):
     click("error-reload")
     wait.until(lambda _: browser.current_url == base and element("stamp-age").text not in ("", "0.00 Myr"))
     assert element("physics-version").get_property("value") == "2"
+    assert element("formation-model").get_property("value") == "kanagawa"
 
     def share_seed():
         # Capture the real share action without overwriting the user's clipboard.
@@ -550,6 +552,7 @@ def check(browser, base, downloads):
         assert imp_val == impacts, (version, imp_val, impacts)
         key(Keys.ESCAPE)
         open_controls("tab-disk")
+        assert Select(element("formation-model")).first_selected_option.get_attribute("value") == "standard"
         picker = Select(element("physics-version"))
         assert picker.first_selected_option.get_attribute("value") == version
         if version == "1":
@@ -595,6 +598,8 @@ def check(browser, base, downloads):
     click("seed-load-btn")
     wait.until(lambda _: element("seed-input").get_property("value") == "20260102")
     assert Select(element("formation-model")).first_selected_option.get_attribute("value") == "kanagawa"
+    fresh_share = share_seed()
+    assert parse_qs(urlsplit(fresh_share).query)["model"] == ["kanagawa"]
     print("Setup cancel isolation, Disk tab compact readout, and bare-seed model retention passed")
 
     # Verify Parallel Batch Runner (/batch) on desktop and mobile widths.

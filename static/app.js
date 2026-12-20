@@ -478,6 +478,11 @@ async function boot() {
 
     const initialView = scenario =>
       ['compact-super-earths', 'trappist-resonant'].includes(scenario) ? 'inner' : 'oblique';
+    // Fresh interactive sessions use Kanagawa + rings to avoid Standard's Type II over-migration
+    // (except the Hot Jupiter Migration preset, which specifically demonstrates unbraked inward migration).
+    // Shared links without `&model=`, V1/V2 replays, and headless census runs stay strictly on Standard.
+    const interactiveDefaultModel = (scenario) =>
+      scenario === 'hot-jupiter' ? 'standard' : 'kanagawa';
 
     // Apply the seed before overrides so sharing can omit unchanged defaults.
     try {
@@ -501,6 +506,15 @@ async function boot() {
         const age = Number(params.get('age'));
         if (qSeed && age > 0 && age <= 1000) app.pause_at(age);
         markTelemetryDirty();
+      } else {
+        const defaultModel = interactiveDefaultModel(scenarioSelect.value);
+        if (defaultModel !== 'standard') {
+          app.set_formation_model(defaultModel);
+          const cfgJson = app.apply_config_keep_seed();
+          syncConfigSliders(cfgJson);
+          syncSeedInput();
+          markTelemetryDirty();
+        }
       }
     } catch (err) {
       console.warn('Invalid URL query parameters:', err);
@@ -586,11 +600,13 @@ async function boot() {
       views.exitPreview();
       const seed = randomSeed();
       restoreFollowSpeed();
-      const config = app.load_scenario_with_seed('discovery', seed);
+      let config = app.load_scenario_with_seed('discovery', seed);
+      captureScenarioBase(config);
+      app.set_formation_model(interactiveDefaultModel('discovery'));
+      config = app.apply_config_keep_seed();
       countAction('disk_drawn');
       lab.reset();
       scenarioSelect.value = 'discovery';
-      captureScenarioBase(config);
       syncConfigSliders(config);
       syncSeedInput();
       viewSelect.value = 'oblique';
@@ -625,10 +641,15 @@ async function boot() {
           return;
         }
         restoreFollowSpeed();
-        const cfgJson = app.set_scenario(scenarioSelect.value);
+        let cfgJson = app.set_scenario(scenarioSelect.value);
+        captureScenarioBase(cfgJson);
+        const defaultModel = interactiveDefaultModel(scenarioSelect.value);
+        if (defaultModel !== 'standard') {
+          app.set_formation_model(defaultModel);
+          cfgJson = app.apply_config_keep_seed();
+        }
         countAction('preset_selected');
         lab.reset();
-        captureScenarioBase(cfgJson);
         syncConfigSliders(cfgJson);
         syncSeedInput();
         viewSelect.value = initialView(scenarioSelect.value);
@@ -826,8 +847,9 @@ async function boot() {
       const target = setupScenario.value;
       const seed = target === 'discovery' ? randomSeed() : '';
       try {
-        const cfgJson = app.set_draft_scenario(target, seed);
-        syncSetupFromConfig(JSON.parse(cfgJson));
+        app.set_draft_scenario(target, seed);
+        app.set_formation_model(interactiveDefaultModel(target));
+        syncSetupFromConfig(JSON.parse(app.draft_config_json()));
       } catch (err) {
         setupError.textContent = typeof err === 'string' ? err : err?.message || String(err);
       }
