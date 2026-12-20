@@ -15,20 +15,24 @@ struct VsOut {
     @location(2) @interpolate(flat) core_gain: f32,
 };
 
-// Analytic Planckian blackbody ramp for hot silicate impact plasma -> molten gold -> crimson ember -> dark ash
+// Analytic Planckian blackbody ramp: dark ash -> deep crimson ember -> molten orange -> white-gold -> shock plasma.
 fn impact_blackbody(t_norm: f32) -> vec3<f32> {
     let t = clamp(t_norm, 0.0, 1.0);
-    let c0 = vec3<f32>(0.24, 0.06, 0.02);
-    let c1 = vec3<f32>(1.65, 0.28, 0.04);
-    let c2 = vec3<f32>(2.45, 1.24, 0.34);
-    let c3 = vec3<f32>(2.65, 2.80, 3.35);
-    if (t < 0.33) {
-        return mix(c0, c1, t / 0.33);
+    let c0 = vec3<f32>(0.22, 0.035, 0.012);
+    let c1 = vec3<f32>(1.55, 0.21, 0.028);
+    let c2 = vec3<f32>(2.55, 1.10, 0.25);
+    let c3 = vec3<f32>(2.95, 2.55, 1.85);
+    let c4 = vec3<f32>(2.85, 3.05, 3.65);
+    if (t < 0.26) {
+        return mix(c0, c1, t / 0.26);
     }
-    if (t < 0.72) {
-        return mix(c1, c2, (t - 0.33) / 0.39);
+    if (t < 0.58) {
+        return mix(c1, c2, (t - 0.26) / 0.32);
     }
-    return mix(c2, c3, (t - 0.72) / 0.28);
+    if (t < 0.84) {
+        return mix(c2, c3, (t - 0.58) / 0.26);
+    }
+    return mix(c3, c4, (t - 0.84) / 0.16);
 }
 
 @vertex
@@ -110,9 +114,9 @@ fn vs_main(
     var col: vec3<f32>;
     if (is_ejecta) {
         let ice_f = clamp(comp - 2.0, 0.0, 1.0);
-        let t_bb = clamp(heat * 0.5, 0.0, 1.0);
-        let dust = mix(rock_col, ice_col, ice_f) * 0.58;
-        col = mix(dust, impact_blackbody(t_bb), smoothstep(0.04, 0.16, t_bb));
+        let t_bb = clamp(heat * 0.52, 0.0, 1.0);
+        let dust = mix(rock_col * 0.88, ice_col * 1.05, ice_f) * 0.72;
+        col = mix(dust, impact_blackbody(t_bb), smoothstep(0.06, 0.24, t_bb));
     } else {
         let c_t = clamp(comp, 0.0, 1.0);
         let base_c = select(
@@ -165,7 +169,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     let d = sqrt(d2);
-    let core = in.core_gain * exp(-d2 * 34.0 * in.core_gain);
-    let halo = pow(1.0 - d, 3.2) * 0.24;
+    let core = in.core_gain * exp(-d2 * 38.0 * in.core_gain);
+    let halo = pow(1.0 - d, 3.8) * 0.18;
     return vec4<f32>(in.color * (core + halo), 0.0);
 }

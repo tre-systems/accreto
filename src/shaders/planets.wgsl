@@ -933,92 +933,92 @@ fn shade(in: VsOut) -> vec4<f32> {
             * smoothstep(0.0, 1.5 * pixel, host_radius);
         let exposed = mix(1.0, smoothstep(-0.26 * rad, 0.02 * rad, near_side), covers);
 
-        // Contact light. A compact saturated core gives way to the colour
-        // of the hot material. Only the optical glint is camera-aligned.
+        // Contact light: compact incandescent blackbody vapor flash + soft scattering halo
+        // (no artificial camera-aligned '+' starburst bars; HDR Karis bloom handles optical glow naturally).
         let q_sky = p_closest / max(rad, 1e-6);
         let pixel_r = pixel / max(rad, 1e-6);
-        let flash_t = exp(-age_t * 14.0) * (1.0 - smoothstep(0.12, 0.38, age_t));
-        let hot_col = impact_blackbody(peak);
+        let flash_t = exp(-age_t * 11.5) * (1.0 - smoothstep(0.14, 0.42, age_t));
+        let flash_peak = clamp(peak * (1.0 - 0.35 * age_t), 0.0, 1.0);
+        let hot_col = impact_blackbody(flash_peak);
         let power = sqrt(intensity);
         if (flash_t > 0.001) {
-            let sx = dot(q_sky, scene.camera_right.xyz);
-            let sy = dot(q_sky, scene.camera_up.xyz);
             let d2 = r_norm * r_norm;
-            let core = exp(-d2 * 16.0);
-            let halo = exp(-d2 * 2.45);
-            let width = max(0.043, pixel_r * 0.72);
-            let glint = (exp(-abs(sy) / width - abs(sx) * 1.85)
-                + 0.6 * exp(-abs(sx) / width - abs(sy) * 2.55)) * (0.043 / width);
-            accum += hot_col * power * exposed * flash_t * (9.0 * core + 1.35 * halo + 1.9 * glint);
+            let core = exp(-d2 * 22.0);
+            let inner_glow = exp(-d2 * 4.2);
+            let halo = exp(-d2 * 1.45);
+            accum += hot_col * power * exposed * flash_t * (7.8 * core + 2.1 * inner_glow + 0.55 * halo);
         }
 
-        // A thin, tilted sheet of incandescent ejecta. Project a finite
-        // thickness so the rim stays smooth even when viewed edge-on.
-        let expansion = select(select(2.25, 2.65, regime > 2.5), 1.65, regime < 0.5);
+        // Shock-jetted incandescent ejecta sheet broken up by 3D turbulent noise
+        // (organic asymmetric shock streamers instead of periodic sine-wave petals).
+        let expansion = select(select(2.15, 2.55, regime > 2.5), 1.55, regime < 0.5);
         let spread = pow(age_t, 0.56);
-        let r_env = rad * (0.75 + expansion * spread);
-        let shell_t = smoothstep(0.0, 0.065, age_t) * (1.0 - smoothstep(0.10, 0.64, age_t));
+        let r_env = rad * (0.76 + expansion * spread);
+        let shell_t = smoothstep(0.0, 0.055, age_t) * (1.0 - smoothstep(0.09, 0.58, age_t));
         if (shell_t > 0.0 && r_norm < 3.55) {
             let mu = dot(rd, w_n);
             let tilt = dot(q_sky, w_n);
-            let flatten = select(0.22, 0.54, regime > 2.5);
+            let flatten = select(0.24, 0.52, regime > 2.5);
             let inv = 1.0 / (mu * mu + flatten);
             let projected = q_sky - rd * (tilt * mu * inv);
-            let theta = atan2(dot(projected, v_sh), dot(projected, u_ax) + 1e-6);
-            let phase = theta + seed_p * 6.28318 + 0.34 * spread;
-            let shear = sin(phase * 3.0) * 0.075 + sin(phase * 7.0 + seed_p) * 0.042;
-            let reach = (0.19 + (0.85 + expansion) * spread) * (1.0 + shear);
+            let pu = dot(projected, u_ax);
+            let pv = dot(projected, v_sh);
+            let p_rad = max(sqrt(pu * pu + pv * pv), 1e-4);
+            let p_dir = vec2<f32>(pu, pv) / p_rad;
+            let seed_s = vec3<f32>(seed_p * 13.1, seed_p * 27.7, seed_p * 9.3);
+            let n_ang = fbm3_oct(vec3<f32>(p_dir * 2.6, age_t * 0.9) + seed_s, 3);
+            let n_fil = fbm3_oct(vec3<f32>(p_dir * 6.4 - vec2<f32>(0.0, spread * 1.1), p_rad * 1.6) - seed_s * 0.7, 3);
+            let dir_bias = 1.0 + (0.28 + 0.34 * b_param) * clamp(p_dir.y, -0.5, 1.0);
+            let reach = (0.18 + (0.80 + expansion) * spread) * dir_bias * (0.78 + 0.44 * n_ang);
             let offset = sqrt(dot(q_sky, q_sky) + tilt * tilt * inv) - reach;
-            let width = 0.07 + 0.14 * age_t;
+            let width = 0.08 + 0.16 * age_t;
             let blur = sqrt(width * width + pixel_r * pixel_r);
             let rim = exp(-offset * offset / (blur * blur)) * width / blur;
-            let strands = 0.5 + 0.5 * sin(phase * 9.0 + 1.8 * sin(phase * 4.0));
-            let lobes = 0.5 + 0.5 * cos(2.0 * theta + b_param);
-            let extent_px = reach / pixel_r;
-            let ridges = mix(0.5, strands, smoothstep(2.0, 8.0, extent_px));
-            let breakup = (0.08 + lobes * lobes) * (0.18 + ridges * ridges);
+            let extent_px = reach / max(pixel_r, 1e-5);
+            let clump = smoothstep(0.26, 0.80, n_fil);
+            let ridges = mix(0.55, clump * clump, smoothstep(2.0, 9.0, extent_px));
             let sheet_z = -tilt * mu * inv * rad;
             let visible = mix(1.0, smoothstep(-pixel - 0.1 * rad, pixel + 0.1 * rad, near_side - sheet_z), covers);
-            // Uneven fans of bright splinters, fixed to the impact plane.
-            // Integer angular harmonics meet across the atan2 seam.
-            let curl = theta + seed_p * 6.28318 + 0.14 * offset * (0.35 + b_param);
-            let fork = sin(5.0 * curl + seed_p * 7.0);
-            let branch = sin(3.0 * curl - seed_p * 4.0);
-            let thread = sin(19.0 * curl + 1.85 * fork + 1.1 * branch);
-            let tip = offset - (0.14 + 0.135 * branch);
-            let spray = smoothstep(0.78, 1.0, thread) * smoothstep(7.0, 21.0, extent_px)
-                * exp(-tip * tip * (27.0 - 13.0 * branch))
-                * (0.06 + 0.94 * ridges * ridges) * (0.55 + 0.45 * fork);
-            accum += hot_col * power * shell_t * visible
-                * (breakup * (1.45 * rim + 0.18 * exp(-offset * offset * 9.0)) + 1.65 * spray);
+            let sheet_col = impact_blackbody(clamp(peak * (1.0 - 0.55 * age_t) * (0.72 + 0.36 * n_fil), 0.0, 1.0));
+            // Outer wispy shock-heated filaments trailing slightly behind the leading shock front.
+            let trail = exp(-pow((offset + 0.12) / (blur * 2.1), 2.0)) * smoothstep(0.38, 0.86, n_fil);
+            accum += sheet_col * power * shell_t * visible * (1.28 * rim * (0.25 + 1.15 * ridges) + 0.45 * trail);
         }
 
-        // The vapor cools and leaves a slower cloud of illuminated dust.
+        // 3D raymarched pyroclastic vapor & dust plume (18 IGN-jittered steps, domain-warped
+        // turbulence, self-shadowed dark silicate ash absorption, and starlit scattering).
         let disc_env = r_env * r_env - dot(p_closest, p_closest);
         if (disc_env > 0.0) {
             let s_disc = sqrt(disc_env);
             let t0 = max(-b - s_disc, 1e-5);
             let t1 = -b + min(s_disc, mix(s_disc, near_side, covers));
             if (t1 > t0) {
-                let steps = 12;
+                let steps = 18;
                 let dt_s = (t1 - t0) / f32(steps);
+                let ray_jitter = fract(52.9829189 * fract(dot(in.clip_pos.xy, vec2<f32>(0.06711056, 0.00583715))));
+                let imp_ax = safe_norm3(body.comp.xyz, u_ax);
                 var scatter = vec3<f32>(0.0);
+                var star_dir_avg = vec3<f32>(0.0);
                 var flux = 0.0;
                 for (var si = 0u; si < 3u; si++) {
                     let source = scene.star_col_lum[si];
                     if (source.w <= 0.0) { break; }
                     let ray = center - scene.star_pos_rad[si].xyz;
                     let d2 = max(dot(ray, ray), 1e-6);
-                    let mu = dot(ray * inverseSqrt(d2), -rd);
-                    scatter += source.rgb * (source.w / d2) * (0.35 + 1.65 * hg_phase(mu, 0.42));
-                    flux += source.w / d2;
+                    let ray_n = ray * inverseSqrt(d2);
+                    let mu = dot(ray_n, -rd);
+                    let w_f = source.w / d2;
+                    scatter += source.rgb * w_f * (0.32 + 1.75 * hg_phase(mu, 0.44));
+                    star_dir_avg += (-ray_n) * w_f;
+                    flux += w_f;
                 }
                 let star_phase = scatter / max(flux, 1e-8);
+                let star_light = safe_norm3(star_dir_avg, vec3<f32>(0.0, 1.0, 0.0));
                 let seed_vec = vec3<f32>(seed_p * 11.7, seed_p * 17.3, seed_p * 23.9);
-                let fade_env = smoothstep(0.0, 0.045, age_t) * pow(1.0 - age_t, 1.20) * power;
+                let fade_env = smoothstep(0.0, 0.042, age_t) * pow(1.0 - age_t, 1.15) * power;
 
                 for (var s_i = 0; s_i < steps; s_i = s_i + 1) {
-                    let t_cur = t0 + (f32(s_i) + 0.5) * dt_s;
+                    let t_cur = t0 + (f32(s_i) + ray_jitter) * dt_s;
                     let q = (oc + rd * t_cur) / max(r_env, 1e-4);
 
                     let qx = dot(q, u_ax);
@@ -1026,65 +1026,75 @@ fn shade(in: VsOut) -> vec4<f32> {
                     let qz = dot(q, w_n);
 
                     var q_aniso: vec3<f32>;
-                    var polar_jet = 0.0;
+                    var tidal_arm = 0.0;
                     if (regime > 1.5 && regime < 2.5) {
-                        // Grazing Hit-and-Run: curved molten tidal bridge stretching along shear tangent!
-                        let qy_c = (qy - 0.38 * qx * qx * (0.4 + age_t)) / (1.0 + 1.55 * age_t);
-                        q_aniso = vec3<f32>(qx * 2.6, qy_c - 0.16, qz * 3.1);
+                        // Grazing Hit-and-Run: beaded molten tidal filament bridge along shear vector.
+                        let qy_c = (qy - 0.34 * qx * qx * (0.45 + age_t)) / (1.0 + 1.65 * age_t);
+                        q_aniso = vec3<f32>(qx * 2.75, qy_c - 0.14, qz * 3.25);
                     } else if (regime > 0.5 && regime < 1.5) {
-                        // Oblique Giant / Synestia: oblate swirling vapor torus + sheared crescent!
-                        let swirl = 1.65 * age_t / (0.35 + qx * qx + qy * qy);
+                        // Oblique Giant / Synestia: S-curved logarithmic spiral tidal debris arm + hot vapor torus.
+                        let r_eq = sqrt(qx * qx + qy * qy);
+                        let swirl = (1.35 + 1.85 * age_t) / (0.30 + r_eq * r_eq);
                         let cs = cos(swirl);
                         let sn = sin(swirl);
                         let rx = qx * cs - qy * sn;
-                        let ry = (qx * sn + qy * cs) / (1.0 + 1.15 * age_t);
-                        q_aniso = vec3<f32>(rx, ry, qz * 2.05);
-                        polar_jet = exp(-(qx * qx + qy * qy) * 14.0) * exp(-abs(qz) * 2.5) * (1.0 - age_t);
+                        let ry = (qx * sn + qy * cs) / (1.0 + 1.25 * age_t);
+                        q_aniso = vec3<f32>(rx, ry, qz * 2.25);
+                        // Coherent sheared ribbon concentrated in the impact plane.
+                        let arm_d = abs(rx) * 2.2 + abs(qz) * 3.4;
+                        tidal_arm = exp(-arm_d * arm_d) * smoothstep(0.08, 0.32, r_eq) * (1.0 - smoothstep(0.62, 1.02, r_eq))
+                            * smoothstep(0.06, 0.35, age_t);
                     } else if (regime > 2.5) {
-                        // A wide, expanding spray biased along the incoming direction.
-                        q_aniso = vec3<f32>(qx, qy - 0.18 * age_t, qz * 1.14);
+                        // Erosive Shatter: asymmetric clumpy debris cloud biased downrange.
+                        q_aniso = vec3<f32>(qx, qy - 0.22 * age_t, qz * 1.24);
                     } else {
-                        // Compact, rapidly collapsing accretion splash.
-                        let stretch = 1.0 + (0.65 + 0.55 * b_param) * age_t;
-                        q_aniso = vec3<f32>(qx, qy / stretch, qz * 1.65);
-                        polar_jet = exp(-(qx * qx + qy * qy) * 16.0) * exp(-abs(qz) * 2.8) * (1.0 - age_t) * 0.7;
+                        // Accretionary Merger: asymmetric excavation dome expanding along the impact normal.
+                        let ax_bias = dot(q, imp_ax);
+                        let stretch = 1.0 + (0.60 + 0.55 * b_param) * age_t;
+                        q_aniso = vec3<f32>(qx - 0.14 * ax_bias, (qy - 0.10 * age_t) / stretch, qz * 1.55);
                     }
 
                     let r_aniso = length(q_aniso);
-                    if (r_aniso > 1.08 && polar_jet < 0.02) {
+                    if (r_aniso > 1.08 && tidal_arm < 0.02) {
                         continue;
                     }
 
-                    // 3D domain-warped billowing tendrils & ridged incandescent shock filaments
-                    let sample_p = q_aniso * 3.1 + seed_vec - normalize(q_aniso + vec3<f32>(1e-4)) * (age_t * 1.45);
-                    let n1 = fbm3_oct(sample_p, 3);
-                    let ridged = pow(clamp(1.0 - abs(n1 * 2.0 - 1.0), 0.0, 1.0), 2.1);
-                    let radial_fall = exp(-r_aniso * r_aniso * 2.95) * (1.0 - smoothstep(0.35, 1.08, r_aniso));
-                    // Hollowing shell core as vapor expands outward!
-                    let shell_mod = mix(1.0, smoothstep(0.08, 0.52, r_aniso) + 0.35, smoothstep(0.15, 0.72, age_t));
-                    // Sheared streams of debris break away from the cooling shell.
-                    let sheet = 1.0 - smoothstep(0.03, 0.22, abs(q_aniso.z - 0.13 * (n1 - 0.5)));
-                    let fragments = sheet * smoothstep(0.32, 0.70, r_aniso) * (1.0 - smoothstep(0.78, 1.05, r_aniso))
-                        * smoothstep(0.64, 0.94, ridged) * smoothstep(0.12, 0.48, age_t);
-                    let dens = (radial_fall * shell_mod * (0.28 + 1.25 * ridged) + polar_jet * 0.65 + fragments * 0.65) * fade_env;
+                    // Two-stage domain-warped pyroclastic turbulence (organic curled billows & hot vents).
+                    let flow_dir = safe_norm3(q_aniso, u_ax);
+                    let base_p = q_aniso * 2.9 + seed_vec - flow_dir * (age_t * 1.35);
+                    let w_n1 = fbm3_oct(base_p, 2);
+                    let warped_p = base_p * 1.55 + vec3<f32>(w_n1 - 0.5, 0.5 - w_n1, (w_n1 - 0.5) * 0.7) * 1.35;
+                    let n1 = fbm3_oct(warped_p, 3);
+                    let ridged = pow(clamp(1.0 - abs(n1 * 2.0 - 1.0), 0.0, 1.0), 2.0);
+                    let radial_fall = exp(-r_aniso * r_aniso * 2.75) * (1.0 - smoothstep(0.38, 1.08, r_aniso));
+                    let shell_mod = mix(1.0, smoothstep(0.08, 0.50, r_aniso) + 0.32, smoothstep(0.18, 0.72, age_t));
+                    let sheet = 1.0 - smoothstep(0.03, 0.20, abs(q_aniso.z - 0.14 * (n1 - 0.5)));
+                    let fragments = sheet * smoothstep(0.28, 0.68, r_aniso) * (1.0 - smoothstep(0.76, 1.05, r_aniso))
+                        * smoothstep(0.58, 0.92, ridged) * smoothstep(0.10, 0.45, age_t);
+                    let q_len = length(q);
+                    let env_bound = 1.0 - smoothstep(0.56, 0.96, q_len);
+                    let dens = (radial_fall * shell_mod * (0.24 + 1.15 * n1 + 0.65 * ridged)
+                        + tidal_arm * (0.55 + 0.85 * ridged) + fragments * 0.72) * fade_env * env_bound;
                     if (dens < 0.002) {
                         continue;
                     }
 
-                    // Local temperature cools over age_t and drops toward outer wispy rims
-                    let local_t = clamp((1.0 - age_t * 0.94) * (1.04 - 0.54 * r_aniso) + 0.28 * ridged + polar_jet * 0.35, 0.0, 1.0);
-                    // Composition tints cool dust, temperature sets incandescence.
-                    let emit_col = impact_blackbody(peak * local_t) * smoothstep(0.06, 0.23, peak * local_t);
-                    let dust_phase = smoothstep(0.24, 0.68, age_t);
-                    let dust_col = mix(vec3<f32>(0.44, 0.26, 0.16), vec3<f32>(0.42, 0.56, 0.72), ice_f) * star_phase;
-                    let step_rad = emit_col * (2.35 - dust_phase * 2.15) + dust_col * dust_phase * 0.82;
+                    // Physical temperature profile: blazing inner pockets/filaments, rapidly cooling outer ash.
+                    let local_t = clamp((1.0 - age_t * 0.92) * (1.02 - 0.58 * min(r_aniso, 1.0)) + 0.26 * ridged + 0.16 * tidal_arm, 0.0, 1.0);
+                    let emit_col = impact_blackbody(peak * local_t) * smoothstep(0.07, 0.25, peak * local_t);
+                    let dust_phase = smoothstep(0.20, 0.66, age_t);
+                    let sun_side = smoothstep(-0.65, 0.65, dot(safe_norm3(q, star_light), star_light));
+                    let dust_col = mix(vec3<f32>(0.38, 0.24, 0.16), vec3<f32>(0.48, 0.66, 0.84), ice_f)
+                        * star_phase * (0.24 + 0.76 * sun_side);
+                    let step_rad = emit_col * (2.45 - dust_phase * 2.18) + dust_col * dust_phase * 0.92;
 
                     let ds = dt_s / max(r_env, 1e-4);
-                    let sigma_abs = dens * dust_phase * 0.55;
+                    // Pyroclastic optical depth: dark opaque silicate ash silhouettes over bright interior magma!
+                    let sigma_abs = dens * (0.34 + 1.18 * dust_phase * (1.0 - 0.52 * ice_f));
                     let step_t = exp(-sigma_abs * ds);
-                    accum += transmittance * step_rad * dens * ds * 0.92;
+                    accum += transmittance * step_rad * dens * ds * 1.05;
                     transmittance *= step_t;
-                    if (transmittance < 0.08) {
+                    if (transmittance < 0.06) {
                         break;
                     }
                 }
@@ -1093,7 +1103,7 @@ fn shade(in: VsOut) -> vec4<f32> {
 
         let quad_fade = 1.0 - smoothstep(2.6, 3.85, r_norm);
         accum *= quad_fade;
-        let dust_alpha = clamp((1.0 - transmittance) * quad_fade, 0.0, 0.65);
+        let dust_alpha = clamp((1.0 - transmittance) * quad_fade, 0.0, 0.78);
         if (dust_alpha < 0.002 && dot(accum, accum) < 1e-5) {
             discard;
         }
@@ -2221,7 +2231,7 @@ fn shade(in: VsOut) -> vec4<f32> {
                 let patina = mix(vec3<f32>(0.86, 0.94, 1.08), vec3<f32>(1.19, 0.92, 0.77), dry);
                 rk_alb *= mix(vec3<f32>(1.0), patina * (0.88 + upland * 0.24), crust * p_sil);
 
-                // Weathered basins persist after the local heat has dissipated.
+                // Fresh impact melt pools cool into weathered mare basins with terraced rims and ejecta rays.
                 for (var j = 0u; j < 4u; j++) {
                     let scar = body.scars[j];
                     if (scar.w <= 0.0 || bump_lod_r <= 0.0) { break; }
@@ -2230,16 +2240,24 @@ fn shade(in: VsOut) -> vec4<f32> {
                     let d = length(offset) / scar.w + (detail - 0.5) * 0.16;
                     if (d > 2.50) { continue; }
                     let rim = 1.0 - smoothstep(0.015, 0.18, abs(d - 1.0));
-                    let basin = 1.0 - smoothstep(0.66, 1.02, d);
+                    let basin = 1.0 - smoothstep(0.64, 1.02, d);
                     let rays = smoothstep(0.97, 1.20, d) * (1.0 - smoothstep(1.23, 2.50, d))
                         * smoothstep(0.48, 0.70, noise3(offset * (11.0 / max(length(offset), 0.001)) + seed_off));
                     let strength = bump_lod_r * smoothstep(2.0, 8.0, scar.w / pixel_radius) * exp(-0.07 * elapsed);
                     let radial = rotate_x(rotate_y(offset, spin), tilt);
                     let tangent = radial - n_geom * dot(n_geom, radial);
-                    let slope = (0.31 * rim - 0.22 * basin) * strength;
+                    let slope = (0.34 * rim - 0.24 * basin) * strength;
                     n_rk = normalize(n_rk + slope * safe_norm3(tangent, vec3<f32>(0.0)));
-                    rk_alb *= 1.0 + strength * (0.36 * rim - 0.48 * basin + 0.26 * rays);
-                    rk_emit += vec3<f32>(2.6, 0.54, 0.09) * (rim + 0.36 * basin) * glow_fiss * strength * exp(-65.0 * elapsed);
+                    // Darkened basalt melt floor + brighter excavated rim & radial rays.
+                    rk_alb *= 1.0 + strength * (0.36 * rim - 0.52 * basin + 0.28 * rays);
+                    // Localized cooling magma sheet inside fresh impact basins (glows even on cool planets!).
+                    let fresh = exp(-28.0 * elapsed);
+                    if (fresh > 0.004) {
+                        let crust_rifts = pow(clamp(1.0 - abs(noise3(offset * 18.0 + seed_off) * 2.0 - 1.0), 0.0, 1.0), 1.8);
+                        let melt_t = clamp((0.28 + 0.58 * fresh) * (0.55 + 0.45 * crust_rifts), 0.0, 0.92);
+                        let local_glow = (basin * (0.28 + 1.15 * crust_rifts) + rim * (0.45 + 0.85 * glow_fiss)) * fresh;
+                        rk_emit += impact_blackbody(melt_t) * local_glow * strength * 1.45;
+                    }
                 }
                 core_alb += rk_alb * w_rock;
                 core_emit += rk_emit * w_rock;

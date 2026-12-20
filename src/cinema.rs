@@ -82,14 +82,7 @@ impl Cinema {
         let sparks = pipeline(
             "vs_spark",
             "fs_spark",
-            Some(wgpu::BlendState {
-                color: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::One,
-                    dst_factor: wgpu::BlendFactor::One,
-                    operation: wgpu::BlendOperation::Add,
-                },
-                alpha: wgpu::BlendComponent::OVER,
-            }),
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
         Self {
             uniforms,
@@ -122,7 +115,7 @@ impl Cinema {
             pass.draw(0..3, 0..1);
             if params[27] >= 0. {
                 pass.set_pipeline(&self.sparks);
-                pass.draw(0..6, 0..2600);
+                pass.draw(0..6, 0..4800);
             }
         }
         g.queue.submit(Some(encoder.finish()));

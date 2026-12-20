@@ -1579,11 +1579,11 @@ impl Renderer {
             let encoded_ring = rings.strength;
             let (height, air) = b.atmosphere();
             let visibility = light_visibility(pos, &light_pos_rad, &light_radii);
-            // Irradiance from a nearby contact flash, fading as the plume cools.
+            // Irradiance from a nearby contact flash, cooling in blackbody color as the plume expands.
             let mut fill = Vec3::ZERO;
             let mut fill_direction = Vec3::ZERO;
             for ev in &sim.impact_events {
-                if ev.age_t >= 0.42 {
+                if ev.age_t >= 0.56 {
                     continue;
                 }
                 let delta = if ev.survivor_id == b.id && ev.regime != ImpactRegime::HitAndRun {
@@ -1593,9 +1593,12 @@ impl Renderer {
                     ev.pos.as_vec3() - pos
                 };
                 let attenuation = 1. + delta.length_squared() / ev.radius_au.powi(2);
-                let energy = ev.intensity * (1. - ev.age_t / 0.42).powi(3) / attenuation;
+                let fade = (1. - ev.age_t / 0.56).powi(3);
+                let energy = ev.intensity * 1.25 * fade / attenuation;
+                let cool_temp_k =
+                    1400.0 + (f64::from(ev.peak_temp_k) - 1400.0).max(0.0) * f64::from(fade.sqrt());
                 fill_direction += delta.normalize_or_zero() * energy;
-                fill += Vec3::from_array(blackbody_rgb(f64::from(ev.peak_temp_k))) * energy;
+                fill += Vec3::from_array(blackbody_rgb(cool_temp_k)) * energy;
             }
             let has_any_ring = encoded_ring.abs() > 0.05;
             // The planet shader uses the camera-to-focus vector for a close-up.

@@ -155,81 +155,83 @@ fn main(
             var init_heat: f32;
 
             if (regime == 2u) {
-                // HIT-AND-RUN: 72% collimated molten tidal bridge along +rel_vel_dir + 28% grazing spray
-                if (h4 < 0.72) {
+                // HIT-AND-RUN: 74% collimated beaded molten tidal bridge along +v_sh + 26% grazing curtain
+                if (h4 < 0.74) {
                     let cone_ang = h1 * 6.2831853;
-                    let cone_r = (0.14 + 0.34 * (1.0 - 0.55 * b_param)) * sqrt(h2);
+                    let cone_r = (0.10 + 0.28 * (1.0 - 0.55 * b_param)) * sqrt(h2);
                     let perp1 = safe_norm(cross(v_sh, w_n), u_ax);
                     dir = normalize(v_sh + (perp1 * cos(cone_ang) + w_n * sin(cone_ang)) * cone_r);
-                    spd_mult = 0.35 + 1.05 * pow(h3, 0.85);
-                    init_heat = 1.45 + 0.45 * h2;
+                    spd_mult = 0.28 + 1.02 * pow(h3, 0.90);
+                    init_heat = 1.40 + 0.52 * h2;
                 } else {
-                    let phi = (h2 - 0.5) * 0.65;
+                    let phi = (h2 - 0.5) * 0.55;
                     let th = h1 * 6.2831853;
                     dir = normalize((u_ax * cos(th) + v_sh * sin(th)) * cos(phi) + w_n * sin(phi));
-                    spd_mult = 0.25 + 0.65 * h3;
-                    init_heat = 1.15 + 0.40 * h3;
+                    spd_mult = 0.20 + 0.58 * h3;
+                    init_heat = 1.05 + 0.42 * h3;
                 }
             } else if (regime == 1u) {
-                // OBLIQUE GIANT / SYNESTIA: 68% planar Moon-forming spiral ribbon + 32% hot inner vapor torus
+                // OBLIQUE GIANT / SYNESTIA: 72% coherent curved tidal spiral arms + 28% hot inner vapor torus
                 let th = h1 * 6.2831853;
-                if (h4 < 0.68) {
-                    // Biased toward +-v_sh shear arms with tight vertical height so Keplerian shear stretches a grand arc!
-                    let arm_bias = select(-1.0, 1.0, h2 > 0.42);
-                    let spread = (h2 - 0.5) * 1.45;
-                    let flat_y = (h3 - 0.5) * 0.28;
-                    dir = normalize(v_sh * (arm_bias * 0.85) + u_ax * spread + w_n * flat_y);
-                    spd_mult = 0.18 + 0.92 * pow(h3, 1.15);
-                    init_heat = 1.50 + 0.45 * h1;
-                } else {
-                    let phi = (h2 - 0.5) * 0.85;
-                    dir = normalize((u_ax * cos(th) + v_sh * sin(th)) * cos(phi) + w_n * sin(phi));
-                    spd_mult = 0.08 + 0.32 * h3;
-                    init_heat = 1.75 + 0.25 * h2;
-                }
-            } else if (regime == 3u) {
-                // EROSIVE SHATTER: 50% shock-jetting equatorial sheet perp to impact_dir + 50% violent wide cloud
-                let th = h1 * 6.2831853;
-                let t1 = safe_norm(cross(impact_dir, w_n), v_sh);
-                let t2 = safe_norm(cross(impact_dir, t1), w_n);
-                if (h4 < 0.50) {
-                    let jet_y = (h2 - 0.5) * 0.32;
-                    dir = normalize((t1 * cos(th) + t2 * sin(th)) + impact_dir * jet_y);
-                    spd_mult = 0.65 + 0.95 * pow(h3, 0.9);
-                    init_heat = 1.65 + 0.35 * h3;
-                } else {
-                    let phi = (h2 - 0.5) * 1.4;
-                    dir = normalize((t1 * cos(th) + t2 * sin(th)) * cos(phi) + impact_dir * sin(phi));
-                    spd_mult = 0.22 + 0.88 * h3;
-                    init_heat = 1.30 + 0.45 * h2;
-                }
-            } else {
-                // ACCRETIONARY MERGER: 45% shock-jetting sheet + 55% orbital-sheared splash plume
-                let th = h1 * 6.2831853;
-                let t1 = safe_norm(cross(impact_dir, w_n), v_sh);
-                let t2 = safe_norm(cross(impact_dir, t1), w_n);
-                if (h4 < 0.45) {
-                    let jet_y = (h2 - 0.5) * 0.36;
-                    dir = normalize((t1 * cos(th) + t2 * sin(th)) + impact_dir * jet_y);
-                    spd_mult = 0.35 + 0.85 * h3;
-                    init_heat = 1.55 + 0.35 * h1;
+                if (h4 < 0.72) {
+                    let arm_bias = select(-1.0, 1.0, h2 > 0.34);
+                    let spread = (h2 - 0.5) * 1.15;
+                    let flat_y = (h3 - 0.5) * 0.20;
+                    dir = normalize(v_sh * (arm_bias * 0.95) + u_ax * (spread + 0.22 * arm_bias) + w_n * flat_y);
+                    spd_mult = 0.16 + 0.88 * pow(h3, 1.25);
+                    init_heat = 1.45 + 0.50 * h1;
                 } else {
                     let phi = (h2 - 0.5) * 0.72;
                     dir = normalize((u_ax * cos(th) + v_sh * sin(th)) * cos(phi) + w_n * sin(phi));
-                    spd_mult = 0.14 + 0.58 * h3;
-                    init_heat = 1.25 + 0.40 * h2;
+                    spd_mult = 0.06 + 0.28 * h3;
+                    init_heat = 1.72 + 0.28 * h2;
+                }
+            } else if (regime == 3u) {
+                // EROSIVE SHATTER: 52% crisp shock-jetting equatorial sheet perp to impact_dir + 48% clumpy debris cloud
+                let th = h1 * 6.2831853;
+                let t1 = safe_norm(cross(impact_dir, w_n), v_sh);
+                let t2 = safe_norm(cross(impact_dir, t1), w_n);
+                if (h4 < 0.52) {
+                    let jet_y = (h2 - 0.5) * 0.26;
+                    dir = normalize((t1 * cos(th) + t2 * sin(th)) + impact_dir * jet_y);
+                    spd_mult = 0.58 + 0.96 * pow(h3, 0.92);
+                    init_heat = 1.62 + 0.38 * h3;
+                } else {
+                    let phi = (h2 - 0.5) * 1.32;
+                    dir = normalize((t1 * cos(th) + t2 * sin(th)) * cos(phi) + impact_dir * sin(phi));
+                    spd_mult = 0.18 + 0.82 * h3;
+                    init_heat = 1.18 + 0.48 * h2;
+                }
+            } else {
+                // ACCRETIONARY MERGER: 42% shock-jetting sheet + 58% outward conical excavation curtain
+                let th = h1 * 6.2831853;
+                let t1 = safe_norm(cross(impact_dir, w_n), v_sh);
+                let t2 = safe_norm(cross(impact_dir, t1), w_n);
+                if (h4 < 0.42) {
+                    let jet_y = (h2 - 0.5) * 0.28;
+                    dir = normalize((t1 * cos(th) + t2 * sin(th)) + impact_dir * jet_y);
+                    spd_mult = 0.32 + 0.82 * h3;
+                    init_heat = 1.52 + 0.38 * h1;
+                } else {
+                    // 45-degree conical excavation curtain biased outward along +impact_dir.
+                    let cone_h = 0.42 + 0.55 * h2;
+                    dir = normalize((t1 * cos(th) + t2 * sin(th)) * 0.72 + impact_dir * cone_h);
+                    spd_mult = 0.12 + 0.54 * pow(h3, 1.15);
+                    init_heat = 1.12 + 0.42 * h2;
                 }
             }
 
+            // Power-law fragment size distribution: abundant fine dust grains + sparse glowing boulders.
+            let clump = pow(h2, 3.0);
             let peak = bitcast<f32>(burst.slice_regime.w) / 7500.0;
-            init_heat *= peak;
-            let cloud = min(0.08, 0.045 * length(burst.pos_intensity.xyz));
-            let spread_r = cloud * (0.06 + 0.94 * pow(h3, 0.8));
-            let p_size = 0.020 + 0.024 * pow(h2, 1.3);
+            init_heat *= peak * (0.76 + 0.46 * clump);
+            let cloud = min(0.036, 0.024 * length(burst.pos_intensity.xyz));
+            let spread_r = cloud * (0.04 + 0.96 * pow(h3, 1.2));
+            let p_size = 0.013 + 0.030 * clump;
             p.pos_temp = vec4<f32>(burst.pos_intensity.xyz + dir * spread_r, init_heat);
             p.vel_size = vec4<f32>(burst.vel_speed.xyz + dir * (v_ej * spd_mult), p_size);
             // comp in [2.0, 3.0]: 2.0 = rocky silicate magma, 3.0 = icy outer-disk steam/ice vapor!
-            p.props = vec4<f32>(2.0 + clamp(ice_frac, 0.0, 1.0), 0.06 + 0.08 * h4, 1.45 + 0.45 * h1, h1);
+            p.props = vec4<f32>(2.0 + clamp(ice_frac, 0.0, 1.0), 0.04 + 0.12 * clump, 1.10 + 0.75 * clump + 0.20 * h1, h1);
             // The burst origin already includes this frame's orbital motion.
             // Advancing it again displaces the sparks by a frame at high speed.
             particles[idx] = p;
@@ -356,11 +358,14 @@ fn main(
     // 2. Thermal & composition update
     let r_xz_now = max(length(pos.xz), r_star_min);
     if (comp > 1.5) {
-        // Hybrid dynamical + real-time cooling so sheared debris arcs glow across 1-2 orbits at 0.30x AND stay crisp at 10x!
-        let cool_rate = dt_orb_total * (0.038 / sqrt(max(r_xz_now, 0.25))) + real_dt * (0.095 + 0.085 * seed);
-        heat = max(heat - cool_rate * (0.37 + 0.46 * heat), 0.0);
-        bright = max(bright - cool_rate * 0.45, 0.55);
-        if (heat < 0.06) {
+        // Size-dependent cooling: fine silicate/ice grains cool rapidly into a starlit orbital debris
+        // tail while larger molten boulders stay incandescent longer along the sheared arc.
+        let size_frac = clamp((p.vel_size.w - 0.013) / 0.030, 0.0, 1.0);
+        let size_cool = 1.48 - 0.84 * size_frac;
+        let cool_rate = (dt_orb_total * (0.042 / sqrt(max(r_xz_now, 0.25))) + real_dt * (0.11 + 0.085 * seed)) * size_cool;
+        heat = max(heat - cool_rate * (0.37 + 0.48 * heat), 0.0);
+        bright = max(bright - cool_rate * 0.36, 0.62);
+        if (heat < 0.04) {
             comp = smoothstep(r_snow * 0.74, r_snow * 1.35, r_xz_now);
         }
     } else {

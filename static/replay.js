@@ -93,8 +93,12 @@ export function prepareClip(clip) {
     const orbit = still ? 0 : t - PEAK;
     out.set([still ? 0 : t * 9, orbit * 0.55, 0.09 + orbit * 0.27, -0.32 + orbit * 0.18], 20);
     const site = scale(peak, (a.radius - b.radius) / distance);
-    const strength = impact ? Math.min(1.4, 0.5 + 0.34 * impact.escape_ratio) : 0;
+    const ratio = Math.min(a.radius, b.radius) / Math.max(a.radius, b.radius, 1e-9);
+    const sizeScale = 0.28 + 0.72 * Math.pow(ratio, 0.42);
+    const strength = impact ? Math.min(1.45, (0.48 + 0.34 * impact.escape_ratio) * sizeScale) : 0;
+    const obliq = impact ? Math.sin(((impact.angle ?? 35) * Math.PI) / 180) : 0;
     out.set([...site, impact ? dt : -1, ...jet, strength], 24);
+    out[35] = obliq;
     return after ? null : time;
   }
   return { pose, distance, enlarged: zoom > 1 || radius(a) > a.radius / distance || radius(b) > b.radius / distance };
@@ -106,4 +110,5 @@ export function portrait(out, p, id, maxRadius, t, still) {
   out.set([p.gas / p.mass, p.volatiles / p.mass, p.heat, id], 12);
   out.set([still ? 0 : t * 18, 0, 0, 0], 20);
   out[27] = -1;
+  out[35] = 0;
 }
