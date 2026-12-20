@@ -2,7 +2,7 @@
 
 Gas exchanges angular momentum with a growing planet. Waves in the disk usually take angular momentum away from a low-mass planet. Gas near the same orbit can give some back. If a planet just inside a radius migrates outward and one just outside migrates inward, the two drifts converge. [Masset et al.](https://arxiv.org/abs/astro-ph/0601222) explore this mechanism at a surface density transition.
 
-Accreto tests four choices in the [formation study](https://accreto.tre.systems/frontiers). Compare each setting on the same seed, without changing the disk mass or the migration multiplier.
+Accreto tests four choices in [Population & surveys](https://accreto.tre.systems/frontiers). Compare each setting on the same seed, without changing the disk mass or the migration multiplier.
 
 | Link parameter | Physical assumption |
 | --- | --- |

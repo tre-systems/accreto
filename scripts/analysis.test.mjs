@@ -45,7 +45,7 @@ test('published counts match the same 1,002 disks at each torque setting', () =>
     assert.ok(values.every(Number.isFinite));
     return Object.fromEntries(keys.map((key, i) => [key, values[i]]));
   });
-  const article = readFileSync('static/physics.html', 'utf8');
+  const article = readFileSync('static/benchmarks.html', 'utf8');
   assert.equal(rows.length, 3006);
   for (const rate of [0.5, 1, 2]) {
     const group = rows.filter(r => r.migration === rate).sort((a, b) => a.seed - b.seed);
@@ -63,7 +63,7 @@ test('published counts match the same 1,002 disks at each torque setting', () =>
 test('post-migration totals and integrated times match the six paired systems', () => {
   const [header, ...lines] = readFileSync('static/data/post-migration.csv', 'utf8').trim().split('\n');
   const keys = header.split(',');
-  const article = readFileSync('static/physics.html', 'utf8');
+  const article = readFileSync('static/benchmarks.html', 'utf8');
   const rows = lines.map(line => {
     const values = line.split(',');
     assert.equal(values.length, keys.length);
@@ -117,7 +117,7 @@ test('post-migration totals and integrated times match the six paired systems', 
 });
 
 test('giant survival comparisons share seeds, physical ages and complete cutoff states', () => {
-  const article = readFileSync('static/physics.html', 'utf8');
+  const article = readFileSync('static/benchmarks.html', 'utf8');
   const [header, ...lines] = readFileSync('static/data/giant-survival.csv', 'utf8').trim().split('\n');
   const keys = header.split(',');
   const samples = new Map();
@@ -179,7 +179,7 @@ test('the independent audit uses all 180 stars and stratified errors at each hos
   rows.forEach((r, i) => assert.equal(r.seed, 120000000 + i));
   const groups = [rows.filter(r => r.star_mass_solar >= .6), rows.filter(r => r.star_mass_solar < .6)];
   assert.deepEqual(groups.map(g => g.length), [120, 60]);
-  const guide = readFileSync('static/physics.html', 'utf8');
+  const guide = readFileSync('static/benchmarks.html', 'utf8');
   const planets = rows.reduce((n, r) => n + r.planets, 0);
   assert.ok(guide.includes(planets.toLocaleString('en-US') + ' planets at 45'));
   for (const [label, share] of [['Reference · 120 FGK, 60 M', 60 / 180], ['Same stars, survey host weights', 121 / 719]]) {
@@ -201,7 +201,7 @@ test('the independent audit uses all 180 stars and stratified errors at each hos
 test('the prescribed migration table uses six matched 48-step sweeps per cell', () => {
   const trials = table('fogg-nelson');
   assert.equal(trials.length, 76);
-  const guide = readFileSync('static/physics.html', 'utf8');
+  const guide = readFileSync('static/benchmarks.html', 'utf8');
   for (const years of [114, 1140]) {
     for (const physical of ['true', 'false']) {
       const means = [1, 2].map(count => {

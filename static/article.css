@@ -552,6 +552,24 @@ footer a:hover {
   color: var(--cyan);
 }
 
+.doc-nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 10px;
+  margin-bottom: 10px;
+}
+
+.doc-nav [aria-current="page"] {
+  color: var(--head);
+  font-weight: 600;
+}
+
+.footer-meta {
+  margin: 0;
+  font-size: 13px;
+}
+
 .crosslink {
   display: inline-flex;
   gap: 8px;

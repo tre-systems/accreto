@@ -2,15 +2,13 @@
 
 Run commands from the repository root with [the development tools](../CONTRIBUTING.md), uv and Python 3.11+. The population studies use the browser’s release WebAssembly in Node workers. Native benchmarks and independent integrations answer different questions.
 
-[Planet census](#reproducing-the-planet-census) · [Formation](#reproducing-the-formation-experiments) · [Surveys](#reproducing-the-population-study) · [Migration and dust](#reproducing-the-migration-and-dust-study) · [Orbit tests](#reproducing-the-independent-orbit-tests) · [Native benchmarks](#native-benchmarks) · [Migration](#reproducing-the-migration-experiments)
+[Planet census](#reproducing-the-planet-census) · [Formation](#reproducing-the-formation-experiments) · [Population & surveys](#reproducing-the-population-study) · [Migration & dust](#reproducing-the-migration-and-dust-study) · [Orbital stability](#reproducing-the-independent-orbit-tests) · [Native benchmarks](#native-benchmarks) · [Migration controls](#reproducing-the-migration-experiments) · [Kanagawa](#reproducing-the-solar-analog-kanagawa-comparison)
 
 ## Check seeded replays
 
 After `npm run build`, run `node scripts/check-replays.mjs native` and `node scripts/check-replays.mjs wasm`. CI checks the same [reference cases](../scripts/check-replays.mjs) on macOS, Linux and the release WebAssembly build. The checks compare planet and impact counts plus a fingerprint of both clocks, gas and pebble densities, stellar and live body trajectories, core and envelope masses and impact records. The fingerprint uses exact binary values, including bodies below the chart threshold. It excludes camera motion and GPU dust.
 
-The formation solver uses the pinned Rust `libm` functions for transcendental operations. The five studies, physics guide and census runner use V2. Replay links specify `physics=2`. Seed links without a version open with V1. For a separate V1 experiment set `"physics": "1"` on each job. The publication reports require V2 inputs.
-
-V1 represents the browser model with the component-sum isolation test. It cannot recreate every historical build or platform-specific native trajectory. V2 checks the amount of solids delivered against the mass still needed for isolation. Exact agreement on the reference cases tests reproducibility. It does not measure physical accuracy or convergence, and different inputs, step settings or manual encounters can change later outcomes.
+The formation solver uses pinned Rust `libm` functions for cross-target repeatability; see [Replaying a shared seed](https://accreto.tre.systems/physics#versions) for the V1 vs. V2 pebble-isolation rule. Publication reports require V2 inputs (`physics=2`); for a separate V1 batch experiment, set `"physics": "1"` on each job. Exact agreement tests reproducibility rather than physical accuracy or convergence.
 
 ## Run one population study
 
@@ -18,10 +16,10 @@ The block runs the census. For another study, replace its first line with the sh
 
 | Study | Shell settings | Additional outputs |
 | --- | --- | --- |
-| [Census](https://accreto.tre.systems/census) | `study=census report=census_report` | |
+| [Planet census](https://accreto.tre.systems/census) | `study=census report=census_report` | |
 | [Formation](https://accreto.tre.systems/growth) | `study=growth report=growth_report` | `growth-tracks.json` |
-| [Surveys](https://accreto.tre.systems/frontiers) | `study=frontiers report=frontiers` | `frontiers-inventory.csv`, `frontiers-signals.csv`, `frontiers-survey.json` |
-| [Migration and dust](https://accreto.tre.systems/balance) | `study=balance report=balance` | `balance-chart.json` |
+| [Population & surveys](https://accreto.tre.systems/frontiers) | `study=frontiers report=frontiers` | `frontiers-inventory.csv`, `frontiers-signals.csv`, `frontiers-survey.json` |
+| [Migration & dust](https://accreto.tre.systems/balance) | `study=balance report=balance` | `balance-chart.json` |
 
 ```bash
 study=census report=census_report
@@ -140,7 +138,7 @@ node scripts/stability.mjs --matched --verify
 
 ## Native benchmarks
 
-The [population audit](https://accreto.tre.systems/physics#audit) includes stars without giants. The [convergence tests](https://accreto.tre.systems/physics#convergence) compare matched seeds. Commands with `--control` reproduce the reference dynamics in the guide. Omit that option to use the simulator settings.
+The [population audit](https://accreto.tre.systems/benchmarks#audit) includes stars without giants. The [convergence tests](https://accreto.tre.systems/benchmarks#convergence) compare matched seeds. Commands with `--control` reproduce the reference dynamics on the [Native benchmarks](https://accreto.tre.systems/benchmarks) page. Omit that option to use the simulator settings.
 
 ```bash
 cargo run --release --example population_benchmark -- --probe
@@ -173,10 +171,10 @@ cargo run --release --example population_benchmark -- --calibrate --control
 
 The [analysis guide](https://accreto.tre.systems/physics#analysis) explains how to read the plots.
 
-- The [Fogg–Nelson test](https://accreto.tre.systems/physics#fogg-nelson) prescribes one or two giant orbits through a synthetic disk based on [Scenario I](https://arxiv.org/pdf/0707.2674#page=5). Solids experience gravity, impacts and gas forces. Compressed orbital time, a fixed gas profile outside gaps and no new grid accretion limit the comparison.
-- The [giant survival test](https://accreto.tre.systems/physics#post-migration) follows six Hot Jupiter seeds to 40 Myr. It halves orbital steps from seeding or from a shared gas cutoff state and checks quarter steps at 10 Myr. `--early` halves only the disk interval for those six and refines orbital steps on twelve more disks. The CSV pairs giant IDs with axes and eccentricities by position in each pipe-separated list. IDs follow survivors through mergers.
+- The [Fogg–Nelson test](https://accreto.tre.systems/benchmarks#fogg-nelson) prescribes one or two giant orbits through a synthetic disk based on [Scenario I](https://arxiv.org/pdf/0707.2674#page=5). Solids experience gravity, impacts and gas forces. Compressed orbital time, a fixed gas profile outside gaps and no new grid accretion limit the comparison.
+- The [giant survival test](https://accreto.tre.systems/benchmarks#post-migration) follows six Hot Jupiter seeds to 40 Myr. It halves orbital steps from seeding or from a shared gas cutoff state and checks quarter steps at 10 Myr. `--early` halves only the disk interval for those six and refines orbital steps on twelve more disks. The CSV pairs giant IDs with axes and eccentricities by position in each pipe-separated list. IDs follow survivors through mergers.
 - The contact test runs velocity Verlet with physical radii to 100 Myr. Three controls run to 40 Myr with enlarged radii, the formation clock ratio or half orbital steps. The CSV reports integrated orbital years separately.
-- The [paired audit](https://accreto.tre.systems/physics#migration-audit) varies migration on 1,002 disks over 3,000 ticks (5.55 Myr). Migration trials follow six Hot Jupiter seeds per condition to 40 Myr.
+- The [paired audit](https://accreto.tre.systems/benchmarks#migration-audit) varies migration on 1,002 disks over 3,000 ticks (5.55 Myr). Migration trials follow six Hot Jupiter seeds per condition to 40 Myr.
 
 The audit, trials and prescribed sweeps use reference dynamics unless specified. These include a fixed clock ratio, softened gravity, synthetic stirring and enlarged contact radii. `--control` adds tangential relaxation to the cavity’s radial damping. The browser uses radial damping alone for this term. Use `--control` for the reference survey and convergence tables.
 

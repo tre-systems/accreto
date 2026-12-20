@@ -34,8 +34,9 @@
     <nav class="top">
       <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
       <span class="spacer"></span>
+      <a href="/physics">Physics</a>
       <a href="/census">Census</a>
-      <a href="/data/growth.csv" download>Results ↓</a>
+      <a href="#data">Data ↓</a>
     </nav>
     <header class="hero">
       <p class="eyebrow">Formation experiments · 18 December 2026</p>
@@ -56,8 +57,8 @@
         <p>Farther out, a pressure ring raises the distant-giant count from five to
           20 hosts among the same 336 F, G and K stars (FGK). Four of the five Standard giants orbit beyond 8 AU at 55.5 million years (Myr).</p>
         <p>That much growth spans fewer than 3,000 orbital years in the 18 comparison
-          systems. See the <a href="/stability">independent orbit tests</a> for longer
-          integrations and the <a href="/frontiers">survey study</a> for detectability.</p>
+          systems. See <a href="/stability">Orbital stability</a> for longer
+          integrations and <a href="/frontiers">Population &amp; surveys</a> for detectability.</p>
         <p class="fine">Choose a model in <strong>Nebula &amp; Star</strong>.
           Replays run at 10× and pause at the target age. Long runs can take minutes.</p>
       </section>
@@ -251,7 +252,7 @@
             0.0064–0.0108 Earth masses, subject to the local supply.</p>
           <p>The table integrates the probability that projected mass M sin i falls
             between 30 and 6,000 Earth masses for random disk orientations. Both columns
-            use the <a href="/census#systems">census weighting</a> of 598/719 FGK and
+            use the <a href="/census#rates">census weighting</a> of 598/719 FGK and
             121/719 M dwarfs. We keep the same 168 standard M-dwarf controls. The ±
             values are one standard error across stars. We compute the change within
             each seed before rounding. These errors exclude model uncertainty,
@@ -328,10 +329,10 @@
             a run. An ID can persist through a merger. The surviving object may have
             gained mass. Semi-major axes and eccentricities are instantaneous orbital
             elements. All distance bands include the lower edge and exclude the upper.</p>
-          <p>Our Earth-like screen requires 0.5–2 Earth masses, 0.8–1.25 Earth radii,
-            under 1% gas, under 10% water by mass and the full orbit in the model’s
-            habitable zone. It does not predict surface conditions. Young planet radii
-            and stellar light output are uncertain.</p>
+          <p>Our <a href="/census#earth">Earth-like screen</a> applies the same mass,
+            radius, gas, water and full-orbit habitable-zone cuts as the census. It does
+            not predict surface conditions; young planet radii and stellar light output
+            are uncertain.</p>
           <p>The fresh comparison uses the FGK draws from seeds 189000000–189000071.
             The other experiments reuse seeds from the first census. For each browser
             run, open its replay link or follow the
@@ -341,12 +342,24 @@
             Four study replays in Firefox match their headless fingerprints at 5.55 Myr
             across the 3D and Analysis views. The shorter-step controls have no browser link.</p>
         </details>
-        <p>The <a href="/frontiers">population study</a> tests rings with varying locations
-          and lifetimes and models what observers could detect. The
-          <a href="/stability">independent orbital integrations</a> follow selected
+        <p><a href="/frontiers">Population &amp; surveys</a> tests rings with varying locations
+          and lifetimes and models what observers could detect.
+          <a href="/stability">Orbital stability</a> follows selected
           systems after gas torques cease.</p>
       </section>
     </main>
-    <footer><a href="/">Open Accreto</a> · <a href="/census">Planet census</a> · <a href="/physics">Physics guide</a></footer>
+    <footer>
+      <nav aria-label="Accreto documentation" class="doc-nav">
+        <a href="/">Simulator</a> ·
+        <a href="/physics">Physics guide</a> ·
+        <a href="/census">Planet census</a> ·
+        <a href="/growth" aria-current="page">Formation</a> ·
+        <a href="/frontiers">Population &amp; surveys</a> ·
+        <a href="/balance">Migration &amp; dust</a> ·
+        <a href="/stability">Orbital stability</a> ·
+        <a href="/benchmarks">Native benchmarks</a>
+      </nav>
+      <p class="footer-meta"><a href="https://github.com/tre-systems/accreto" target="_blank" rel="noopener noreferrer">Source on GitHub</a> · <a href="https://tre.systems/">Total Reality Engineering</a></p>
+    </footer>
   </body>
 </html>

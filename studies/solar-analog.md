@@ -2,7 +2,7 @@
 
 This note accompanies the **Kanagawa + rings** (`model=kanagawa`) formation model and the paired 12-seed benchmark in [`static/data/solar-kanagawa.csv`](../static/data/solar-kanagawa.csv), prompted by Martyn Fogg’s observations of `SolarAnalog` runs in December 2026.
 
-## 1. Diagnosis of `Standard`
+## Why Standard over-migrates
 
 Accreto’s V2 [planet census](https://accreto.tre.systems/census#solar) showed that across 120 seeds of the `SolarAnalog` preset (`1.25× MMSN`, `1.15 Z☉`, `4.8 Myr`, `0.55×` migration, `α = 4×10⁻⁴`, `model=standard`), only 9/120 meet the broad Solar pattern at `5.55 Myr`, and 0/18 retain it at `11.1 Myr`. Three mechanisms drive this in `src/physics/`:
 
@@ -10,7 +10,7 @@ Accreto’s V2 [planet census](https://accreto.tre.systems/census#solar) showed 
 2. **Shallow gap throttling on runaway gas accretion**: In [`growth.rs`](../src/physics/growth.rs), `tt_rate` scales as `gap_local^0.35`, allowing two or three outer cores to saturate at nearly equal `~350–450 M⊕` masses rather than a hierarchical Jupiter + Saturn mass ratio. Equal-mass pairs bunch up and scatter instead of establishing a Masset–Snellgrove (2001) outward-migrating resonant lock.
 3. **Gas-phase clock compression**: During the gas phase, `1 Myr` covers ~14 orbital years (`56 orbital yr/Myr` after `0.3%` gas cutoff). At `5 AU`, a giant completes only ~6 orbits over `4.8 Myr`, leaving too few adiabatic synodic periods for clean 3:2 or 2:1 resonant capture. (Use [Accreto Lab](https://accreto-lab.tre.systems/) for un-compressed double-precision N-body dynamics.)
 
-## 2. What `model=kanagawa` changes
+## What `model=kanagawa` changes
 
 `FormationModel::Kanagawa` (**Kanagawa + rings**) leaves Physics V1 and V2 bit-for-bit untouched for existing replays and adds three physical changes on top of the moderate evolving rings validated in [Migration and dust](https://accreto.tre.systems/balance):
 
@@ -18,7 +18,7 @@ Accreto’s V2 [planet census](https://accreto.tre.systems/census#solar) showed 
 - **Tighter gap-floor gas delivery**: Uses `gap_local^0.50` instead of `gap_local^0.35` in `tt_rate` so outer giants naturally cap closer to `~1 M_J` rather than overshooting to `1.2–1.5 M_J` twins.
 - **Moderate evolving dust rings (`A = 1`)**: Retains outer pebbles long enough to avoid the smooth-disk "no giants + hot Neptune" starvation mode.
 
-## 3. Paired 12-seed comparison (`186000000–186000011`)
+## Paired 12-seed comparison (`186000000–186000011`)
 
 All four rows share the exact same 12 starting seeds from the V2 Solar preset series. `kanagawa-1mmsn` additionally tests a lighter, lower-viscosity disk (`1.0× MMSN`, `1.0 Z☉`, `4.0 Myr`, `α = 3×10⁻⁴`).
 
@@ -42,9 +42,6 @@ All four rows share the exact same 12 starting seeds from the V2 Solar preset se
 - Even with slower Type II migration, exact Solar System architectures remain a minority after post-gas dynamical relaxation (consistent with Bitsch et al. 2019 and Raymond & Morbidelli 2022), while lighter `~1.0 MMSN` disks shift the outcome toward quiescent HZ terrestrial worlds with Saturn-class outer giants.
 - `Standard` remains the default for V1/V2 census reproducibility; select **Kanagawa + rings** in **Setup (`P`)** or `⚙ → Nebula & Star → Model` (or append `&model=kanagawa` to any replay link).
 
-## 4. Reproduction
+## Reproduction
 
-```bash
-npm run build:wasm
-node scripts/solar-kanagawa.mjs 12 static/data/solar-kanagawa.csv
-```
+See [Reproducing the Solar Analog Kanagawa comparison](README.md#reproducing-the-solar-analog-kanagawa-comparison) to rebuild the WebAssembly bundle and regenerate `static/data/solar-kanagawa.csv`.

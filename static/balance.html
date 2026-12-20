@@ -34,7 +34,8 @@
     <nav class="top">
       <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
       <span class="spacer"></span>
-      <a href="/frontiers">Surveys</a>
+      <a href="/physics">Physics</a>
+      <a href="/census">Census</a>
       <a href="#data">Data ↓</a>
     </nav>
     <header class="hero">
@@ -97,11 +98,11 @@
           0.1 Jupiter masses and orbit in under ten days. A pair can be far from resonance.</p>
         <details>
           <summary>What do Earth and overlap mean?</summary>
-          <p>Earth requires 0.5–2 Earth masses, 0.8–1.25 Earth radii, less than 1% gas
-            and less than 10% water by mass, with the full orbit inside the model’s
-            conservative habitable zone. This screen cannot establish surface conditions.
-            Switching from Standard to moderate rings with inertia changes the count
-            from 26 to 25. Twelve stars lose a qualifying planet and eleven gain one.</p>
+          <p>Earth applies the <a href="/census#earth">census Earth-like screen</a>
+            (mass, radius, volatile and full-orbit habitable-zone cuts; it cannot establish
+            surface conditions). Switching from Standard to moderate rings with inertia
+            changes the count from 26 to 25. Twelve stars lose a qualifying planet and
+            eleven gain one.</p>
           <p>Overlap counts stars where the outer reach of an orbit meets or exceeds
             the inner reach of its neighbour, considering planets from 0.12 Earth masses.
             Inclination, the orientation of the orbits and the timing of conjunctions
@@ -368,7 +369,7 @@
       <section id="data">
         <h2>Methods and replays</h2>
         <p>The exploratory groups contain 16 early distant-giant hosts and
-          16 FGK stars from the <a href="/frontiers#validation">population study</a>
+          16 FGK stars from <a href="/frontiers#validation">Population &amp; surveys</a>
           chosen by seed order without a planet cut. Eight settings per seed
           give 256 runs. The fresh panel contains all 120 FGK draws among seeds
           230000000–230000179. Five settings give 600 runs. The slower migration
@@ -401,6 +402,18 @@
           <a href="https://github.com/tre-systems/accreto/blob/main/studies/README.md#reproducing-the-migration-and-dust-study">reproduction instructions</a>.</p>
       </section>
     </main>
-    <footer><a href="/">Open Accreto</a> · <a href="/frontiers">Population study</a> · <a href="/stability">Orbit tests</a></footer>
+    <footer>
+      <nav aria-label="Accreto documentation" class="doc-nav">
+        <a href="/">Simulator</a> ·
+        <a href="/physics">Physics guide</a> ·
+        <a href="/census">Planet census</a> ·
+        <a href="/growth">Formation</a> ·
+        <a href="/frontiers">Population &amp; surveys</a> ·
+        <a href="/balance" aria-current="page">Migration &amp; dust</a> ·
+        <a href="/stability">Orbital stability</a> ·
+        <a href="/benchmarks">Native benchmarks</a>
+      </nav>
+      <p class="footer-meta"><a href="https://github.com/tre-systems/accreto" target="_blank" rel="noopener noreferrer">Source on GitHub</a> · <a href="https://tre.systems/">Total Reality Engineering</a></p>
+    </footer>
   </body>
 </html>

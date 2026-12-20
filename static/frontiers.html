@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Which planets would we see? · Accreto population study</title>
+    <title>Which planets would we see? · Accreto population &amp; surveys</title>
     <meta name="description" content="Compare the planets formed in Accreto with what a telescope could detect. An interactive study of disk rings, inward migration and the survival of distant giants." />
     <link rel="canonical" href="https://accreto.tre.systems/frontiers" />
     <meta name="theme-color" content="#05070d" />
@@ -34,11 +34,12 @@
     <nav class="top">
       <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
       <span class="spacer"></span>
-      <a href="/stability">Orbit tests</a>
+      <a href="/physics">Physics</a>
+      <a href="/census">Census</a>
       <a href="#data">Data ↓</a>
     </nav>
     <header class="hero">
-      <p class="eyebrow">Population study · 18 December 2026</p>
+      <p class="eyebrow">Population &amp; surveys · 18 December 2026</p>
       <div class="edition"><strong>Physics V2</strong> <a href="/archive/2026-12-15/frontiers">Original edition ↗</a></div>
       <h1>Which planets would we see?</h1>
       <p class="lede">A planet close to its star can transit many times while a distant giant completes a fraction of one orbit. How does that bias the count?</p>
@@ -179,10 +180,9 @@
           </table>
         </div>
         <p class="fine">Entries count host stars at 5.55 Myr. A hot giant has mass above
-          0.1 Jupiter masses and a period under ten days. The Earth screen requires
-          0.5–2 Earth masses, 0.8–1.25 Earth radii, under 1% gas, under 10% bulk volatiles
-          and the entire orbit in the <a href="/census#earth">main-sequence habitable zone</a>.
-          It says nothing about surface water or life.</p>
+          0.1 Jupiter masses and a period under ten days. The
+          <a href="/census#earth">Earth screen</a> uses the census mass, radius, volatile
+          and full-orbit habitable-zone cuts; it says nothing about surface water or life.</p>
         <p>The <a href="/?scenario=discovery&amp;seed=189000007&amp;age=5.55&amp;view=analysis&amp;model=receding&amp;physics=2">moving edge</a>
           gives the most pairs and ties Corotation traps for the most hot giants. We take Evolving rings
           and Corotation traps forward separately to see whether their effects repeat.</p>
@@ -310,16 +310,11 @@
           The initial ages and selection differ, so these rows cannot establish
           that rings improve the survival rate.</p>
         <h3>What happens when gravity has more time?</h3>
-        <p>Accreto advances formation faster than orbital motion. To test stability we
-          take seven selected systems from the <a href="/growth#time">formation study</a>
-          at the cutoff of gas torques and pass their positions and velocities to
-          <a href="/stability">independent REBOUND integrations</a>. One of seven keeps all bodies of at least 0.12 Earth masses through 10,000 orbital years
-          in all three calculations.</p>
-        <p>With just the bodies of at least 30 Earth masses, the same two of
-          six systems reach a million years in all three calculations. For
-          183000241, including the smaller planets gives the adaptive solver
-          a contact after 2,235 years. In 183000397 the outcome also depends on
-          the <a href="/stability#tolerance">numerical tolerance</a>.</p>
+        <p>Accreto advances formation faster than orbital motion. To test long-term
+          survival after gas torques stop, we export frozen cutoff states to independent
+          REBOUND integrations in <a href="/stability">Orbital stability</a>—comparing
+          10,000-year full-system runs, <a href="/stability#tolerance">IAS15 tolerance sensitivity</a>,
+          and million-year giant-only continuations.</p>
       </section>
       <section id="interiors">
         <h2>How much does the atmosphere matter?</h2>
@@ -375,6 +370,18 @@
           <a href="https://github.com/tre-systems/accreto/blob/main/studies/README.md#reproducing-the-population-study">reproduction instructions</a>.</p>
       </section>
     </main>
-    <footer><a href="/">Open Accreto</a> · <a href="/census">Planet census</a> · <a href="/physics">Physics guide</a></footer>
+    <footer>
+      <nav aria-label="Accreto documentation" class="doc-nav">
+        <a href="/">Simulator</a> ·
+        <a href="/physics">Physics guide</a> ·
+        <a href="/census">Planet census</a> ·
+        <a href="/growth">Formation</a> ·
+        <a href="/frontiers" aria-current="page">Population &amp; surveys</a> ·
+        <a href="/balance">Migration &amp; dust</a> ·
+        <a href="/stability">Orbital stability</a> ·
+        <a href="/benchmarks">Native benchmarks</a>
+      </nav>
+      <p class="footer-meta"><a href="https://github.com/tre-systems/accreto" target="_blank" rel="noopener noreferrer">Source on GitHub</a> · <a href="https://tre.systems/">Total Reality Engineering</a></p>
+    </footer>
   </body>
 </html>

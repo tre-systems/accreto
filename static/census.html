@@ -28,7 +28,8 @@
       <a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />Accreto</a>
       <span class="spacer"></span>
       <a href="/physics">Physics</a>
-      <a href="/data/census.csv" download>Results ↓</a>
+      <a href="/benchmarks">Benchmarks</a>
+      <a href="#data">Data ↓</a>
     </nav>
     <header class="hero">
       <p class="eyebrow">Planet census · 18 December 2026</p>
@@ -444,7 +445,7 @@
             supply the later Discovery measurements. Solar preset seeds are 186000000–186000119,
             with the first 18 followed longer. Solar variants share the first 12 seeds.
             The independent Solar comparison uses 187000000–187000011.
-            The <a href="/physics#post-migration">two simulation clocks</a> separate
+            The <a href="/physics#s02">two simulation clocks</a> separate
             model age from orbital motion. A snapshot stops on the first completed gravitational
             step at the requested age within numerical tolerance.</p>
           <p>Intervals for host counts use the 95% Wilson method. Pooled intervals are
@@ -478,6 +479,18 @@
           for the California Legacy Survey stellar sample.</p>
       </section>
     </main>
-    <footer><a href="/">Open Accreto</a> · <a href="/physics">Read the physics guide</a></footer>
+    <footer>
+      <nav aria-label="Accreto documentation" class="doc-nav">
+        <a href="/">Simulator</a> ·
+        <a href="/physics">Physics guide</a> ·
+        <a href="/census" aria-current="page">Planet census</a> ·
+        <a href="/growth">Formation</a> ·
+        <a href="/frontiers">Population &amp; surveys</a> ·
+        <a href="/balance">Migration &amp; dust</a> ·
+        <a href="/stability">Orbital stability</a> ·
+        <a href="/benchmarks">Native benchmarks</a>
+      </nav>
+      <p class="footer-meta"><a href="https://github.com/tre-systems/accreto" target="_blank" rel="noopener noreferrer">Source on GitHub</a> · <a href="https://tre.systems/">Total Reality Engineering</a></p>
+    </footer>
   </body>
 </html>

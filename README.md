@@ -11,19 +11,13 @@
 
 On iPad or iPhone, open Accreto in Safari, tap **Share** and choose **Add to Home Screen**. Enable **Open as Web App** and tap **Add**. Other browsers offer installation through their menus where supported.
 
-Open the installed app once while connected. Check **Controls → App settings** for offline readiness and the optional **Keep screen awake during playback** switch. The simulator, reference systems and guides work offline while the browser retains the files. Large research downloads need a connection. WebGPU is required for the simulation.
+Open the installed app once while connected. Check **Controls → Install & offline use** for offline readiness and the optional **Keep screen awake during playback** switch. The simulator, reference systems and guides work offline while the browser retains the files. Large research downloads need a connection. WebGPU is required for the simulation.
 
-## Which disk grows a giant first?
+## Quick start, seeds and physics versions
 
-Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&physics=2&z=0.50) with [1.5 times solar](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&physics=2&z=1.50). Both start with seed 20260101.
+Try the [guided metallicity comparison](https://accreto.tre.systems/physics#experiment) ([0.50× solar](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&physics=2&z=0.50) vs. [1.50× solar](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&physics=2&z=1.50)) or jump straight into [Solar Analog at 5 Myr](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&physics=2&age=5.00) to inspect **Planet history** and **Replays**.
 
-1. Pause the first run near 5 Myr. In **Compare**, pin the system, choose 1.5× solar and select **Run to age**.
-2. Compare the planet masses. Select a planet and open **Formation history** to see when it first captured gas.
-3. Use **Repeat original** to check the replay. Try another seed to see whether the pattern holds.
-
-**Share Seed** saves the starting conditions and physics version in a link. It opens the share sheet on supported touch devices or copies the link. Paste either a bare seed or a full copied link into the **Seed** box (or **Setup**, key **P**) to replay from `t = 0`. Manual encounters and comparisons stay in the current tab.
-
-New systems and all five studies use **V2**. The [original studies and downloads](https://accreto.tre.systems/archive/2026-12-15/census) remain available. Seed links without a version open with the **V1** browser rules. To see how the [pebble isolation check](https://accreto.tre.systems/physics#versions) affects later encounters, compare the same disk at 5 Myr in [V1](https://accreto.tre.systems/?scenario=solar-analog&seed=20260103&physics=1&age=5) and [V2](https://accreto.tre.systems/?scenario=solar-analog&seed=20260103&physics=2&age=5). Open the controls to see the impact count. Under **Nebula & Star → Physics**, you can switch versions and apply the change to the same seed.
+**Share Seed** copies a link with the starting conditions and physics version; paste either a bare seed or a full link into the **Seed** box or **Setup (`P`)** to replay from `t = 0`. New runs and the five web studies use **Physics V2** (the [original V1 edition](https://accreto.tre.systems/archive/2026-12-15/census) stays archived, and versionless links open in V1—see [Replaying a shared seed](https://accreto.tre.systems/physics#versions) for the pebble-isolation change).
 
 ## Explore a system
 
@@ -43,21 +37,19 @@ New systems and all five studies use **V2**. The [original studies and downloads
 | **B** then **4** | Compare scattered light and a 1.3 mm dust illustration edge-on. Visible grains are tracers. Impacts use physical radii even when planets look larger. |
 | **V** | Compare the lineup with the Solar System. |
 
-Try the [Solar Analog at 5 Myr](https://accreto.tre.systems/?scenario=solar-analog&seed=20260101&physics=2&age=5.00). In **Planet history**, choose an impact in the milestone list and select **Replay this impact**. **Esc** returns you to the same simulation and playback settings. Recordings stay in this run and clear on reset.
-
-The [physics guide](https://accreto.tre.systems/physics) explains the model and its limits. The green band is a main-sequence reference. It cannot tell you whether a young planet has liquid water.
+The [physics guide](https://accreto.tre.systems/physics) explains the model and its limits. The green band is a main-sequence reference; it cannot establish whether a young planet has liquid water.
 
 ## Research
 
 | Question | Study | Reproduce |
 | --- | --- | --- |
-| Can Accreto form a Solar System? | [Planet census](https://accreto.tre.systems/census) | <a name="reproducing-the-planet-census"></a>[504 systems](studies/README.md#reproducing-the-planet-census) |
-| Where do compact planets and distant giants go? | [Formation](https://accreto.tre.systems/growth) | <a name="reproducing-the-formation-experiments"></a>[Growth histories](studies/README.md#reproducing-the-formation-experiments) |
-| Which planets would a survey detect? | [Observability](https://accreto.tre.systems/frontiers) | <a name="reproducing-the-population-study"></a>[Selection effects](studies/README.md#reproducing-the-population-study) |
-| How much material stays in the outer disk? | [Migration and dust](https://accreto.tre.systems/balance) | <a name="reproducing-the-migration-and-dust-study"></a>[Paired disks](studies/README.md#reproducing-the-migration-and-dust-study) |
-| What survives after the gas clears? | [Orbital stability](https://accreto.tre.systems/stability) | <a name="reproducing-the-independent-orbit-tests"></a>[Independent integrations](studies/README.md#reproducing-the-independent-orbit-tests) |
-| What survives a migrating giant? | [Fogg–Nelson comparison](https://accreto.tre.systems/physics#fogg-nelson) | <a name="reproducing-the-migration-experiments"></a>[Migration experiments](studies/README.md#reproducing-the-migration-experiments) |
+| Can Accreto form a Solar System? | [Planet census](https://accreto.tre.systems/census) | [504 systems](studies/README.md#reproducing-the-planet-census) |
+| Where do compact planets and distant giants go? | [Formation](https://accreto.tre.systems/growth) | [Growth histories](studies/README.md#reproducing-the-formation-experiments) |
+| Which planets would a survey detect? | [Population & surveys](https://accreto.tre.systems/frontiers) | [Selection effects](studies/README.md#reproducing-the-population-study) |
+| How much material stays in the outer disk? | [Migration & dust](https://accreto.tre.systems/balance) | [Paired disks](studies/README.md#reproducing-the-migration-and-dust-study) |
+| What survives after the gas clears? | [Orbital stability](https://accreto.tre.systems/stability) | [Independent integrations](studies/README.md#reproducing-the-independent-orbit-tests) |
 | Why does the Solar Analog over-migrate? | [Kanagawa + rings note](studies/solar-analog.md) | [Paired 12-seed benchmark](studies/README.md#reproducing-the-solar-analog-kanagawa-comparison) |
+| What do the native solver controls show? | [Native benchmarks](https://accreto.tre.systems/benchmarks) | [Migration & native tests](studies/README.md#native-benchmarks) |
 
 ## Run locally
 

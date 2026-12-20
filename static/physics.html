@@ -41,12 +41,13 @@
         Accreto
       </a>
       <span class="spacer"></span>
-      <a href="/census">Research</a>
+      <a href="/benchmarks">Benchmarks</a>
+      <a href="/census">Census</a>
       <a href="https://github.com/tre-systems/accreto" target="_blank" rel="noopener noreferrer">Source</a>
     </nav>
 
     <header class="hero">
-      <p class="eyebrow">Physics guide · 18 December 2026</p>
+      <p class="eyebrow">Physics guide · 20 December 2026</p>
       <div class="edition"><strong>Physics V2</strong> <a href="/archive/2026-12-15/physics">Original edition ↗</a></div>
       <h1>How planets form in Accreto</h1>
       <p class="lede">A rocky core has a limited time to capture gas. What determines whether it becomes a giant before the disk clears?</p>
@@ -54,10 +55,9 @@
         <a href="#s01">Gravity</a><a href="#s02">Two clocks</a>
         <a href="#s03">Snow lines</a><a href="#s04">Pebble drift</a>
         <a href="#s05">Gas capture</a><a href="#s06">Migration</a>
-        <a href="#analysis">Analysis</a>
         <a href="#s07">Disk dispersal</a><a href="#s08">Impacts &amp; moons</a>
-        <a href="#s09">Multiple stars</a><a href="#s10">Reading the view</a>
-        <a href="#s11">Tests &amp; limits</a><a href="#s12">References</a>
+        <a href="#s09">Multiple stars</a><a href="#s10">3D view &amp; axes</a>
+        <a href="#s11">Limits &amp; studies</a><a href="#s12">References</a>
       </nav>
     </header>
 
@@ -98,11 +98,11 @@
           </span>
         </div>
         <p>
-          Coordinates use a right-handed <code>+Y</code>-up prograde frame: a circular orbit at
-          (<var>r</var>&nbsp;cos&nbsp;<var>θ</var>,&nbsp;0,&nbsp;<var>r</var>&nbsp;sin&nbsp;<var>θ</var>)
-          starts with tangential velocity (+<var>v</var><sub>K</sub>&nbsp;sin&nbsp;<var>θ</var>,&nbsp;0,&nbsp;−<var>v</var><sub>K</sub>&nbsp;cos&nbsp;<var>θ</var>),
-          placing specific angular momentum <var>h</var> = <var>r</var> × <var>v</var> along
-          <code>+Y</code> so coplanar prograde planets have inclinations near 0°.
+          Internally, the integrator uses a right-handed <code>+Y</code>-up prograde frame
+          (specific angular momentum <var>h</var> = <var>r</var> × <var>v</var> along
+          <code>+Y</code>) so coplanar prograde planets start with inclinations near 0°; see
+          <a href="#coordinates">Coordinate system and 3D axes</a> for the astronomical
+          <code>X–Y</code> disk plane and <code>+Z</code> polar mapping used in Orrery and Lab exports.
         </p>
       </section>
 
@@ -138,8 +138,10 @@
           including its speed and pause setting.
         </p>
         <p>
-          Choose a body to see its speed relative to the host, its period and the nearest and
-          farthest points of its current Kepler ellipse. For a close binary the host is the
+          Choose a body to read its mass, semi-major axis, inclination relative to the initial
+          disk plane, period, speed relative to the host, eccentricity, and periapsis/apoapsis
+          of its current Kepler ellipse; toggle <strong>Axes</strong> (<kbd>Z</kbd>) to overlay
+          astronomical <a href="#coordinates">X, Y, Z axes</a>. For a close binary the host is the
           inner pair’s centre of mass. <strong>Follow one orbit</strong> pauses on the first
           completed step after a full turn projected onto the initial orbital plane.
           Perturbations can make this time differ from the estimated period.
@@ -165,8 +167,7 @@
           <summary>How are the steps chosen?</summary>
           <p>
             The single-star calculation uses the fourth-order forward method
-            described by <a href="https://arxiv.org/abs/2011.14984">Rantala, Naab
-            &amp; Springel (2021)</a>. It uses a common step for all bodies.
+            described by Rantala, Naab &amp; Springel (2021) <a href="#r2">[2]</a>. It uses a common step for all bodies.
             The force gradient includes the host’s reflex motion and uses the
             same softening and pair selection as gravity. Fourth order applies
             to smooth gravity at a fixed step. Gas forces, changing step sizes,
@@ -189,7 +190,7 @@
             star helps resolve fast passages in both single and multiple systems.
           </p>
           <p>
-            During a <a href="#post-migration">close pass</a>, Accreto can halve
+            During a <a href="/benchmarks#post-migration">close pass</a>, Accreto can halve
             a step up to 12 times. Steps grow again only at matching time boundaries.
           </p>
         </details>
@@ -229,8 +230,7 @@
           <span class="tag">Numerical verification</span>
           <p>
             A planet can conserve energy and still arrive at the wrong place in
-            its orbit. <a href="https://arxiv.org/abs/1908.03468">Rein, Brown
-            &amp; Tamayo (2019)</a> explain why the direction of the orbit’s
+            its orbit. Rein, Brown &amp; Tamayo (2019) <a href="#r3">[3]</a> explain why the direction of the orbit’s
             closest approach also matters.
           </p>
           <p>
@@ -289,7 +289,7 @@
           <var>r</var><sub>mag</sub>&nbsp;=&nbsp;0.055&nbsp;(<var>M</var><sub>★</sub>/<var>M</var><sub>☉</sub>)<sup>1/2</sup>&nbsp;AU
           (clamped to 0.017–0.085&nbsp;AU across 0.10–2.00&nbsp;<var>M</var><sub>☉</sub>) out to
           52&nbsp;(<var>M</var><sub>★</sub>/<var>M</var><sub>☉</sub>)<sup>1/2</sup>&nbsp;AU
-          (clamped to 12–72&nbsp;AU), or from 0.72&nbsp;<var>r</var><sub>cav</sub> / out to
+          (clamped to 12–72&nbsp;AU), or from 0.72&nbsp;<var>r</var><sub>cav</sub> to
           2.4&nbsp;<var>r</var><sub>trunc</sub> in binary and trinary disks
           (Section&nbsp;<a href="#s09">09</a>). Each bin stores gas surface density Σ<sub>g</sub>,
           effective gap-modulated density Σ<sub>g,eff</sub>, pebble surface density Σ<sub>p</sub>,
@@ -298,12 +298,12 @@
         </p>
         <p>
           Midplane temperature blends optically thick flared irradiation
-          (Chiang &amp; Goldreich 1997 <a href="#r2">[2]</a>) with optically thin blackbody
+          (Chiang &amp; Goldreich 1997 <a href="#r4">[4]</a>) with optically thin blackbody
           equilibrium as gas clears, weighted by optical depth
           <var>τ</var><sub>R</sub>&nbsp;=&nbsp;½<var>κ</var><sub>R</sub>Σ<sub>g</sub>, plus a
           calibrated power-law viscous heating term motivated by evolving viscous disk models
-          (Bitsch et al. 2015 <a href="#r3">[3]</a>) and steep stellar accretion scaling with mass
-          (Alcalá et al. 2017 <a href="#r4">[4]</a>). Rather than solving a full
+          (Bitsch et al. 2015 <a href="#r5">[5]</a>) and steep stellar accretion scaling with mass
+          (Alcalá et al. 2017 <a href="#r6">[6]</a>). Rather than solving a full
           temperature-dependent Rosseland opacity table, <code>DiskGrid</code> uses a constant
           metallicity-scaled opacity <var>κ</var><sub>R</sub>&nbsp;=&nbsp;0.85&nbsp;√<var>Z</var>
           (in cm²&nbsp;g<sup>−1</sup>):
@@ -327,7 +327,7 @@
           <var>τ</var><sub>H</sub>&nbsp;=&nbsp;1.6&nbsp;(<var>M</var><sub>★</sub>/<var>M</var><sub>☉</sub>)<sup>−0.75</sup>&nbsp;Myr
           (7.85&nbsp;Myr for a 0.12&nbsp;<var>M</var><sub>☉</sub> dwarf, up to 9.0&nbsp;Myr at
           0.10&nbsp;<var>M</var><sub>☉</sub>). As stellar luminosity and viscous heating decline,
-          four condensation fronts <a href="#r5">[5]</a><a href="#r6">[6]</a> move inward across
+          four condensation fronts <a href="#r7">[7]</a><a href="#r8">[8]</a> move inward across
           <code>DiskGrid</code>: silicate sublimation (1450&nbsp;K), H<sub>2</sub>O ice
           (170&nbsp;K), CO<sub>2</sub> ice (70&nbsp;K), and CO ice (25&nbsp;K). Outside the water
           snow line, ice condensation raises the initial solid-to-gas ratio by a factor of 1.73
@@ -343,8 +343,8 @@
           <p>
             The green band uses the main-sequence luminosity of the host star or stars and
             the runaway and maximum greenhouse limits for an Earth-mass planet
-            <a href="#r7">[7]</a>. Young stars can be brighter
-            <a href="https://arxiv.org/abs/1412.1764" target="_blank" rel="noopener">during contraction</a>.
+            <a href="#r9">[9]</a>. Young stars can be brighter during pre-main-sequence contraction
+            <a href="#r10">[10]</a>.
             Open <strong>HZ</strong> to compare the mature band with the distances that receive
             the same weighted flux at the current luminosity. The second estimate keeps the
             mature spectral weights and treats the disk hosts as co-located. The snow line
@@ -523,20 +523,20 @@
           supply. Adding all seed masses to the remaining disk solids recovers the initial
           solid budget. The sampling recipe includes 126 belt planetesimals
           (&lt;&nbsp;0.0024&nbsp;<var>M</var><sub>⊕</sub>), 10 inner silicate seeds placed in a
-          narrow inner ring after Izidoro et al. (2022) <a href="#r8">[8]</a> (shifted closer to
+          narrow inner ring after Izidoro et al. (2022) <a href="#r11">[11]</a> (shifted closer to
           1.45&nbsp;<var>r</var><sub>mag</sub> for ultra-cool stars below
           0.20&nbsp;<var>M</var><sub>☉</sub>), and 5 outer snow-line seeds after Drążkowska &amp;
-          Alibert (2017) <a href="#r9">[9]</a>.
+          Alibert (2017) <a href="#r12">[12]</a>.
         </p>
         <p>
           Pure planetesimal accretion grows giant-planet cores too slowly to finish before gas
           disperses. Accreto combines Bondi-to-Hill pebble accretion
-          <a href="#r10">[10]</a><a href="#r11">[11]</a> with an outward-moving pebble production
-          front (Lambrechts &amp; Johansen 2014 <a href="#r12">[12]</a>) and Lissauer-isolated
-          oligarchic accretion <a href="#r13">[13]</a><a href="#r14">[14]</a> for inner rocky
+          <a href="#r13">[13]</a><a href="#r14">[14]</a> with an outward-moving pebble production
+          front (Lambrechts &amp; Johansen 2014 <a href="#r15">[15]</a>) and Lissauer-isolated
+          oligarchic accretion <a href="#r16">[16]</a><a href="#r17">[17]</a> for inner rocky
           embryos. Because radial pressure support makes gas orbit slightly slower than Keplerian
           speed by a fraction <var>η</var>(<var>r</var>), pebbles feel an aerodynamic headwind and
-          drift radially according to Weidenschilling (1977) <a href="#r15">[15]</a>. Accreto
+          drift radially according to Weidenschilling (1977) <a href="#r18">[18]</a>. Accreto
           evaluates <var>η</var> directly from the centered finite-difference pressure gradient on
           <code>DiskGrid</code> and applies a global <code>0.014×</code> drift-speed calibration
           alongside the pebble production front so the 1D solid reservoir persists across the multi-Myr
@@ -551,9 +551,9 @@
           <span class="frac"><span class="num">2 St</span><span class="den">1 + St²</span></span>
           <var>η</var> <var>v</var><sub>K</sub>
           <span class="where">
-            Birnstiel et al. (2012) Stokes number St = min(St<sub>frag</sub>, St<sub>drift</sub>) <a href="#r16">[16]</a> ·
+            Birnstiel et al. (2012) Stokes number St = min(St<sub>frag</sub>, St<sub>drift</sub>) <a href="#r19">[19]</a> ·
             <var>v</var><sub>frag</sub> = 1.5&nbsp;m/s (dry silicates) vs. 10&nbsp;m/s (water ice) ·
-            retention calibration <var>f</var><sub>ret</sub> = 0.014 × growth front <a href="#r12">[12]</a>
+            retention calibration <var>f</var><sub>ret</sub> = 0.014 × growth front <a href="#r15">[15]</a>
           </span>
         </div>
         <p>
@@ -572,8 +572,8 @@
             <strong>Where the water goes.</strong> The grid tags water within each mass
             reservoir. Vapour spreads with the same viscous transport operator as the gas.
             It freezes back onto solids on the cold side of the moving snow line. This can
-            concentrate ice locally, as in the
-            <a href="https://doi.org/10.1051/0004-6361/201630013">diffusion and condensation model of Schoonenberg &amp; Ormel</a>.
+            concentrate ice locally, as in the diffusion and condensation model of
+            Schoonenberg &amp; Ormel (2017) <a href="#r20">[20]</a>.
             The simulation assumes immediate phase changes at 170&nbsp;K and omits
             chemical reactions and detailed vapour pressure. In <strong>Formation history</strong>,
             the H₂O estimate tracks delivery in solids and gas, mergers, proportional loss
@@ -584,12 +584,12 @@
             <strong>Emergent pressure-bump traps (pebble isolation):</strong> Once a core approaches
             the Bitsch et al. (2018) pebble isolation mass
             <var>M</var><sub>iso</sub>&nbsp;=&nbsp;16.5&nbsp;(<var>H</var>/<var>r</var>&nbsp;/&nbsp;0.05)<sup>3</sup>&nbsp;(<var>M</var><sub>★</sub>/<var>M</var><sub>☉</sub>)&nbsp;<var>f</var>(<var>α</var><sub>gap</sub>)&nbsp;<var>M</var><sub>⊕</sub>
-            <a href="#r17">[17]</a> and opens a partial gap in Σ<sub>g,eff</sub>, the
+            <a href="#r21">[21]</a> and opens a partial gap in Σ<sub>g,eff</sub>, the
             finite-difference pressure gradient at the outer gap wall reverses sign
             (<var>d</var>&nbsp;ln&nbsp;<var>P</var>/<var>d</var>&nbsp;ln&nbsp;<var>r</var>&nbsp;&gt;&nbsp;0 ⇒ <var>η</var>&nbsp;&lt;&nbsp;0).
             Radial drift reverses outward there without any special barrier flag, piling pebbles into
             an outer dust ring and starving the inner disk of icy solids, consistent with the
-            meteoritic isotope dichotomy attributed to Jupiter's early core <a href="#r18">[18]</a>.
+            meteoritic isotope dichotomy attributed to Jupiter's early core <a href="#r22">[22]</a>.
           </li>
         </ul>
 
@@ -696,8 +696,8 @@
           isolation mass, the model allows cores of at least 1.3&nbsp;M⊕ to collect a modest
           hydrogen and helium atmosphere. The cap rises with core mass and reaches at most
           25% of that mass. These are modelling choices. Cooling and the heat released by
-          incoming solids both affect atmospheric growth <a href="#r19">[19]</a>
-          <a href="#r20">[20]</a>.
+          incoming solids both affect atmospheric growth <a href="#r23">[23]</a>
+          <a href="#r24">[24]</a>.
         </p>
         <p id="versions">
           <strong>Replaying a shared seed.</strong> V2 checks whether the disk delivers enough
@@ -728,15 +728,15 @@
           </span>
         </div>
         <p>
-          Accreto integrates the
-          <a href="https://www.aanda.org/articles/aa/pdf/2016/06/aa27676-15.pdf#page=14">Bitsch &amp; Johansen cooling law (Appendix B)</a>
+          Accreto integrates the Bitsch &amp; Johansen (2016) cooling law (Appendix&nbsp;B)
+          <a href="#r25">[25]</a>
           with <var>f</var> = 0.2 and a reference core density of 5.5&nbsp;g/cm³.
           It assumes an envelope opacity of 0.5&nbsp;cm²/g. This is a model parameter,
           higher than the examples in that paper. Greater opacity slows cooling.
           The rate also cannot exceed either local capture through the gap
-          <a href="#r21">[21]</a> or viscous supply <a href="#r22">[22]</a>.
+          <a href="#r26">[26]</a> or viscous supply <a href="#r27">[27]</a>.
           If crossover occurs during a step, only the time left in that step contributes
-          to runaway growth. The gap depth follows Kanagawa et al. <a href="#r23">[23]</a>.
+          to runaway growth. The gap depth follows Kanagawa et al. <a href="#r28">[28]</a>.
         </p>
         <div class="eq">
           <span style="white-space: nowrap;"><var>Ṁ</var><sub>gas</sub> = min(<var>Ṁ</var><sub>TT</sub>,&nbsp;<var>Ṁ</var><sub>visc</sub>)</span>
@@ -851,13 +851,13 @@
           Embedded planets exchange angular momentum with gas at inner and outer Lindblad
           resonances. In Standard the net wave torque usually drives inward
           migration. Low-mass planets use a simplified Type&nbsp;I rate (compare Paardekooper et al. 2011
-          <a href="#r24">[24]</a>), transitioning via the local gap depth into viscous Type&nbsp;II
-          migration once a giant opens a gap (Kanagawa et al. 2018 <a href="#r25">[25]</a>). Gas
+          <a href="#r29">[29]</a>), transitioning via the local gap depth into viscous Type&nbsp;II
+          migration once a giant opens a gap (Kanagawa et al. 2018 <a href="#r30">[30]</a>). Gas
           drag simultaneously damps eccentricities and inclinations (Tanaka &amp; Ward 2004
-          <a href="#r26">[26]</a>). For compact systems Standard estimates period ratios
+          <a href="#r31">[31]</a>). For compact systems Standard estimates period ratios
           from instantaneous distances. It suppresses inward drift below 1.38 and reduces
           it near 1.50. That spacing rule encourages compact groups like those in the
-          TRAPPIST-1 preset <a href="#r27">[27]</a>.
+          TRAPPIST-1 preset <a href="#r32">[32]</a>.
         </p>
         <p>
           The <a href="/frontiers#physics">alternative models</a> separate the effect of
@@ -882,15 +882,14 @@
           A period ratio near 3:2 means that the inner planet completes about three orbits
           while its neighbour completes two. To establish resonance, astronomers also track
           whether a combination of orbital angles oscillates within bounds
-          (<a href="https://www.aanda.org/articles/aa/pdf/2022/02/aa42377-21.pdf#page=3" target="_blank" rel="noopener">libration</a>).
+          (libration <a href="#r33">[33]</a>).
           Select a planet and open <strong>Formation history → Now</strong> to see whether
           the model finds this pattern with a nearby planet.
         </p>
         <p>
           Accreto orders bound planets of at least 0.12&nbsp;M⊕ by semi-major axis, excluding
           injected visitors. It checks adjacent pairs within 3.5% of 2:1, 3:2 or 4:3.
-          For each pair it tracks two
-          <a href="https://academic.oup.com/mnras/article/517/3/4472/6764734" target="_blank" rel="noopener">resonant angles</a>,
+          For each pair it tracks two resonant angles <a href="#r34">[34]</a>,
           <var>jλ</var><sub>outer</sub> − (<var>j</var> − 1)<var>λ</var><sub>inner</sub> − <var>ϖ</var><sub>k</sub>.
           Here <var>j</var> is the larger integer, <var>λ</var> is mean longitude and
           <var>ϖ</var><sub>k</sub> is either planet’s longitude of periapsis.
@@ -922,7 +921,7 @@
         </div>
         <p>
           Near the inner edge of the disk, a magnetospheric cavity trap after Masset et al. (2006)
-          <a href="#r28">[28]</a> quadratically tapers inward torque to zero between
+          <a href="#r35">[35]</a> quadratically tapers inward torque to zero between
           1.95&nbsp;<var>r</var><sub>mag</sub> and 1.25&nbsp;<var>r</var><sub>mag</sub> and damps
           radial motion inside the taper. The model applies a gentle outward restoring
           torque only when <var>e</var>&nbsp;&lt;&nbsp;0.12. Inside 0.8&nbsp;<var>r</var><sub>mag</sub>
@@ -941,7 +940,7 @@
             <strong>Grand Tack experiment.</strong> A deep gap outside a giant can weaken
             the inward torque enough for the disk to push the planet outward. In the
             Grand Tack hypothesis, interactions between Jupiter, Saturn and the gas disk
-            play a central role <a href="#r29">[29]</a><a href="#r30">[30]</a><a href="#r31">[31]</a>.
+            play a central role <a href="#r36">[36]</a><a href="#r37">[37]</a><a href="#r38">[38]</a>.
             This preset explores the direction of the disk force. It cannot demonstrate the
             proposed history of Jupiter and Saturn.
           </li>
@@ -977,283 +976,15 @@
           interpreting a signal. The <a href="#s02">orbital clock</a> gives total years
           and years since gas cutoff. The giant merger count requires two gas giant parents.</p>
 
-        <h3 id="post-migration">What happens after the gas clears?</h3>
-        <p>
-          Try the <a href="/?scenario=hot-jupiter&amp;seed=20260303&amp;view=analysis&amp;physics=2">Hot Jupiter experiment</a>.
-          Watch the eccentricities as the giants migrate. When gas torques stop,
-          gravity can still bring bodies together, scatter them or leave them on
-          separate orbits. Accreto follows four times as much orbital motion per
-          million years in this phase. The factor of four is a computational choice.
-        </p>
-        <p>
-          <strong>Does the same giant survive if we take smaller steps?</strong>
-          We follow six Hot Jupiter disks with the browser settings and with
-          half the orbital step from the start. A third run copies each system
-          exactly when gas torques end and halves the step from there.
-          All three reach the same system age. The first three counts are
-          totals across the six disks.
-        </p>
-        <div class="table-wrap">
-          <table class="audit-table">
-            <thead><tr><th>At 40 Myr</th><th>Gas giants</th><th>Giant mergers</th><th>Impacts after cutoff</th><th>Multiple gas giants</th></tr></thead>
-            <tbody>
-              <tr><td>Browser settings</td><td>9</td><td>12</td><td>0</td><td>3/6</td></tr>
-              <tr><td>Half step throughout</td><td>8</td><td>13</td><td>1</td><td>2/6</td></tr>
-              <tr><td>Half step after cutoff</td><td>9</td><td>12</td><td>0</td><td>3/6</td></tr>
-            </tbody>
-          </table>
+        <div class="note key">
+          <span class="tag">Native migration controls &amp; Fogg–Nelson tests</span>
+          <p>
+            Controlled native Rust tests of <a href="/benchmarks#post-migration">post-gas giant survival and physical vs. enlarged collision radii</a>,
+            <a href="/benchmarks#migration-trials">inner-cavity parking near 0.07&nbsp;AU</a>, and
+            <a href="/benchmarks#fogg-nelson">Fogg–Nelson giant-passage mass partitions</a>
+            live on the <a href="/benchmarks">Native benchmarks</a> page.
+          </p>
         </div>
-        <p>
-          <strong>Three disks have different giant counts at gas cutoff</strong>
-          when we halve the orbital step from the start. One gains a giant and
-          two lose one. These differences persist at 40&nbsp;Myr. A merger keeps
-          one parent’s ID, so matching IDs alone cannot establish identical histories.
-        </p>
-        <p>
-          <strong>After cutoff, all nine giant IDs agree</strong> between the
-          two runs that share their starting state. The largest difference in
-          a giant’s semi-major axis is about 1.9% of its standard value. The
-          largest eccentricity difference is 0.049. Neither run records an impact after cutoff, but the standard run records one more ejection. Each covers just 1,256–1,321
-          orbital years after cutoff. That is too short to establish long-term
-          stability, and six disks cannot give a population rate.
-        </p>
-        <p><a href="/data/giant-survival.csv" download>Download the matched orbits and counts (CSV)</a></p>
-        <details>
-          <summary>How sensitive is the formation phase?</summary>
-          <p>
-            At 10&nbsp;Myr the same six disks contain 14, 13 and 13 giants
-            at the standard, half and quarter orbital steps. Halving only the disk
-            interval gives 15 giants. Shortening the disk interval also changes
-            how orbital steps round to a whole number inside each update.
-          </p>
-          <p>
-            In twelve additional Hot Jupiter disks, halving the orbital step
-            changes the giant count in three systems at 10&nbsp;Myr. The total
-            goes from 27 to 28. Individual formation histories remain sensitive
-            to resolution even when <a href="#s02">isolated orbits</a> are precise.
-          </p>
-          <p>
-            The native runs use the nearest whole formation tick to each target
-            age. Orbital refinement also shortens the limits on close passes.
-            In the CSV, IDs, semi-major axes and eccentricities follow the same
-            order within each row, from the innermost giant outwards.
-          </p>
-        </details>
-        <details>
-          <summary>How much do collision radii change the outcome?</summary>
-          <p>
-            The <a href="#s08">contact model</a> tests the estimated physical surfaces,
-            including envelopes. A planet that just misses can deflect its neighbour
-            without absorbing it. Expanding radii to accelerate impacts also changes
-            the competition between growth and scattering, as discussed in
-            <a href="https://arxiv.org/pdf/1810.07201#page=3">this study of planetesimal growth</a>.
-          </p>
-          <p>
-            The contact experiment uses a velocity Verlet control. It samples gas
-            forces at the end of each step, updates the disk before the last step
-            in each interval and targets 64 steps per inner orbit after gas dispersal.
-            The same six Hot Jupiter disks run with four settings.
-            The giants migrate freely in each run. The first three counts below
-            sum events across all six disks by 40&nbsp;Myr. Impacts include
-            grazing encounters that leave two survivors. The last column counts
-            systems that still have two or more gas giants.
-          </p>
-          <div class="table-wrap">
-            <table class="audit-table">
-              <thead><tr><th>Hot Jupiter at 40 Myr</th><th>All impacts</th><th>Impacts after cutoff</th><th>Giant mergers</th><th>Multiple gas giants</th></tr></thead>
-              <tbody>
-                <tr><td>Physical radii</td><td>122</td><td>1</td><td>13</td><td>4/6</td></tr>
-                <tr><td>Enlarged radii</td><td>252</td><td>1</td><td>13</td><td>2/6</td></tr>
-                <tr><td>Shorter clock</td><td>122</td><td>1</td><td>13</td><td>4/6</td></tr>
-                <tr><td>Half orbital step</td><td>128</td><td>2</td><td>12</td><td>3/6</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <p>
-            <strong>Every disk has fewer impacts with physical radii.</strong>
-            The total falls by 52%, yet both sets have 13 giant mergers.
-            The one post-cutoff impact occurs in a different disk in each set.
-            With physical radii, halving the orbital step changes the number
-            of systems with multiple giants from four to three. Six disks can
-            reveal this sensitivity but cannot measure how often real systems
-            retain multiple giants.
-          </p>
-          <p>
-            Both clocks record one post-cutoff impact by 40&nbsp;Myr in the
-            same disk, seed 20276141. Extending the physical-radii runs from
-            40 to 100&nbsp;Myr adds 3,373 years of orbital motion per disk.
-            We see one more impact and one more ejection across all six disks.
-            The innermost giants range from 0.039 to 0.072&nbsp;AU at the end.
-            This short stretch of orbital motion cannot establish long-term
-            stability or rule out later planet formation.
-            <a href="/data/post-migration.csv" download>Download the matched runs (CSV)</a>.
-          </p>
-
-            <p>
-              Each control varies one setting from the physical-radii row.
-              Enlarged radii use 14 times the physical radius above 8% gas
-              and 34 times at or below it, capped at 25% and 34% of the Hill radius
-              respectively, with the physical radius as a floor. The shorter clock
-              keeps 14 orbital years per Myr throughout. The half-step test halves
-              the nominal gravitational step and the close-pass time limits while
-              keeping the disk update interval unchanged.
-            </p>
-            <p>
-              The file records the nearest full formation tick to each target age.
-              Each seed appears at 10 and 40&nbsp;Myr for all settings, then at
-              100&nbsp;Myr for the physical-radii row. Exterior solids count the solid
-              fraction of bodies other than gas giants with bound semi-major axes
-              of at least 0.1&nbsp;AU. This excludes material in the disk grid and
-              includes bodies that began outside the giant’s path.
-            </p>
-        </details>
-        <details>
-          <summary>How Accreto resolves a close pass</summary>
-          <p>
-            For monitored pairs closer than 0.5&nbsp;AU, the next step targets at most
-            12% of the shorter of the crossing time <var>d</var>/<var>v</var> and
-            the gravitational time √(<var>d</var>³/(<var>G</var>(<var>m</var>₁ + <var>m</var>₂))),
-            using relative speed and a separation bounded below by contact.
-            Inside four contact distances the fraction falls to 4%.
-            Near a star, standard steps target at most 20% of √(<var>d</var>³/(<var>G M</var>★))
-            and about 28% of the local crossing time. Fine steps and Orrery target
-            2π/64 of the shorter timescale.
-            The removal radius represents tidal disruption. It scales as
-            0.014&nbsp;AU × (<var>M</var>★/<var>M</var>☉)<sup>0.45</sup>, limited to
-            0.008–0.022&nbsp;AU. A removal does not establish that a planet struck the stellar surface.
-            These adaptive steps improve resolution but can still introduce orbital
-            drift. Timestep checks matter most for close, eccentric orbits.
-          </p>
-          <p>
-            A two-body test sets up two approaches that would both miss on straight
-            paths. Gravity bends one to within 95% of the contact distance. The other
-            passes at 105%. At both ordinary and half steps the first produces one
-            impact and the second misses, with its closest distance within 1% of
-            the two-body prediction.
-          </p>
-        </details>
-
-        <h3 id="migration-trials">Why do giants collect near 0.07 AU?</h3>
-        <p>
-          The table here and the <a href="#migration-audit">population audit</a>
-          isolate migration in a reference model. It keeps the clock ratio fixed,
-          uses 10<sup>−4</sup>&nbsp;AU planetary softening, doubles the next interval’s
-          resolution for approaching pairs within four encounter radii, and rotates
-          velocities to excite eccentricity in closely spaced pairs below 12% gas.
-          It uses enlarged contact radii unless specified. See the
-          <a href="#post-migration">survival experiment</a> for browser settings.
-        </p>
-        <p>
-          In the Hot Jupiter preset, a 1.10&nbsp;M☉ star puts the prescribed zero of
-          the inward torque at 1.25 × 0.055 × √1.10 ≈ 0.0721&nbsp;AU.
-          This sets a preferred distance. Gravitational encounters and damping can
-          carry a planet across it. Moving the torque taper 25% farther out moves
-          the median innermost giant to 0.090&nbsp;AU.
-        </p>
-        <p>
-          The extra damping inside the taper acts radially in the disk plane.
-          It removes radial kinetic energy while conserving angular momentum about
-          the disk normal. This is separate from ordinary gas drag and the model’s
-          explicit migration torque. A control also relaxes the tangential speed
-          towards the circular speed of a massless particle. That speed differs
-          from a massive planet’s circular speed and from the speed that maintains
-          a circular orbit at a finite integration step.
-        </p>
-        <div class="table-wrap">
-          <table class="audit-table">
-            <thead><tr><th>Hot Jupiter at 40 Myr</th><th>Median inner giant (AU)</th><th>Multiple gas giants</th><th>Giant mergers</th></tr></thead>
-            <tbody>
-              <tr><td>Reference</td><td>0.0720</td><td>0/6</td><td>13</td></tr>
-              <tr><td>Quarter migration strength</td><td>0.0619</td><td>2/6</td><td>13</td></tr>
-              <tr><td>Physical contact radii</td><td>0.0723</td><td>1/6</td><td>11</td></tr>
-              <tr><td>Half ordinary gas damping rate</td><td>0.0721</td><td>0/6</td><td>15</td></tr>
-              <tr><td>Wider torque taper</td><td>0.0896</td><td>2/6</td><td>13</td></tr>
-              <tr><td>Twice the orbital time</td><td>0.0719</td><td>1/6</td><td>17</td></tr>
-              <tr><td>Half disk and orbital steps</td><td>0.0723</td><td>0/6</td><td>13</td></tr>
-              <tr><td>Tangential control</td><td>0.0716</td><td>0/6</td><td>15</td></tr>
-              <tr><td>Control with half steps</td><td>0.0458</td><td>0/6</td><td>14</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p>
-          Each row uses the same six seeds. The last column sums events across them.
-          The radial prescription reduces the change in median distance under
-          refinement. Individual outcomes remain sensitive to the timestep.
-          These six deliberately giant-rich systems cannot measure a population rate.
-          <a href="/data/giants.csv" download>Download the paired trials (CSV)</a>.
-        </p>
-
-        <h3 id="fogg-nelson">What survives a giant’s passage?</h3>
-        <p>
-          <a href="https://arxiv.org/abs/0707.2674">Fogg &amp; Nelson (2007)</a>
-          ask how much planet-forming material remains after a giant migrates
-          through the inner disk. In <a href="https://arxiv.org/pdf/0707.2674#page=8">Table 3, Scenario I with Type I migration</a>,
-          15.27 of 24.81&nbsp;M⊕ survive exterior to the giant, 3.44&nbsp;M⊕ survive
-          inside and 6.01&nbsp;M⊕ join the giant. Their evolving gas disk brings the
-          giant from 5 to 0.1&nbsp;AU in about 114,000 years.
-        </p>
-        <p>
-          Accreto’s native benchmark isolates the passage itself. It uses
-          the reference softening and a dedicated orbital timestep. It prescribes a
-          linear sweep of a half-Jupiter-mass planet around a solar-mass star.
-          A second experiment adds a companion of equal starting mass from 8 to
-          0.16&nbsp;AU. Both use 0.1&nbsp;AU as the dividing line, so material between
-          the two giants counts as exterior. A surviving exterior orbit need never
-          have scattered. Its presence alone cannot demonstrate renewed planet formation.
-        </p>
-        <div class="table-wrap">
-          <table class="audit-table">
-            <thead><tr><th>Exterior solids (M⊕)</th><th>One giant</th><th>Two giants</th></tr></thead>
-            <tbody>
-              <tr><td>114 orbital years · enlarged radii</td><td>22.30</td><td>21.21</td></tr>
-              <tr><td>114 orbital years · physical radii</td><td>24.25</td><td>23.92</td></tr>
-              <tr><td>1,140 orbital years · enlarged radii</td><td>13.85</td><td>11.67</td></tr>
-              <tr><td>1,140 orbital years · physical radii</td><td>23.40</td><td>22.85</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p>
-          Entries are means for seeds 7007–7012. In all enlarged-radius controls
-          each radius grows by a factor of up to 14, capped at 25% of its Hill
-          radius. At 8% gas or less, the limits become 34 and 34%. Neither cap
-          shrinks the physical surface. In the longer one-giant runs,
-          the giant takes up 10.87&nbsp;M⊕ with enlarged encounter radii and
-          1.33&nbsp;M⊕ with physical contact. This sensitivity exceeds the mean
-          difference from adding a companion. Even the longer run compresses
-          orbital time by a factor of 100. These experiments test the model’s
-          assumptions and do not reproduce the published dynamics.
-        </p>
-        <details>
-          <summary>Initial conditions, resolution and mass accounting</summary>
-          <p>
-            The synthetic disk uses the 0.1&nbsp;Myr inventory from
-            <a href="https://arxiv.org/pdf/0707.2674#page=5">Table 2</a>.
-            Fifty-one protoplanets hold 20% of the solids, the largest at
-            0.55&nbsp;M⊕. The remaining mass is shared among 64 gravitating bodies.
-            We sample circular, slightly inclined orbits in the original rocky
-            and icy zones from 0.4 to 4&nbsp;AU with surface density proportional
-            to radius to the power −1.5 within each zone. The benchmark treats
-            the solids as rock and does not reconstruct the authors’ aged orbits.
-          </p>
-          <p>
-            A static 30&nbsp;M♃ gas profile extends from the model’s inner rim
-            to 33&nbsp;AU with α = 0.002. We subtract 0.4&nbsp;M♃ near 3–7&nbsp;AU
-            once in both cases. Gaps, Accreto’s disk forces, mutual gravity and
-            collisions remain active. No fresh solids or gas are accreted from
-            the grid. The orbital sweep spans 0.114&nbsp;Myr on the gas-force clock.
-            The default step targets at least 48 steps per innermost orbit with
-            refinement near a giant. At 96 steps the short one-giant run with
-            enlarged radii averages 22.30&nbsp;M⊕ exterior. One additional control
-            seed uses 4,087 planetesimals and the tangential prescription.
-          </p>
-          <p>
-            At the endpoint we partition the original solids among interior
-            and exterior survivors, giant capture, starfall, ejection, unresolved
-            orbits and debris returned to the grid. A separate check requires
-            the total to close within 10<sup>−8</sup>&nbsp;M⊕.
-          </p>
-        </details>
-        <p><a href="/data/fogg-nelson.csv" download>Download the full mass partitions (CSV)</a>.</p>
       </section>
 
       <section id="s07">
@@ -1267,7 +998,7 @@
           <li>
             <strong>Implicit viscous diffusion:</strong> An O(128) Thomas tridiagonal solver
             integrates the Lynden-Bell &amp; Pringle (1974) viscous diffusion equation
-            <a href="#r32">[32]</a> with coupled inner accretion and outer spreading boundary bins.
+            <a href="#r39">[39]</a> with coupled inner accretion and outer spreading boundary bins.
           </li>
           <li>
             <strong>Parameterized photoevaporative clearing:</strong> Alongside a slow background
@@ -1276,14 +1007,14 @@
             activates inside-out clearing around the gravitational radius
             <var>r</var><sub>g</sub>&nbsp;≈&nbsp;1.8&nbsp;(<var>M</var><sub>★</sub>/<var>M</var><sub>☉</sub>)&nbsp;AU
             and sweeps a clearing front outward. This is a lightweight parameterization of Owen, Clarke
-            &amp; Ercolano (2012) <a href="#r33">[33]</a> rather than a self-consistent wind
+            &amp; Ercolano (2012) <a href="#r40">[40]</a> rather than a self-consistent wind
             hydrodynamics solver.
           </li>
           <li>
             <strong>Accretion sinks and flyby truncation:</strong> Gas accreted by growing giants
             is subtracted conservatively from nearby bins, and an optional passing star tidally
             strips disk material outside 0.40&nbsp;<var>r</var><sub>fly</sub> (Clarke &amp; Pringle
-            1993 <a href="#r34">[34]</a>).
+            1993 <a href="#r41">[41]</a>).
           </li>
         </ol>
 
@@ -1465,18 +1196,18 @@
             lie outside the model.
           </li>
           <li>
-            <strong>Four Leinhardt &amp; Stewart (2012) impact regimes <a href="#r36">[36]</a>:</strong>
+            <strong>Four Leinhardt &amp; Stewart (2012) impact regimes <a href="#r42">[42]</a>:</strong>
             Comparing specific impact energy <var>Q</var><sub>R</sub> to the oblique disruption
             threshold <var>Q</var><sub>RD</sub>*(<var>b</var>) branches collisions into
             <em>Accretion</em>, high-angular-momentum <em>Oblique Giant</em> mergers (which can leave
-            orbiting debris <a href="#r37">[37]</a> and rocky moons),
+            orbiting debris <a href="#r43">[43]</a> and rocky moons),
             <em>Erosive Shatter</em> (returning stripped ice and silicate mantle to
             <code>DiskGrid</code>), and grazing <em>Hit-and-Run</em> encounters
             (<var>b</var>&nbsp;&gt;&nbsp;<var>b</var><sub>crit</sub>,
             <var>v</var><sub>imp</sub>&nbsp;&gt;&nbsp;1.18&nbsp;<var>v</var><sub>esc</sub>) that
             strip silicate mantles to leave iron-enriched Mercury analogs. Atmospheric loss during
             giant impacts follows mass-ratio scaling after Inamdar &amp; Schlichting (2015)
-            <a href="#r38">[38]</a>. Impact heating uses
+            <a href="#r44">[44]</a>. Impact heating uses
             Δ<var>T</var>&nbsp;=&nbsp;<var>f</var><sub>heat</sub><var>Q</var><sub>R</sub>/<var>c</var><sub>p,eff</sub>
             with mass-weighted silicate (1,200&nbsp;J&nbsp;kg<sup>−1</sup>&nbsp;K<sup>−1</sup>) and
             H<sub>2</sub>/He (14,300&nbsp;J&nbsp;kg<sup>−1</sup>&nbsp;K<sup>−1</sup>) heat
@@ -1488,7 +1219,7 @@
         <p>
           Growing planets above 14&nbsp;M⊕ beyond 0.30&nbsp;<var>M</var><sub>★</sub><sup>1/2</sup>&nbsp;AU
           can acquire up to four model moons from a circumplanetary disk
-          <a href="#r39">[39]</a>. Impacts can also form moons. The inspector lists orbital
+          <a href="#r45">[45]</a>. Impacts can also form moons. The inspector lists orbital
           distances in planet radii and periods in days. The period for a circular orbit is
           2π√(<var>a</var>³/<var>GM</var>), with planet mass <var>M</var> and physical orbital
           radius <var>a</var>. Doubling the distance makes the period about 2.83 times longer.
@@ -1496,8 +1227,8 @@
         <p>
           Regular moons follow assigned distances in planet radii until disk gas falls to
           0.5% of the initial supply. After that, and from birth for impact moons, their
-          orbits evolve in physical units. A
-          <a href="https://arxiv.org/abs/astro-ph/0205035" target="_blank" rel="noopener">constant-Q tidal model</a>
+          orbits evolve in physical units. A constant-Q tidal model
+          <a href="#r46">[46]</a>
           moves a moon outward when the planet spins faster than the moon orbits and inward
           when it spins more slowly. Its fractional drift rate has magnitude
           3(<var>k</var>₂/<var>Q</var>)(<var>m</var>/<var>M</var>)(<var>R</var>/<var>a</var>)⁵<var>n</var>,
@@ -1509,11 +1240,11 @@
           These examples assume a 10-hour spin and <var>k</var>₂/<var>Q</var> of 10<sup>−5</sup>
           for planets with at least 5% gas, and 24 hours and 0.003 otherwise.
           Adopted satellite densities are 3.3&nbsp;g/cm³ for rock and 1.8&nbsp;g/cm³ for ice.
-          The inner cutoff is the larger of physical contact and the
-          <a href="https://academic.oup.com/mnras/article/516/1/39/6653105" target="_blank" rel="noopener">fluid Roche limit</a>,
+          The inner cutoff is the larger of physical contact and the fluid Roche limit
+          <a href="#r47">[47]</a>,
           2.44 planet radii times the cube root of the planet-to-moon density ratio.
           The outer cutoff approximates prograde stability at 0.48 of the Hill radius
-          at planetary periapsis <a href="#r40">[40]</a>.
+          at planetary periapsis <a href="#r48">[48]</a>.
         </p>
         <p>
           The model omits moon–moon interactions, back-reaction on the planet, stellar
@@ -1525,15 +1256,16 @@
         <p>
           Physical radii follow a smooth composite mass–radius relation combining an analytic
           iron/silicate/water core compression fit calibrated to Zeng et al. (2016)
-          <a href="#r41">[41]</a>, the Lopez &amp; Fortney (2014) Eq.&nbsp;(4) H<sub>2</sub>/He
-          envelope thickness scaling <a href="#r42">[42]</a>, and a Fortney et al. (2007)
+          <a href="#r49">[49]</a>, the Lopez &amp; Fortney (2014) Eq.&nbsp;(4) H<sub>2</sub>/He
+          envelope thickness scaling <a href="#r50">[50]</a>, and a Fortney et al. (2007)
           degenerate giant-planet plateau with <var>dR</var>/<var>dM</var>&nbsp;&lt;&nbsp;0 above
           2.5&nbsp;<var>M</var><sub>♃</sub> plus thermal inflation above 1,000&nbsp;K
-          <a href="#r43">[43]</a>. After gas clears, saturated pre-main-sequence stellar XUV flux
+          <a href="#r51">[51]</a>. After gas clears, saturated pre-main-sequence stellar XUV flux
           drives energy-limited atmospheric escape across all masses (Owen &amp; Wu 2017
-          <a href="#r44">[44]</a>). The observed scarcity of planets around 1.5–2.0&nbsp;R⊕
-          <a href="#r45">[45]</a> motivates this model. The benchmark below tests how many
-          simulated planets land in that region.
+          <a href="#r52">[52]</a>). The observed scarcity of planets around 1.5–2.0&nbsp;R⊕
+          <a href="#r53">[53]</a> motivates this model; see
+          <a href="/frontiers#interiors">Interiors + escape</a> and the
+          <a href="/benchmarks#benchmark">native benchmark</a> for why young model ages cannot establish the valley.
         </p>
         <div class="eq">
           <var>Ṁ</var><sub>XUV</sub> ∝
@@ -1568,7 +1300,7 @@
             third star (0.62&nbsp;<var>M</var><sub>☉</sub> at 26&nbsp;AU,
             <var>e</var>&nbsp;=&nbsp;0.16). Custom triples require an outer separation at least 28 times
             the inner separation. This fixed spacing rule does not evaluate the full stability
-            criterion of Mardling &amp; Aarseth <a href="#r47">[47]</a> or guarantee stability.
+            criterion of Mardling &amp; Aarseth <a href="#r54">[54]</a> or guarantee stability.
           </li>
         </ul>
         <p>
@@ -1592,9 +1324,9 @@
           Overlapping mean-motion resonances clear planets from the unstable zone around a binary.
           Accreto computes the Holman &amp; Wiegert (1999) critical stability radii
           <var>a</var><sub>crit</sub> for both P-type (Eq.&nbsp;3) and S-type (Eq.&nbsp;1) orbits
-          <a href="#r48">[48]</a>, and shapes <code>DiskGrid</code> using the Artymowicz &amp; Lubow
-          (1994) <a href="#r49">[49]</a> and Pichardo, Sparke &amp; Aguilar (2005)
-          <a href="#r50">[50]</a> tidal truncation boundaries:
+          <a href="#r55">[55]</a>, and shapes <code>DiskGrid</code> using the Artymowicz &amp; Lubow
+          (1994) <a href="#r56">[56]</a> and Pichardo, Sparke &amp; Aguilar (2005)
+          <a href="#r57">[57]</a> tidal truncation boundaries:
         </p>
         <div class="eq">
           <span style="white-space: nowrap;"><var>r</var><sub>cav</sub> = 0.55&nbsp;<var>a</var><sub>bin</sub>(1.70 + 1.45&nbsp;√<var>e</var><sub>bin</sub>) + 0.45&nbsp;(0.86&nbsp;<var>a</var><sub>HW,P</sub>)</span>
@@ -1612,17 +1344,17 @@
           (<var>η</var>&nbsp;&lt;&nbsp;0). Inward-drifting pebbles pile into a glowing dust ring at
           the cavity rim and migrating planets park just outside <var>a</var><sub>crit</sub>,
           matching the observed pileup of circumbinary planets such as Kepler-16b and Kepler-47b
-          (Pierens &amp; Nelson 2013 <a href="#r51">[51]</a>). Radiative heating sums bolometric
+          (Pierens &amp; Nelson 2013 <a href="#r58">[58]</a>). Radiative heating sums bolometric
           luminosity from the central star(s) plus time-varying irradiation from any outer companion
           (∝&nbsp;<var>L</var><sub>out</sub>&nbsp;/&nbsp;|<var>r</var><sub>p</sub>&nbsp;−&nbsp;<var>r</var><sub>out</sub>|²),
           and the main-sequence HZ uses the spectrally weighted multi-star flux
-          balance of Haghighipour &amp; Kaltenegger (2013) <a href="#r52">[52]</a>:
+          balance of Haghighipour &amp; Kaltenegger (2013) <a href="#r59">[59]</a>:
         </p>
         <div class="eq">
           <var>r</var><sub>HZ</sub> =
           (<span style="white-space: nowrap;">∑<sub><var>k</var></sub> <var>L</var><sub><var>k</var></sub> / <var>S</var><sub>eff</sub>(<var>T</var><sub><var>k</var></sub>)</span>)<sup>1/2</sup>
           <span class="where">
-            summing over the disk-hosting star(s) with Kopparapu et al. (2014) <a href="#r7">[7]</a>
+            summing over the disk-hosting star(s) with Kopparapu et al. (2014) <a href="#r9">[9]</a>
             spectral coefficients <var>S</var><sub>eff</sub>(<var>T</var><sub>eff</sub>)
           </span>
         </div>
@@ -1691,8 +1423,8 @@
           <p>Each update sends 128 disk bins and up to 32 massive perturbers to
             the GPU. The default tracer counts are 60,032 on desktop and 28,032
             on compact GPUs. Spiral contrast scales with planet mass relative to the
-            <a href="https://academic.oup.com/mnras/article/519/4/5800/6979806">local thermal mass</a>
-            <var>M</var><sub>★</sub>(<var>H</var>/<var>r</var>)³.</p>
+            local thermal mass <var>M</var><sub>★</sub>(<var>H</var>/<var>r</var>)³
+            <a href="#r60">[60]</a>.</p>
           <p>The half-resolution disk uses 40 samples per ray on desktop and 28
             on compact GPUs. Raycast worlds receive light from up to three stars.
             Bloom and tone mapping compress the brightness range for the screen.</p>
@@ -1834,15 +1566,10 @@
       </section>
 
       <section id="s11">
-        <h2><span class="num">11</span>Model limits and tests</h2>
+        <h2><span class="num">11</span>Model limits, Discovery disks, and studies</h2>
         <p>The ten presets share one solver. They vary the stars, disk, migration
           strength and random seed. <a href="#calibration">Discovery</a> samples
           single-star systems. In all cases, the planets grow during the run.</p>
-        <nav aria-label="Model tests">
-          <a href="#post-migration">After migration</a> · <a href="#fogg-nelson">Fogg–Nelson</a> ·
-          <a href="#migration-audit">Migration audit</a> · <a href="#benchmark">Benchmarks</a> ·
-          <a href="#occurrence">Giant counts</a> · <a href="#convergence">Timestep tests</a>
-        </nav>
 
         <!-- Diagram 6: Seven Single-Star Preset Outcome Map & Radius Valley -->
         <figure class="diagram">
@@ -1994,278 +1721,45 @@
           </table>
         </div>
 
-        <h3 id="migration-audit">Does stronger migration change the population?</h3>
-        <p>
-          The audit draws 1,002 single-star disks with the
-          <a href="#calibration">reference inputs</a> (seeds 150000000–150001001).
-          This comparison uses the <a href="#migration-trials">reference dynamics</a>,
-          including enlarged collision radii and a fixed clock ratio.
-          Each disk runs at three migration strengths with both radial and control
-          cavity damping. That gives 6,012 runs but only 1,002 distinct starting
-          systems. All measurements are at 5.55&nbsp;Myr, while some disks still
-          contain gas. This is an early comparison, not a census of mature systems.
-        </p>
-        <div class="table-wrap">
-          <table class="audit-table">
-            <thead><tr><th>Migration</th><th>Gas giant</th><th>Giant &lt;0.1 AU</th><th>HZ by axis</th><th>Full orbit in HZ</th></tr></thead>
-            <tbody>
-              <tr><td>0.5×</td><td>357</td><td>30</td><td>484</td><td>468</td></tr>
-              <tr><td>1×</td><td>330</td><td>178</td><td>421</td><td>388</td></tr>
-              <tr><td>2×</td><td>310</td><td>230</td><td>368</td><td>338</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p>
-          Each entry counts systems with at least one qualifying planet out of
-          1,002, using the radial prescription. Each system counts once per column,
-          even if it hosts several giants. The HZ columns use solid worlds only.
-          They ignore climate, and planet classifications can change during growth.
-        </p>
-        <p>
-          Going from 0.5× to 2× raises the fraction with a close giant by
-          20.0 ± 1.2 percentage points and lowers the fraction with a full HZ orbit
-          by 13.0 ± 1.4 points. These paired changes do not establish that a giant
-          removed a terrestrial planet. Migration affects smaller bodies too.
-          The ± values are one standard error from within-disk differences,
-          computed separately for the 668 FGK-like and 334 M-dwarf hosts and
-          combined with their fixed weights. They describe sampling variability
-          under these assumptions. They exclude uncertainty in formation physics,
-          the chosen starting distributions and observational selection.
-        </p>
-        <p>
-          The median HZ stock in pebbles and small bodies is 0.178, 0.267 and 0.279&nbsp;M⊕ at 0.5×, 1× and 2× respectively. The stronger
-          migration runs have fewer systems with a qualifying planet, yet
-          their median stock is higher. A snapshot cannot tell us how much
-          of that material will assemble into planets.
-        </p>
-        <p>
-          At 1×, 178 systems have a close giant with radial cavity damping
-          and 176 with the tangential control. Switching from tangential to radial damping gives four systems a close giant and removes it in two others. Similar totals can conceal changes in individual disks.
-        </p>
-        <details>
-          <summary>Host, metallicity and disk mass at 1× migration</summary>
-          <div class="table-wrap">
-            <table class="audit-table">
-              <thead><tr><th>Group</th><th>Disks</th><th>Gas giant</th><th>Giant &lt;0.1 AU</th><th>HZ by axis</th><th>Full orbit in HZ</th></tr></thead>
-              <tbody>
-                <tr><td>FGK-like</td><td>668</td><td>302</td><td>161</td><td>215</td><td>194</td></tr>
-                <tr><td>M dwarfs</td><td>334</td><td>28</td><td>17</td><td>206</td><td>194</td></tr>
-                <tr><td>Below solar metallicity</td><td>520</td><td>92</td><td>62</td><td>274</td><td>254</td></tr>
-                <tr><td>Solar metallicity or above</td><td>482</td><td>238</td><td>116</td><td>147</td><td>134</td></tr>
-                <tr><td>Disk multiplier &lt;1</td><td>610</td><td>100</td><td>44</td><td>298</td><td>279</td></tr>
-                <tr><td>Disk multiplier ≥1</td><td>392</td><td>230</td><td>134</td><td>123</td><td>109</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <p>
-            Each pair of rows splits the same 1,002 systems by one input. Group
-            differences also reflect the other disk properties in each draw.
-            The disk mass multiplier scales the model’s stellar-mass-dependent
-            starting disk. Hosts with no qualifying planets stay in the denominators.
-          </p>
-        </details>
-        <p>
-          <a href="/data/migration.csv" download>Download the population data (CSV)</a>.
-          Each row gives the seed, inputs, planet counts, HZ stock in Earth masses
-          and maximum sampled mass residual. Columns beginning with <code>control_</code>
-          give the matched tangential-control counts.
-          <a href="https://github.com/tre-systems/accreto/blob/main/studies/README.md#reproducing-the-migration-experiments">Reproduce the experiments</a>.
-        </p>
-        <h3 id="benchmark">What the benchmark measures</h3>
-        <p>
-          The <a href="/growth">formation experiments</a> compare embryo distributions,
-          pressure structure and Type I migration. Choose a model in the physics controls
-          to reproduce a trial. The standard model supplies the census baseline.
-        </p>
-        <p>
-          See the <a href="/census">planet census</a> for the browser model, including
-          Solar System comparisons, Earth-sized planets and links to replay individual systems.
-        </p>
-        <p>
-          The V2 native runs for survey calibration, occurrence and timestep tests use the
-          <a href="#migration-trials">reference dynamics</a> with tangential damping in the inner cavity.
-          Add <code>--control</code> after the argument separator to reproduce them.
-          The <a href="#migration-audit">paired migration audit</a> tests the
-          simulator’s radial prescription on the same disks as its control.
-        </p>
-        <p>
-          <code>cargo run --release --example population_benchmark</code> runs six seeds for
-          each of seven single-star presets to 40&nbsp;Myr. A separate sample of 40 FGK-like stars
-          (0.70–1.35&nbsp;M☉) and 20 M dwarfs (0.20–0.55&nbsp;M☉) runs to 45&nbsp;Myr.
-          The sample varies disk mass, metallicity, lifetime and viscosity using random
-          seed 42202609. The benchmark and simulator use the same planet definition.
-          A planet must come from the disk, weigh at least 0.12&nbsp;M⊕
-          and have a usable orbit around the host. The charts also show growing bodies
-          below this mass. The model excludes injected visitors, unbound trajectories,
-          near-parabolic orbits (<var>e</var> ≥ 0.995) and axes clipped at 0.008 or 500&nbsp;AU.
-          It applies no telescope detection filter.
-        </p>
-        <div class="table-wrap">
-          <table class="audit-table">
-            <thead><tr><th>Question</th><th>Result for these seeds</th></tr></thead>
-            <tbody>
-              <tr>
-                <td>Which systems host a gas giant?</td>
-                <td>26 of 40 FGK systems and 1 of 20 M-dwarf systems have at least one planet
-                  with mass ≥30&nbsp;M⊕ and gas fraction ≥30%. The 95%
-                  <a href="https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm">Wilson intervals</a>
-                  for these host fractions are 49.5–77.9% and 0.9–23.6%.
-                  Across increasing metallicity
-                  bins (boundaries at 0.71 and 1.41 times solar), the FGK counts are 0/7,
-                  13/18 and 13/15. In this sample, 17 of 40 FGK systems host a gas giant
-                  inside 0.12&nbsp;AU. These close-in giants fall outside both distance
-                  bands in the survey comparison below.</td>
-              </tr>
-              <tr>
-                <td>Does the disk torque reverse?</td>
-                <td>3 of 6 Grand Tack runs meet the proxy. For one body of at least 30&nbsp;M⊕,
-                  the signed disk kicks must suggest at least 0.5&nbsp;AU inward, then at least
-                  0.5&nbsp;AU outward while more than 5% of the gas remains. This circular-orbit
-                  estimate excludes later scattering and cannot establish resonant migration.</td>
-              </tr>
-              <tr>
-                <td>Is there a radius gap?</td>
-                <td>Among 62 planets with periods below 100 days and radii from 0.5 to 6&nbsp;R⊕,
-                  the 1.3–1.6, 1.6–2.0 and 2.0–2.5&nbsp;R⊕ bins contain 1, 1 and 2 planets.
-                  These sparse counts do not establish the observed gap <a href="#r45">[45]</a>.</td>
-              </tr>
-              <tr>
-                <td>Does playback change the result?</td>
-                <td>At 25&nbsp;Myr, Solar System Analog seed 20260101 yields the same 6 planet records and 41 impacts at 0.30×, 1× and 4× in the native benchmark.
-                  This tests repeatability within one build. GPU dust and visual effects
-                  can vary between frames.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <h3 id="occurrence">How often do giant planets form?</h3>
-        <p>
-          A star with three giants contributes three planets to the count. To compare with radial
-          velocity measurements we average over random viewing directions and count planets
-          with projected mass <var>M</var> sin <var>i</var> between 30 and 6,000&nbsp;M⊕.
-          The table shows planets per 100 stars. Add <code>-- --sensitivity --control</code> to the
-          population command to repeat the same 60 systems at half their initial disk mass,
-          with a floor of 0.30 minimum-mass solar nebulae.
-        </p>
-        <div class="table-wrap">
-          <table class="audit-table">
-            <thead><tr><th>Planets per 100 stars</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
-            <tbody>
-              <tr><td>Model at 45 Myr</td><td>36.7 ± 8.8</td><td>20.3 ± 8.2</td></tr>
-              <tr><td>Same seeds, lighter disks</td><td>10.6 ± 5.0</td><td>1.7 ± 1.5</td></tr>
-              <tr><td>California Legacy Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p>
-          Halving the disk mass lowers the projected counts by 26.2 ± 7.7 and
-          18.6 ± 7.1 planets per 100 stars for these seeds. Each difference compares
-          the same star and seed. The simulation uncertainties give one standard error.
-          Each star contributes its total projected count, including zero. We estimate the
-          <a href="https://online.stat.psu.edu/stat506/Lesson06">variance within each host group</a>
-          and combine the estimates using the fixed shares of FGK stars and M dwarfs.
-          A group with no detections contributes zero sample variance, so uncertainty
-          can be understated for rare events. The survey reports its own intervals.
-          The samples differ in stellar properties, age and selection,
-          and the simulation lacks the survey’s observing and recovery process. The comparison
-          shows why the disk mass distribution matters. It cannot determine a unique calibration.
-        </p>
         <h3 id="calibration">How Discovery draws a disk</h3>
         <p>
           <a href="/?scenario=discovery&amp;seed=60000000&amp;physics=2">Open a Discovery seed ↗</a> or
-          choose <strong>Draw a new disk</strong> in the simulator. About two thirds of draws
-          use FGK-like hosts and one third use M dwarfs. The stellar, metallicity, lifetime
-          and viscosity distributions follow the benchmark above. The reference draw
-          multiplies disk mass by 0.85 with a floor of 0.30. M dwarfs use that draw and
-          1× migration. FGK-like stars use the same draw times 0.45/0.85, again with
-          a floor of 0.30, and 0.5× migration. These are <a href="/census#trials">experimental
-          choices</a> for the two host groups. Named presets keep their own settings.
+          choose <strong>Draw a new disk</strong> in the simulator. Two thirds of draws use
+          FGK-like hosts (0.70–1.35&nbsp;M☉) and one third use M dwarfs (0.20–0.55&nbsp;M☉),
+          with log-normal disk mass, metallicity, lifetime, and log-uniform viscosity
+          (details in <a href="/census#data">Census methods</a>). The reference draw multiplies
+          disk mass by 0.85 with a floor of 0.30&nbsp;MMSN. M dwarfs use that draw and 1×
+          migration; FGK stars use the same draw scaled by 0.45/0.85 (still floored at 0.30)
+          and 0.5× migration, an <a href="/census#trials">experimental choice</a> that reduces
+          excess close-in giants at the cost of fewer wide giants. Named presets keep their
+          own fixed inputs. See <a href="/benchmarks#calibration">disk-mass calibration</a>
+          for the native <code>--calibrate</code> and <code>--host-mix</code> sensitivity trials.
         </p>
+
+        <h3 id="benchmark">Where the model is tested</h3>
         <p>
-          The 0.85 multiplier and the assumed envelope opacity are model inputs. The <code>--calibrate</code> experiment
-          compares five candidate multipliers on 120 common seeds beginning at 30000000.
-          It adds the squared fractional differences from the two survey rates, then checks
-          the lowest-scoring candidate on 180 different seeds beginning at 60000000.
-          Each band has equal fractional weight. This simple score does not account for
-          survey uncertainty. Running the experiment leaves the simulator settings unchanged.
-        </p>
-        <p>
-          The <code>--host-mix</code> experiment compares the fixed multiplier with 1.0
-          on that second group of seeds. On the 120 calibration stars, 1.00 has the lowest score
-          (0.1461 versus 0.2476 for 0.85). On the 180 new stars, 1.00 yields
-          28.6 and 15.6 projected planets per 100 stars in the two bands.
-          The 0.85 draw gives 22.5 and 10.1, closer to both survey estimates.
-          The preferred multiplier depends on the sample. In the
-          <a href="https://vizier.cds.unistra.fr/viz-bin/VizieR-3?-source=J/ApJS/255/8/table2">California Legacy Survey stellar catalogue</a>,
-          121 of 719 stars have catalogued masses below 0.60&nbsp;M☉. Using that share
-          matches a single mass split. The models still cover a narrower range in stellar mass.
-        </p>
-        <h3 id="audit">How does the reference population compare on fresh seeds?</h3>
-        <p>
-          With the disk multiplier fixed at 0.85, 180 independent reference systems
-          (seeds 120000000–120000179) yield 1,081 planets at 45&nbsp;Myr.
-          For the comparison below, only planets in the survey’s projected mass range
-          count. Every host contributes, including stars with no giants.
+          Accreto’s published evaluations separate <strong>browser V2 studies</strong>
+          (the exact WebAssembly solver mostly at 5.55–22.2&nbsp;Myr) from
+          <strong>native <code>--control</code> benchmarks</strong> (controlled Rust runs
+          using reference dynamics out to 40–45&nbsp;Myr). That difference in dynamics and
+          age is why projected California Legacy Survey <a href="#r61">[61]</a> rates differ
+          between the browser studies and the native audit.
         </p>
         <div class="table-wrap">
           <table class="audit-table">
-            <thead><tr><th>Planets per 100 stars</th><th>2–8 AU</th><th>8–32 AU</th></tr></thead>
+            <thead><tr><th>Study</th><th>Solver &amp; age</th><th>What it tests</th></tr></thead>
             <tbody>
-              <tr><td>Reference · 120 FGK, 60 M</td><td>27.1 ± 4.5</td><td>3.8 ± 1.9</td></tr>
-              <tr><td>Same stars, survey host weights</td><td>32.8 ± 5.5</td><td>4.7 ± 2.4</td></tr>
-              <tr><td>Survey <a href="#r46">[46]</a></td><td>14.1 (+2.0, −1.8)</td><td>8.9 (+3.0, −2.4)</td></tr>
+              <tr><td><a href="/census">Planet census</a></td><td>Browser V2 · 5.55–22.2&nbsp;Myr</td><td>504 Discovery draws and 120 Solar presets vs. Solar System, NASA Archive &amp; surveys.</td></tr>
+              <tr><td><a href="/growth">Formation</a></td><td>Browser V2 · 5.55–55.5&nbsp;Myr</td><td>Inner embryo rings, linear Type&nbsp;I migration, stationary pressure rings, and late spacing.</td></tr>
+              <tr><td><a href="/frontiers">Population &amp; surveys</a></td><td>Browser V2 · 1.85–22.2&nbsp;Myr</td><td>Transit/RV selection effects, evolving rings, corotation traps, and Interiors + escape.</td></tr>
+              <tr><td><a href="/balance">Migration &amp; dust</a></td><td>Browser V2 + REBOUND</td><td>Ring strength, giant inertia, fine post-gas steps, and 100,000-year giant tracking.</td></tr>
+              <tr><td><a href="/stability">Orbital stability</a></td><td>REBOUND · up to 1&nbsp;Myr</td><td>Independent MERCURIUS &amp; IAS15 integrations from frozen gas-cutoff states.</td></tr>
+              <tr><td><a href="https://github.com/tre-systems/accreto/blob/main/studies/solar-analog.md" target="_blank" rel="noopener noreferrer">Kanagawa + rings note</a></td><td>Browser V2 · 5.55–16.65&nbsp;Myr</td><td>Paired 12-seed Solar Analog benchmark of linear-Σ inertia &amp; gap-floor Type&nbsp;II braking.</td></tr>
+              <tr><td><a href="/benchmarks">Native benchmarks</a></td><td>Native Rust · 5.55–100&nbsp;Myr</td><td>Physical vs. enlarged radii, cavity parking, Fogg–Nelson passage, 1,002-disk audit, and timestep convergence.</td></tr>
             </tbody>
           </table>
         </div>
-        <p>
-          The sample has too many giants at 2–8&nbsp;AU and too few at 8–32&nbsp;AU
-          compared with the survey’s central estimates. Giving more weight to FGK
-          stars widens the inner discrepancy. In the outer band none of the 60 M-dwarf
-          systems contributes a giant, so the uncertainty there is particularly hard
-          to estimate. These experiments illustrate formation mechanisms. They cannot
-          predict how often a real star hosts a giant.
-        </p>
-        <p>
-          Run <code>cargo run --release --example population_benchmark -- --audit --control</code>
-          to check this sample and three seeds for each of the ten presets. Add
-          <code>--per-star</code> to export the <a href="/data/population-audit.csv" download>per-star results (CSV)</a>. Presets stay
-          outside the population statistics. The checks sample the disk, orbits, body
-          properties, water inventory and moon periods. They also compare the final chart
-          with the planet census. Across all 210 runs the mass budget monitor
-          records a maximum discrepancy of about 2.0 × 10<sup>−10</sup>&nbsp;M⊕.
-          This checks how accurately the model tracks mass transfers. It cannot
-          establish long-term orbital stability.
-        </p>
-        <h3 id="convergence">What changes with smaller timesteps?</h3>
-        <p>
-          Try <code>cargo run --release --example convergence -- --compact --control</code>.
-          This test follows 24 compact systems to 9.25&nbsp;Myr and repeats each seed
-          with both the disk and orbital steps reduced to a quarter. Short orbits make
-          these systems a demanding test of encounter timing.
-        </p>
-        <div class="table-wrap">
-          <table class="audit-table">
-            <thead><tr><th>Mean per system</th><th>Default</th><th>Quarter steps</th><th>Paired change</th></tr></thead>
-            <tbody>
-              <tr><td>Surviving mass (M⊕)</td><td>25.27</td><td>24.33</td><td>−0.94 ± 0.94</td></tr>
-              <tr><td>Planets</td><td>4.21</td><td>4.62</td><td>+0.42 ± 0.34</td></tr>
-              <tr><td>Impacts</td><td>26.71</td><td>25.12</td><td>−1.58 ± 1.32</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p>
-          Each change is the finer result minus the default for the same seed, averaged
-          before rounding. The ± value is one standard error across the 24 differences.
-          Increases and decreases can cancel. Ignoring the sign, the average differences
-          are 3.57&nbsp;M⊕, 1.25 planets and 5.25 impacts. A particular system can have a
-          different history even when the averages look similar.
-        </p>
-        <p>
-          The <code>--ensemble</code> option tests six other seeds each for Solar System
-          Analog, Compact Super-Earths and Grand Tack. It also halves just the disk
-          interval or just the orbital target. The integrator rounds the number of
-          orbital steps in each interval up to a whole number.
-        </p>
+
         <div class="note honesty">
           <span class="tag">Mass and motion</span>
           <p>
@@ -2292,64 +1786,82 @@
         <h2><span class="num">12</span>References</h2>
         <ol class="refs">
           <li id="r1"><cite>Dehnen, W. &amp; Read, J. I.</cite> (2011). <a href="https://doi.org/10.1140/epjp/i2011-11055-3" target="_blank" rel="noopener noreferrer">“N-body simulations of gravitational dynamics.”</a> <em>Eur. Phys. J. Plus</em> 126, 55.</li>
-          <li id="r2"><cite>Chiang, E. I. &amp; Goldreich, P.</cite> (1997). <a href="https://doi.org/10.1086/304869" target="_blank" rel="noopener noreferrer">“Spectral Energy Distributions of T Tauri Stars with Passive Circumstellar Disks.”</a> <em>ApJ</em> 490, 368–376.</li>
-          <li id="r3"><cite>Bitsch, B., Johansen, A., Lambrechts, M. &amp; Morbidelli, A.</cite> (2015). <a href="https://doi.org/10.1051/0004-6361/201424964" target="_blank" rel="noopener noreferrer">“The structure of protoplanetary discs around evolving young stars.”</a> <em>A&amp;A</em> 575, A28.</li>
-          <li id="r4"><cite>Alcalá, J. M. et al.</cite> (2017). <a href="https://doi.org/10.1051/0004-6361/201629929" target="_blank" rel="noopener noreferrer">“X-shooter spectroscopy of young stellar objects in Lupus: Accretion properties of class II and transitional objects.”</a> <em>A&amp;A</em> 600, A20.</li>
-          <li id="r5"><cite>Lodders, K.</cite> (2003). <a href="https://doi.org/10.1086/375492" target="_blank" rel="noopener noreferrer">“Solar System Abundances and Condensation Temperatures of the Elements.”</a> <em>ApJ</em> 591, 1220–1247.</li>
-          <li id="r6"><cite>Öberg, K. I., Murray-Clay, R. &amp; Bergin, E. A.</cite> (2011). <a href="https://doi.org/10.1088/2041-8205/743/1/L16" target="_blank" rel="noopener noreferrer">“The Effects of Snowlines on C/O in Planetary Atmospheres.”</a> <em>ApJL</em> 743, L16.</li>
-          <li id="r7"><cite>Kopparapu, R. K. et al.</cite> (2014). <a href="https://doi.org/10.1088/2041-8205/787/2/L29" target="_blank" rel="noopener noreferrer">“Habitable Zones Around Main-Sequence Stars: Dependence on Planetary Mass.”</a> <em>ApJL</em> 787, L29.</li>
-          <li id="r8"><cite>Izidoro, A., Dasgupta, R., Raymond, S. N. et al.</cite> (2022). <a href="https://doi.org/10.1038/s41550-021-01557-z" target="_blank" rel="noopener noreferrer">“Planetesimal rings as the cause of the Solar System's planetary architecture.”</a> <em>Nat. Astron.</em> 6, 357–366.</li>
-          <li id="r9"><cite>Drążkowska, J. &amp; Alibert, Y.</cite> (2017). <a href="https://doi.org/10.1051/0004-6361/201731491" target="_blank" rel="noopener noreferrer">“Planetesimal formation starts at the snow line.”</a> <em>A&amp;A</em> 608, A92.</li>
-          <li id="r10"><cite>Ormel, C. W. &amp; Klahr, H. H.</cite> (2010). <a href="https://doi.org/10.1051/0004-6361/201014903" target="_blank" rel="noopener noreferrer">“The effect of gas drag on the growth of protoplanets.”</a> <em>A&amp;A</em> 520, A43.</li>
-          <li id="r11"><cite>Lambrechts, M. &amp; Johansen, A.</cite> (2012). <a href="https://doi.org/10.1051/0004-6361/201219127" target="_blank" rel="noopener noreferrer">“Rapid growth of gas-giant cores by pebble accretion.”</a> <em>A&amp;A</em> 544, A32.</li>
-          <li id="r12"><cite>Lambrechts, M. &amp; Johansen, A.</cite> (2014). <a href="https://doi.org/10.1051/0004-6361/201424343" target="_blank" rel="noopener noreferrer">“Forming the cores of giant planets from the radial pebble flux in protoplanetary discs.”</a> <em>A&amp;A</em> 572, A107.</li>
-          <li id="r13"><cite>Lissauer, J. J.</cite> (1987). <a href="https://doi.org/10.1016/0019-1035(87)90104-7" target="_blank" rel="noopener noreferrer">“Timescales for planetary accretion and the structure of the protoplanetary disk.”</a> <em>Icarus</em> 69, 249–265.</li>
-          <li id="r14"><cite>Kokubo, E. &amp; Ida, S.</cite> (1998). <a href="https://doi.org/10.1006/icar.1997.5840" target="_blank" rel="noopener noreferrer">“Oligarchic Growth of Protoplanets.”</a> <em>Icarus</em> 131, 171–178.</li>
-          <li id="r15"><cite>Weidenschilling, S. J.</cite> (1977). <a href="https://doi.org/10.1093/mnras/180.2.57" target="_blank" rel="noopener noreferrer">“Aerodynamics of solid bodies in the solar nebula.”</a> <em>MNRAS</em> 180, 57–70.</li>
-          <li id="r16"><cite>Birnstiel, T., Klahr, H. &amp; Ercolano, B.</cite> (2012). <a href="https://doi.org/10.1051/0004-6361/201118136" target="_blank" rel="noopener noreferrer">“A simple model for the evolution of the dust population in protoplanetary disks.”</a> <em>A&amp;A</em> 539, A148.</li>
-          <li id="r17"><cite>Bitsch, B. et al.</cite> (2018). <a href="https://doi.org/10.1051/0004-6361/201731931" target="_blank" rel="noopener noreferrer">“Pebble-isolation mass: Scaling law and implications for the formation of super-Earths and gas giants.”</a> <em>A&amp;A</em> 612, A30.</li>
-          <li id="r18"><cite>Kruijer, T. S. et al.</cite> (2017). <a href="https://doi.org/10.1073/pnas.1704461114" target="_blank" rel="noopener noreferrer">“Age of Jupiter inferred from the distinct genetics and formation times of meteorites.”</a> <em>PNAS</em> 114, 6712–6716.</li>
-          <li id="r19"><cite>Lee, E. J. &amp; Chiang, E.</cite> (2015). <a href="https://doi.org/10.1088/0004-637X/811/1/41" target="_blank" rel="noopener noreferrer">“To Cool Is to Accrete: Analytic Scalings for Nebular Accretion of Planetary Atmospheres.”</a> <em>ApJ</em> 811, 41.</li>
-          <li id="r20"><cite>Ikoma, M., Nakazawa, K. &amp; Emori, H.</cite> (2000). <a href="https://doi.org/10.1086/309050" target="_blank" rel="noopener noreferrer">“Formation of Giant Planets: Dependences on Core Accretion Rate and Grain Opacity.”</a> <em>ApJ</em> 537, 1013–1025.</li>
-          <li id="r21"><cite>Tanigawa, T. &amp; Tanaka, H.</cite> (2016). <a href="https://doi.org/10.3847/0004-637X/823/1/48" target="_blank" rel="noopener noreferrer">“Final Masses of Giant Planets. II. Jupiter Formation in a Gas-Depleted Disk.”</a> <em>ApJ</em> 823, 48.</li>
-          <li id="r22"><cite>Lubow, S. H. &amp; D'Angelo, G.</cite> (2006). <a href="https://doi.org/10.1086/500356" target="_blank" rel="noopener noreferrer">“Gas Flow across Gaps in Protoplanetary Disks.”</a> <em>ApJ</em> 641, 526–533.</li>
-          <li id="r23"><cite>Kanagawa, K. D., Muto, T., Tanaka, H. et al.</cite> (2015). <a href="https://doi.org/10.1088/2041-8205/806/1/L15" target="_blank" rel="noopener noreferrer">“Mass Estimates of a Giant Planet in a Protoplanetary Disk from the Gap Structures.”</a> <em>ApJL</em> 806, L15.</li>
-          <li id="r24"><cite>Paardekooper, S.-J., Baruteau, C. &amp; Kley, W.</cite> (2011). <a href="https://doi.org/10.1111/j.1365-2966.2010.17442.x" target="_blank" rel="noopener noreferrer">“A torque formula for non-isothermal Type I planetary migration – II. Effects of diffusion.”</a> <em>MNRAS</em> 410, 293–303.</li>
-          <li id="r25"><cite>Kanagawa, K. D., Tanaka, H. &amp; Szuszkiewicz, E.</cite> (2018). <a href="https://doi.org/10.3847/1538-4357/aac8d9" target="_blank" rel="noopener noreferrer">“Radial Migration of Gap-opening Planets in Protoplanetary Disks. I. The Case of a Single Planet.”</a> <em>ApJ</em> 861, 140.</li>
-          <li id="r26"><cite>Tanaka, H. &amp; Ward, W. R.</cite> (2004). <a href="https://doi.org/10.1086/380992" target="_blank" rel="noopener noreferrer">“Three-dimensional Interaction between a Planet and an Isothermal Gaseous Disk. II. Eccentricity Waves and Bending Waves.”</a> <em>ApJ</em> 602, 388–395.</li>
-          <li id="r27"><cite>Gillon, M. et al.</cite> (2017). <a href="https://doi.org/10.1038/nature21360" target="_blank" rel="noopener noreferrer">“Seven temperate terrestrial planets around the nearby ultracool dwarf star TRAPPIST-1.”</a> <em>Nature</em> 542, 456–460.</li>
-          <li id="r28"><cite>Masset, F. S., Morbidelli, A., Crida, A. &amp; Ferreira, J.</cite> (2006). <a href="https://doi.org/10.1086/500967" target="_blank" rel="noopener noreferrer">“Disk Surface Density Transitions as Protoplanet Traps.”</a> <em>ApJ</em> 642, 478–487.</li>
-          <li id="r29"><cite>Masset, F. &amp; Snellgrove, M.</cite> (2001). <a href="https://doi.org/10.1046/j.1365-8711.2001.04159.x" target="_blank" rel="noopener noreferrer">“Reversing type II migration: resonance trapping of a lighter giant protoplanet.”</a> <em>MNRAS</em> 320, L55–L59.</li>
-          <li id="r30"><cite>Pierens, A. &amp; Raymond, S. N.</cite> (2011). <a href="https://doi.org/10.1051/0004-6361/201117451" target="_blank" rel="noopener noreferrer">“Two phase, inward-then-outward migration of Jupiter and Saturn in the gaseous solar nebula.”</a> <em>A&amp;A</em> 533, A131.</li>
-          <li id="r31"><cite>Walsh, K. J., Morbidelli, A., Raymond, S. N., O'Brien, D. P. &amp; Mandell, A. M.</cite> (2011). <a href="https://doi.org/10.1038/nature10201" target="_blank" rel="noopener noreferrer">“A low mass for Mars from Jupiter's early gas-driven migration.”</a> <em>Nature</em> 475, 206–209.</li>
-          <li id="r32"><cite>Lynden-Bell, D. &amp; Pringle, J. E.</cite> (1974). <a href="https://doi.org/10.1093/mnras/168.3.603" target="_blank" rel="noopener noreferrer">“The Evolution of Viscous Discs and the Origin of the Nebular Variables.”</a> <em>MNRAS</em> 168, 603–637.</li>
-          <li id="r33"><cite>Owen, J. E., Clarke, C. J. &amp; Ercolano, B.</cite> (2012). <a href="https://doi.org/10.1111/j.1365-2966.2011.20337.x" target="_blank" rel="noopener noreferrer">“On the theory of disc photoevaporation.”</a> <em>MNRAS</em> 422, 1880–1901.</li>
-          <li id="r34"><cite>Clarke, C. J. &amp; Pringle, J. E.</cite> (1993). <a href="https://doi.org/10.1093/mnras/261.1.190" target="_blank" rel="noopener noreferrer">“Accretion disc response to a stellar fly-by.”</a> <em>MNRAS</em> 261, 190–202.</li>
-          <li id="r35"><cite>Chambers, J. E., Wetherill, G. W. &amp; Boss, A. P.</cite> (1996). <a href="https://doi.org/10.1006/icar.1996.0019" target="_blank" rel="noopener noreferrer">“The Stability of Multi-Planet Systems.”</a> <em>Icarus</em> 119, 261–268.</li>
-          <li id="r36"><cite>Leinhardt, Z. M. &amp; Stewart, S. T.</cite> (2012). <a href="https://doi.org/10.1088/0004-637X/745/1/79" target="_blank" rel="noopener noreferrer">“Collisions between Gravity-dominated Bodies. I. Outcome Regimes and Scaling Laws.”</a> <em>ApJ</em> 745, 79.</li>
-          <li id="r37"><cite>Lock, S. J. et al.</cite> (2018). <a href="https://doi.org/10.1002/2017JE005333" target="_blank" rel="noopener noreferrer">“The Origin of the Moon Within a Terrestrial Synestia.”</a> <em>JGR Planets</em> 123, 910–951.</li>
-          <li id="r38"><cite>Inamdar, N. K. &amp; Schlichting, H. E.</cite> (2015). <a href="https://doi.org/10.1093/mnras/stv030" target="_blank" rel="noopener noreferrer">“The formation of super-Earths and mini-Neptunes with giant impacts.”</a> <em>MNRAS</em> 448, 1751–1760.</li>
-          <li id="r39"><cite>Canup, R. M. &amp; Ward, W. R.</cite> (2006). <a href="https://doi.org/10.1038/nature04860" target="_blank" rel="noopener noreferrer">“A common mass scaling for satellite systems of gaseous planets.”</a> <em>Nature</em> 441, 834–839.</li>
-          <li id="r40"><cite>Domingos, R. C., Winter, O. C. &amp; Yokoyama, T.</cite> (2006). <a href="https://doi.org/10.1111/j.1365-2966.2006.11104.x" target="_blank" rel="noopener noreferrer">“Stable satellites around extrasolar giant planets.”</a> <em>MNRAS</em> 373, 1227–1234.</li>
-          <li id="r41"><cite>Zeng, L., Sasselov, D. D. &amp; Jacobsen, S. B.</cite> (2016). <a href="https://doi.org/10.3847/0004-637X/819/2/127" target="_blank" rel="noopener noreferrer">“Mass–Radius Relation for Rocky Planets Based on PREM.”</a> <em>ApJ</em> 819, 127.</li>
-          <li id="r42"><cite>Lopez, E. D. &amp; Fortney, J. J.</cite> (2014). <a href="https://doi.org/10.1088/0004-637X/792/1/1" target="_blank" rel="noopener noreferrer">“Understanding the Mass-Radius Relation for Sub-Neptunes: Radius as a Proxy for Composition.”</a> <em>ApJ</em> 792, 1.</li>
-          <li id="r43"><cite>Fortney, J. J., Marley, M. S. &amp; Barnes, J. W.</cite> (2007). <a href="https://doi.org/10.1086/512120" target="_blank" rel="noopener noreferrer">“Planetary Radii across Five Orders of Magnitude in Mass and Stellar Insolation: Application to Transits.”</a> <em>ApJ</em> 659, 1661–1672.</li>
-          <li id="r44"><cite>Owen, J. E. &amp; Wu, Y.</cite> (2017). <a href="https://doi.org/10.3847/1538-4357/aa890a" target="_blank" rel="noopener noreferrer">“The Evaporation Valley in the Kepler Planets.”</a> <em>ApJ</em> 847, 29.</li>
-          <li id="r45"><cite>Fulton, B. J. et al.</cite> (2017). <a href="https://doi.org/10.3847/1538-3881/aa80eb" target="_blank" rel="noopener noreferrer">“The California-Kepler Survey. III. A Gap in the Radius Distribution of Small Planets.”</a> <em>AJ</em> 154, 109.</li>
-          <li id="r46"><cite>Fulton, B. J. et al.</cite> (2021). <a href="https://doi.org/10.3847/1538-4365/abfcc1" target="_blank" rel="noopener noreferrer">“California Legacy Survey. II. Occurrence of Giant Planets beyond the Ice Line.”</a> <em>ApJS</em> 255, 14.</li>
-          <li id="r47"><cite>Mardling, R. A. &amp; Aarseth, S. J.</cite> (2001). <a href="https://doi.org/10.1046/j.1365-8711.2001.03974.x" target="_blank" rel="noopener noreferrer">“Tidal interactions in star cluster simulations.”</a> <em>MNRAS</em> 321, 398–420.</li>
-          <li id="r48"><cite>Holman, M. J. &amp; Wiegert, P. A.</cite> (1999). <a href="https://doi.org/10.1086/300695" target="_blank" rel="noopener noreferrer">“Long-Term Stability of Planets in Binary Systems.”</a> <em>AJ</em> 117, 621–628.</li>
-          <li id="r49"><cite>Artymowicz, P. &amp; Lubow, S. H.</cite> (1994). <a href="https://doi.org/10.1086/173679" target="_blank" rel="noopener noreferrer">“Dynamics of binary-disk interaction. 1: Resonances and disk gap sizes.”</a> <em>ApJ</em> 421, 651–667.</li>
-          <li id="r50"><cite>Pichardo, B., Sparke, L. S. &amp; Aguilar, L. A.</cite> (2005). <a href="https://doi.org/10.1111/j.1365-2966.2005.08905.x" target="_blank" rel="noopener noreferrer">“Circumstellar and circumbinary discs in eccentric stellar binaries.”</a> <em>MNRAS</em> 359, 521–530.</li>
-          <li id="r51"><cite>Pierens, A. &amp; Nelson, R. P.</cite> (2013). <a href="https://doi.org/10.1051/0004-6361/201321777" target="_blank" rel="noopener noreferrer">“Migration and gas accretion scenarios for the Kepler 16, 34, and 35 circumbinary planets.”</a> <em>A&amp;A</em> 556, A134.</li>
-          <li id="r52"><cite>Haghighipour, N. &amp; Kaltenegger, L.</cite> (2013). <a href="https://doi.org/10.1088/0004-637X/777/2/166" target="_blank" rel="noopener noreferrer">“Calculating the Habitable Zone of Binary Star Systems. II. P-Type Binaries.”</a> <em>ApJ</em> 777, 166.</li>
+          <li id="r2"><cite>Rantala, A., Naab, T. &amp; Springel, V.</cite> (2021). <a href="https://arxiv.org/abs/2011.14984" target="_blank" rel="noopener noreferrer">“FROST: a momentum-conserving CUDA implementation of a hierarchical fourth-order forward symplectic integrator.”</a> <em>MNRAS</em> (arXiv:2011.14984).</li>
+          <li id="r3"><cite>Rein, H., Brown, G. &amp; Tamayo, D.</cite> (2019). <a href="https://arxiv.org/abs/1908.03468" target="_blank" rel="noopener noreferrer">“On the accuracy of symplectic integrators for secularly evolving planetary systems.”</a> <em>MNRAS</em> (arXiv:1908.03468).</li>
+          <li id="r4"><cite>Chiang, E. I. &amp; Goldreich, P.</cite> (1997). <a href="https://doi.org/10.1086/304869" target="_blank" rel="noopener noreferrer">“Spectral Energy Distributions of T Tauri Stars with Passive Circumstellar Disks.”</a> <em>ApJ</em> 490, 368–376.</li>
+          <li id="r5"><cite>Bitsch, B., Johansen, A., Lambrechts, M. &amp; Morbidelli, A.</cite> (2015). <a href="https://doi.org/10.1051/0004-6361/201424964" target="_blank" rel="noopener noreferrer">“The structure of protoplanetary discs around evolving young stars.”</a> <em>A&amp;A</em> 575, A28.</li>
+          <li id="r6"><cite>Alcalá, J. M. et al.</cite> (2017). <a href="https://doi.org/10.1051/0004-6361/201629929" target="_blank" rel="noopener noreferrer">“X-shooter spectroscopy of young stellar objects in Lupus: Accretion properties of class II and transitional objects.”</a> <em>A&amp;A</em> 600, A20.</li>
+          <li id="r7"><cite>Lodders, K.</cite> (2003). <a href="https://doi.org/10.1086/375492" target="_blank" rel="noopener noreferrer">“Solar System Abundances and Condensation Temperatures of the Elements.”</a> <em>ApJ</em> 591, 1220–1247.</li>
+          <li id="r8"><cite>Öberg, K. I., Murray-Clay, R. &amp; Bergin, E. A.</cite> (2011). <a href="https://doi.org/10.1088/2041-8205/743/1/L16" target="_blank" rel="noopener noreferrer">“The Effects of Snowlines on C/O in Planetary Atmospheres.”</a> <em>ApJL</em> 743, L16.</li>
+          <li id="r9"><cite>Kopparapu, R. K. et al.</cite> (2014). <a href="https://doi.org/10.1088/2041-8205/787/2/L29" target="_blank" rel="noopener noreferrer">“Habitable Zones Around Main-Sequence Stars: Dependence on Planetary Mass.”</a> <em>ApJL</em> 787, L29.</li>
+          <li id="r10"><cite>Ramirez, R. M. &amp; Kaltenegger, L.</cite> (2014). <a href="https://arxiv.org/abs/1412.1764" target="_blank" rel="noopener noreferrer">“The Habitable Zones of Pre-Main-Sequence Stars.”</a> <em>ApJL</em> (arXiv:1412.1764).</li>
+          <li id="r11"><cite>Izidoro, A., Dasgupta, R., Raymond, S. N. et al.</cite> (2022). <a href="https://doi.org/10.1038/s41550-021-01557-z" target="_blank" rel="noopener noreferrer">“Planetesimal rings as the cause of the Solar System's planetary architecture.”</a> <em>Nat. Astron.</em> 6, 357–366.</li>
+          <li id="r12"><cite>Drążkowska, J. &amp; Alibert, Y.</cite> (2017). <a href="https://doi.org/10.1051/0004-6361/201731491" target="_blank" rel="noopener noreferrer">“Planetesimal formation starts at the snow line.”</a> <em>A&amp;A</em> 608, A92.</li>
+          <li id="r13"><cite>Ormel, C. W. &amp; Klahr, H. H.</cite> (2010). <a href="https://doi.org/10.1051/0004-6361/201014903" target="_blank" rel="noopener noreferrer">“The effect of gas drag on the growth of protoplanets.”</a> <em>A&amp;A</em> 520, A43.</li>
+          <li id="r14"><cite>Lambrechts, M. &amp; Johansen, A.</cite> (2012). <a href="https://doi.org/10.1051/0004-6361/201219127" target="_blank" rel="noopener noreferrer">“Rapid growth of gas-giant cores by pebble accretion.”</a> <em>A&amp;A</em> 544, A32.</li>
+          <li id="r15"><cite>Lambrechts, M. &amp; Johansen, A.</cite> (2014). <a href="https://doi.org/10.1051/0004-6361/201424343" target="_blank" rel="noopener noreferrer">“Forming the cores of giant planets from the radial pebble flux in protoplanetary discs.”</a> <em>A&amp;A</em> 572, A107.</li>
+          <li id="r16"><cite>Lissauer, J. J.</cite> (1987). <a href="https://doi.org/10.1016/0019-1035(87)90104-7" target="_blank" rel="noopener noreferrer">“Timescales for planetary accretion and the structure of the protoplanetary disk.”</a> <em>Icarus</em> 69, 249–265.</li>
+          <li id="r17"><cite>Kokubo, E. &amp; Ida, S.</cite> (1998). <a href="https://doi.org/10.1006/icar.1997.5840" target="_blank" rel="noopener noreferrer">“Oligarchic Growth of Protoplanets.”</a> <em>Icarus</em> 131, 171–178.</li>
+          <li id="r18"><cite>Weidenschilling, S. J.</cite> (1977). <a href="https://doi.org/10.1093/mnras/180.2.57" target="_blank" rel="noopener noreferrer">“Aerodynamics of solid bodies in the solar nebula.”</a> <em>MNRAS</em> 180, 57–70.</li>
+          <li id="r19"><cite>Birnstiel, T., Klahr, H. &amp; Ercolano, B.</cite> (2012). <a href="https://doi.org/10.1051/0004-6361/201118136" target="_blank" rel="noopener noreferrer">“A simple model for the evolution of the dust population in protoplanetary disks.”</a> <em>A&amp;A</em> 539, A148.</li>
+          <li id="r20"><cite>Schoonenberg, D. &amp; Ormel, C. W.</cite> (2017). <a href="https://doi.org/10.1051/0004-6361/201630013" target="_blank" rel="noopener noreferrer">“Planetesimal formation near the snowline: in or out?”</a> <em>A&amp;A</em> 602, A21.</li>
+          <li id="r21"><cite>Bitsch, B. et al.</cite> (2018). <a href="https://doi.org/10.1051/0004-6361/201731931" target="_blank" rel="noopener noreferrer">“Pebble-isolation mass: Scaling law and implications for the formation of super-Earths and gas giants.”</a> <em>A&amp;A</em> 612, A30.</li>
+          <li id="r22"><cite>Kruijer, T. S. et al.</cite> (2017). <a href="https://doi.org/10.1073/pnas.1704461114" target="_blank" rel="noopener noreferrer">“Age of Jupiter inferred from the distinct genetics and formation times of meteorites.”</a> <em>PNAS</em> 114, 6712–6716.</li>
+          <li id="r23"><cite>Lee, E. J. &amp; Chiang, E.</cite> (2015). <a href="https://doi.org/10.1088/0004-637X/811/1/41" target="_blank" rel="noopener noreferrer">“To Cool Is to Accrete: Analytic Scalings for Nebular Accretion of Planetary Atmospheres.”</a> <em>ApJ</em> 811, 41.</li>
+          <li id="r24"><cite>Ikoma, M., Nakazawa, K. &amp; Emori, H.</cite> (2000). <a href="https://doi.org/10.1086/309050" target="_blank" rel="noopener noreferrer">“Formation of Giant Planets: Dependences on Core Accretion Rate and Grain Opacity.”</a> <em>ApJ</em> 537, 1013–1025.</li>
+          <li id="r25"><cite>Bitsch, B. &amp; Johansen, A.</cite> (2016). <a href="https://www.aanda.org/articles/aa/pdf/2016/06/aa27676-15.pdf#page=14" target="_blank" rel="noopener noreferrer">“Influence of the water content in protoplanetary discs on planet migration and formation.”</a> <em>A&amp;A</em> 590, A101.</li>
+          <li id="r26"><cite>Tanigawa, T. &amp; Tanaka, H.</cite> (2016). <a href="https://doi.org/10.3847/0004-637X/823/1/48" target="_blank" rel="noopener noreferrer">“Final Masses of Giant Planets. II. Jupiter Formation in a Gas-Depleted Disk.”</a> <em>ApJ</em> 823, 48.</li>
+          <li id="r27"><cite>Lubow, S. H. &amp; D'Angelo, G.</cite> (2006). <a href="https://doi.org/10.1086/500356" target="_blank" rel="noopener noreferrer">“Gas Flow across Gaps in Protoplanetary Disks.”</a> <em>ApJ</em> 641, 526–533.</li>
+          <li id="r28"><cite>Kanagawa, K. D., Muto, T., Tanaka, H. et al.</cite> (2015). <a href="https://doi.org/10.1088/2041-8205/806/1/L15" target="_blank" rel="noopener noreferrer">“Mass Estimates of a Giant Planet in a Protoplanetary Disk from the Gap Structures.”</a> <em>ApJL</em> 806, L15.</li>
+          <li id="r29"><cite>Paardekooper, S.-J., Baruteau, C. &amp; Kley, W.</cite> (2011). <a href="https://doi.org/10.1111/j.1365-2966.2010.17442.x" target="_blank" rel="noopener noreferrer">“A torque formula for non-isothermal Type I planetary migration – II. Effects of diffusion.”</a> <em>MNRAS</em> 410, 293–303.</li>
+          <li id="r30"><cite>Kanagawa, K. D., Tanaka, H. &amp; Szuszkiewicz, E.</cite> (2018). <a href="https://doi.org/10.3847/1538-4357/aac8d9" target="_blank" rel="noopener noreferrer">“Radial Migration of Gap-opening Planets in Protoplanetary Disks. I. The Case of a Single Planet.”</a> <em>ApJ</em> 861, 140.</li>
+          <li id="r31"><cite>Tanaka, H. &amp; Ward, W. R.</cite> (2004). <a href="https://doi.org/10.1086/380992" target="_blank" rel="noopener noreferrer">“Three-dimensional Interaction between a Planet and an Isothermal Gaseous Disk. II. Eccentricity Waves and Bending Waves.”</a> <em>ApJ</em> 602, 388–395.</li>
+          <li id="r32"><cite>Gillon, M. et al.</cite> (2017). <a href="https://doi.org/10.1038/nature21360" target="_blank" rel="noopener noreferrer">“Seven temperate terrestrial planets around the nearby ultracool dwarf star TRAPPIST-1.”</a> <em>Nature</em> 542, 456–460.</li>
+          <li id="r33"><cite>Teyssandier, J., Libert, A.-S. &amp; Agol, E.</cite> (2022). <a href="https://www.aanda.org/articles/aa/pdf/2022/02/aa42377-21.pdf#page=3" target="_blank" rel="noopener noreferrer">“TRAPPIST-1: Dynamical analysis of the transit-timing variations and origin of the resonant chain.”</a> <em>A&amp;A</em> (aa42377-21).</li>
+          <li id="r34"><cite>Laune, J. T., Rodet, L. &amp; Lai, D.</cite> (2022). <a href="https://academic.oup.com/mnras/article/517/3/4472/6764734" target="_blank" rel="noopener noreferrer">“Apsidal alignment and anti-alignment of planets in mean-motion resonance: disc-driven migration and eccentricity driving.”</a> <em>MNRAS</em> 517, 4472.</li>
+          <li id="r35"><cite>Masset, F. S., Morbidelli, A., Crida, A. &amp; Ferreira, J.</cite> (2006). <a href="https://doi.org/10.1086/500967" target="_blank" rel="noopener noreferrer">“Disk Surface Density Transitions as Protoplanet Traps.”</a> <em>ApJ</em> 642, 478–487.</li>
+          <li id="r36"><cite>Masset, F. &amp; Snellgrove, M.</cite> (2001). <a href="https://doi.org/10.1046/j.1365-8711.2001.04159.x" target="_blank" rel="noopener noreferrer">“Reversing type II migration: resonance trapping of a lighter giant protoplanet.”</a> <em>MNRAS</em> 320, L55–L59.</li>
+          <li id="r37"><cite>Pierens, A. &amp; Raymond, S. N.</cite> (2011). <a href="https://doi.org/10.1051/0004-6361/201117451" target="_blank" rel="noopener noreferrer">“Two phase, inward-then-outward migration of Jupiter and Saturn in the gaseous solar nebula.”</a> <em>A&amp;A</em> 533, A131.</li>
+          <li id="r38"><cite>Walsh, K. J., Morbidelli, A., Raymond, S. N., O'Brien, D. P. &amp; Mandell, A. M.</cite> (2011). <a href="https://doi.org/10.1038/nature10201" target="_blank" rel="noopener noreferrer">“A low mass for Mars from Jupiter's early gas-driven migration.”</a> <em>Nature</em> 475, 206–209.</li>
+          <li id="r39"><cite>Lynden-Bell, D. &amp; Pringle, J. E.</cite> (1974). <a href="https://doi.org/10.1093/mnras/168.3.603" target="_blank" rel="noopener noreferrer">“The Evolution of Viscous Discs and the Origin of the Nebular Variables.”</a> <em>MNRAS</em> 168, 603–637.</li>
+          <li id="r40"><cite>Owen, J. E., Clarke, C. J. &amp; Ercolano, B.</cite> (2012). <a href="https://doi.org/10.1111/j.1365-2966.2011.20337.x" target="_blank" rel="noopener noreferrer">“On the theory of disc photoevaporation.”</a> <em>MNRAS</em> 422, 1880–1901.</li>
+          <li id="r41"><cite>Clarke, C. J. &amp; Pringle, J. E.</cite> (1993). <a href="https://doi.org/10.1093/mnras/261.1.190" target="_blank" rel="noopener noreferrer">“Accretion disc response to a stellar fly-by.”</a> <em>MNRAS</em> 261, 190–202.</li>
+          <li id="r42"><cite>Leinhardt, Z. M. &amp; Stewart, S. T.</cite> (2012). <a href="https://doi.org/10.1088/0004-637X/745/1/79" target="_blank" rel="noopener noreferrer">“Collisions between Gravity-dominated Bodies. I. Outcome Regimes and Scaling Laws.”</a> <em>ApJ</em> 745, 79.</li>
+          <li id="r43"><cite>Lock, S. J. et al.</cite> (2018). <a href="https://doi.org/10.1002/2017JE005333" target="_blank" rel="noopener noreferrer">“The Origin of the Moon Within a Terrestrial Synestia.”</a> <em>JGR Planets</em> 123, 910–951.</li>
+          <li id="r44"><cite>Inamdar, N. K. &amp; Schlichting, H. E.</cite> (2015). <a href="https://doi.org/10.1093/mnras/stv030" target="_blank" rel="noopener noreferrer">“The formation of super-Earths and mini-Neptunes with giant impacts.”</a> <em>MNRAS</em> 448, 1751–1760.</li>
+          <li id="r45"><cite>Canup, R. M. &amp; Ward, W. R.</cite> (2006). <a href="https://doi.org/10.1038/nature04860" target="_blank" rel="noopener noreferrer">“A common mass scaling for satellite systems of gaseous planets.”</a> <em>Nature</em> 441, 834–839.</li>
+          <li id="r46"><cite>Barnes, J. W. &amp; O'Brien, D. P.</cite> (2002). <a href="https://arxiv.org/abs/astro-ph/0205035" target="_blank" rel="noopener noreferrer">“Stability of Satellites around Close-in Extrasolar Giant Planets.”</a> <em>ApJ</em> 575, 1087–1093.</li>
+          <li id="r47"><cite>Satyal, S., Quarles, B. &amp; Rosario-Franco, M.</cite> (2022). <a href="https://academic.oup.com/mnras/article/516/1/39/6653105" target="_blank" rel="noopener noreferrer">“Moon packing around an Earth-mass planet.”</a> <em>MNRAS</em> 516, 39.</li>
+          <li id="r48"><cite>Domingos, R. C., Winter, O. C. &amp; Yokoyama, T.</cite> (2006). <a href="https://doi.org/10.1111/j.1365-2966.2006.11104.x" target="_blank" rel="noopener noreferrer">“Stable satellites around extrasolar giant planets.”</a> <em>MNRAS</em> 373, 1227–1234.</li>
+          <li id="r49"><cite>Zeng, L., Sasselov, D. D. &amp; Jacobsen, S. B.</cite> (2016). <a href="https://doi.org/10.3847/0004-637X/819/2/127" target="_blank" rel="noopener noreferrer">“Mass–Radius Relation for Rocky Planets Based on PREM.”</a> <em>ApJ</em> 819, 127.</li>
+          <li id="r50"><cite>Lopez, E. D. &amp; Fortney, J. J.</cite> (2014). <a href="https://doi.org/10.1088/0004-637X/792/1/1" target="_blank" rel="noopener noreferrer">“Understanding the Mass-Radius Relation for Sub-Neptunes: Radius as a Proxy for Composition.”</a> <em>ApJ</em> 792, 1.</li>
+          <li id="r51"><cite>Fortney, J. J., Marley, M. S. &amp; Barnes, J. W.</cite> (2007). <a href="https://doi.org/10.1086/512120" target="_blank" rel="noopener noreferrer">“Planetary Radii across Five Orders of Magnitude in Mass and Stellar Insolation: Application to Transits.”</a> <em>ApJ</em> 659, 1661–1672.</li>
+          <li id="r52"><cite>Owen, J. E. &amp; Wu, Y.</cite> (2017). <a href="https://doi.org/10.3847/1538-4357/aa890a" target="_blank" rel="noopener noreferrer">“The Evaporation Valley in the Kepler Planets.”</a> <em>ApJ</em> 847, 29.</li>
+          <li id="r53"><cite>Fulton, B. J. et al.</cite> (2017). <a href="https://doi.org/10.3847/1538-3881/aa80eb" target="_blank" rel="noopener noreferrer">“The California-Kepler Survey. III. A Gap in the Radius Distribution of Small Planets.”</a> <em>AJ</em> 154, 109.</li>
+          <li id="r54"><cite>Mardling, R. A. &amp; Aarseth, S. J.</cite> (2001). <a href="https://doi.org/10.1046/j.1365-8711.2001.03974.x" target="_blank" rel="noopener noreferrer">“Tidal interactions in star cluster simulations.”</a> <em>MNRAS</em> 321, 398–420.</li>
+          <li id="r55"><cite>Holman, M. J. &amp; Wiegert, P. A.</cite> (1999). <a href="https://doi.org/10.1086/300695" target="_blank" rel="noopener noreferrer">“Long-Term Stability of Planets in Binary Systems.”</a> <em>AJ</em> 117, 621–628.</li>
+          <li id="r56"><cite>Artymowicz, P. &amp; Lubow, S. H.</cite> (1994). <a href="https://doi.org/10.1086/173679" target="_blank" rel="noopener noreferrer">“Dynamics of binary-disk interaction. 1: Resonances and disk gap sizes.”</a> <em>ApJ</em> 421, 651–667.</li>
+          <li id="r57"><cite>Pichardo, B., Sparke, L. S. &amp; Aguilar, L. A.</cite> (2005). <a href="https://doi.org/10.1111/j.1365-2966.2005.08905.x" target="_blank" rel="noopener noreferrer">“Circumstellar and circumbinary discs in eccentric stellar binaries.”</a> <em>MNRAS</em> 359, 521–530.</li>
+          <li id="r58"><cite>Pierens, A. &amp; Nelson, R. P.</cite> (2013). <a href="https://doi.org/10.1051/0004-6361/201321777" target="_blank" rel="noopener noreferrer">“Migration and gas accretion scenarios for the Kepler 16, 34, and 35 circumbinary planets.”</a> <em>A&amp;A</em> 556, A134.</li>
+          <li id="r59"><cite>Haghighipour, N. &amp; Kaltenegger, L.</cite> (2013). <a href="https://doi.org/10.1088/0004-637X/777/2/166" target="_blank" rel="noopener noreferrer">“Calculating the Habitable Zone of Binary Star Systems. II. P-Type Binaries.”</a> <em>ApJ</em> 777, 166.</li>
+          <li id="r60"><cite>Rafikov, R. R. &amp; Cimerman, N. P.</cite> (2023). <a href="https://academic.oup.com/mnras/article/519/4/5800/6979806" target="_blank" rel="noopener noreferrer">“Vortex weighing and dating of planets in protoplanetary discs.”</a> <em>MNRAS</em> 519, 5800.</li>
+          <li id="r61"><cite>Fulton, B. J. et al.</cite> (2021). <a href="https://doi.org/10.3847/1538-4365/abfcc1" target="_blank" rel="noopener noreferrer">“California Legacy Survey. II. Occurrence of Giant Planets beyond the Ice Line.”</a> <em>ApJS</em> 255, 14.</li>
         </ol>
       </section>
 
     </main>
     <footer>
-      <a href="/">Open Accreto</a> · <a href="/census">Planet census</a> ·
-      <a href="/frontiers">Survey study</a> · <a href="https://tre.systems/">Total Reality Engineering</a>
+      <nav aria-label="Accreto documentation" class="doc-nav">
+        <a href="/">Simulator</a> ·
+        <a href="/physics" aria-current="page">Physics guide</a> ·
+        <a href="/census">Planet census</a> ·
+        <a href="/growth">Formation</a> ·
+        <a href="/frontiers">Population &amp; surveys</a> ·
+        <a href="/balance">Migration &amp; dust</a> ·
+        <a href="/stability">Orbital stability</a> ·
+        <a href="/benchmarks">Native benchmarks</a>
+      </nav>
+      <p class="footer-meta"><a href="https://github.com/tre-systems/accreto" target="_blank" rel="noopener noreferrer">Source on GitHub</a> · <a href="https://tre.systems/">Total Reality Engineering</a></p>
     </footer>
   </body>
 </html>

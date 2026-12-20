@@ -3,8 +3,9 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeF
 import { basename, join, resolve } from 'node:path';
 
 const out = resolve(process.argv[2] ?? 'dist');
-const articles = ['physics', 'census', 'growth', 'frontiers', 'balance', 'stability'];
-const guides = [...articles, ...articles.map(page => 'archive/2026-12-15/' + page)];
+const archived = ['physics', 'census', 'growth', 'frontiers', 'balance', 'stability'];
+const articles = [...archived, 'benchmarks'];
+const guides = [...articles, ...archived.map(page => 'archive/2026-12-15/' + page)];
 const immutable = [];
 const read = file => readFileSync(join(out, file), 'utf8');
 const write = (file, content) => writeFileSync(join(out, file), content);
