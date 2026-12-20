@@ -118,6 +118,34 @@ impl HeadlessSystem {
         Ok(())
     }
 
+    /// Override disk physics parameters before the first step for headless sweeps.
+    pub fn configure_disk(
+        &mut self,
+        metallicity: Option<f64>,
+        lifetime_myr: Option<f64>,
+        alpha_visc: Option<f64>,
+        sigma_slope: Option<f64>,
+    ) -> Result<(), JsValue> {
+        if self.0.age_myr != 0. {
+            return Err(AppError::Config("Expected an unstarted run".into()).into());
+        }
+        let mut cfg = self.0.config.clone();
+        if let Some(z) = metallicity {
+            cfg.metallicity = z.clamp(0.25, 3.0);
+        }
+        if let Some(lt) = lifetime_myr {
+            cfg.disk_lifetime_myr = lt.clamp(1.5, 10.0);
+        }
+        if let Some(a) = alpha_visc {
+            cfg.alpha_visc = a.clamp(2e-4, 1.25e-3);
+        }
+        if let Some(p) = sigma_slope {
+            cfg.sigma_slope = p.clamp(0.5, 1.5);
+        }
+        self.0 = Simulation::new(cfg);
+        Ok(())
+    }
+
     /// Instantaneous pebble masses in Earth masses, in the 2–8 and 8–32 AU bands.
     pub fn pebble_bands(&self) -> Vec<f64> {
         vec![
@@ -604,9 +632,17 @@ impl AccretoApp {
 
     /// Stop a shared replay on the same complete step as a headless measurement.
     pub fn pause_at(&mut self, age_myr: f64) {
-        if self.sim.age_myr < age_myr && age_myr <= 100. {
+        if age_myr.is_finite() && self.sim.age_myr < age_myr && age_myr <= 1000. {
             self.stop_age = Some(age_myr);
         }
+    }
+
+    pub fn clear_stop_age(&mut self) {
+        self.stop_age = None;
+    }
+
+    pub fn stop_age(&self) -> f64 {
+        self.stop_age.unwrap_or(0.)
     }
 
     fn apply_default_scenario_view(&mut self) {
@@ -762,6 +798,77 @@ impl AccretoApp {
         self.draft.alpha_visc = alpha.clamp(2e-4, 1.25e-3);
     }
 
+    pub fn set_sigma_slope(&mut self, slope: f64) {
+        self.draft.sigma_slope = slope.clamp(0.5, 1.5);
+    }
+
+    pub fn set_seed(&mut self, seed_str: &str) -> Result<String, JsValue> {
+        let seed = seed_str
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| AppError::Config("Seed must be a non-negative integer".into()))?;
+        if self.draft.scenario == ScenarioId::Discovery {
+            let mut drawn = population::discovery_draw(seed);
+            drawn.profile = self.draft.profile;
+            drawn.physics_version = self.draft.physics_version;
+            drawn.fine_orbits = self.draft.fine_orbits;
+            self.draft = drawn;
+        } else {
+            self.draft.seed = seed;
+        }
+        Ok(serde_json::to_string(&self.draft).unwrap_or_default())
+    }
+
+    /// Preview derived initial disk metrics for the current draft configuration (without mutating the live run).
+    pub fn disk_summary_json(&self) -> String {
+        let mut cfg = self.draft.clone();
+        cfg.sanitize_multi_star();
+        let bounds = Simulation::disk_bounds_for_config(&cfg);
+        let host_m = cfg.host_mass_solar();
+        let grid = disk::DiskGrid::new_with_bounds(
+            host_m,
+            cfg.disk_mass_mmsn,
+            cfg.metallicity,
+            cfg.alpha_visc,
+            bounds,
+        );
+        let sigma_g_1au =
+            grid.sample_sigma_g(1.0_f64.clamp(grid.r_in, grid.r_out)) * units::ME_PER_AU2_TO_G_CM2;
+        let sigma_p_1au =
+            grid.sample_sigma_p(1.0_f64.clamp(grid.r_in, grid.r_out)) * units::ME_PER_AU2_TO_G_CM2;
+        let gas_to_dust_bulk = if grid.initial_pebble_mass_me > 1e-9 {
+            grid.initial_gas_mass_me / grid.initial_pebble_mass_me
+        } else {
+            0.0
+        };
+        let z_base = 0.015 * cfg.metallicity.clamp(0.15, 4.0);
+        serde_json::json!({
+            "gas_mass_msun": grid.initial_gas_mass_me * units::EARTH_MASS_IN_SOLAR,
+            "gas_mass_mj": grid.initial_gas_mass_me / units::EARTH_MASSES_PER_JUPITER,
+            "pebble_mass_me": grid.initial_pebble_mass_me,
+            "sigma_g_1au_cgs": sigma_g_1au,
+            "sigma_p_1au_cgs": sigma_p_1au,
+            "gas_to_dust_bulk": gas_to_dust_bulk,
+            "gas_to_dust_inner": 1.0 / (z_base * 0.78),
+            "gas_to_dust_outer": 1.0 / (z_base * 1.35),
+            "r_in_au": grid.r_in,
+            "r_out_au": grid.r_out,
+            "r_snow_au": grid.r_snow,
+            "sigma_slope": cfg.sigma_slope.clamp(0.5, 1.5),
+            "alpha_visc": cfg.alpha_visc,
+            "disk_lifetime_myr": cfg.disk_lifetime_myr,
+        })
+        .to_string()
+    }
+
+    pub fn export_lab_json(&self) -> Result<String, JsValue> {
+        Ok(self.sim.export_lab_checkpoint()?)
+    }
+
+    pub fn export_csv(&self) -> String {
+        self.sim.export_planets_csv()
+    }
+
     pub fn set_fine_orbits(&mut self, enabled: bool) {
         self.draft.fine_orbits = enabled;
     }
@@ -848,6 +955,14 @@ impl AccretoApp {
 
     pub fn set_show_orbits(&mut self, show: bool) {
         self.visual.show_orbits = show;
+    }
+
+    pub fn set_show_axes(&mut self, show: bool) {
+        self.visual.show_axes = show;
+    }
+
+    pub fn show_axes(&self) -> bool {
+        self.visual.show_axes
     }
 
     pub fn set_planet_scale_mode(&mut self, mode_id: &str) {

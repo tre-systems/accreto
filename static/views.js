@@ -1,4 +1,4 @@
-import { formatAuLabel } from './display.js';
+import { formatAuLabel, formatMass } from './display.js';
 
 const byId = id => document.getElementById(id);
 const number = value => String(Number(value.toPrecision(3)));
@@ -91,6 +91,9 @@ export function createViews(app, change, sync, signal) {
     byId('orbit-rate').textContent = app.is_paused() ? 'Paused' : 'Target ' + years(data.rate) + '/s';
     byId('orbit-stats').hidden = !o;
     if (o) {
+      byId('orbit-mass').textContent = formatMass(o.mass_me, o.mass_mj);
+      byId('orbit-a').textContent = formatAuLabel(o.semi_major_axis_au);
+      byId('orbit-inc').textContent = o.inclination_deg.toFixed(1) + '°';
       byId('orbit-period').textContent = years(o.period);
       byId('orbit-speed').textContent = number(o.speed) + ' km/s';
       byId('orbit-e').textContent = o.eccentricity.toFixed(3);

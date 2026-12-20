@@ -57,8 +57,13 @@ impl Simulation {
         }
         let a = b.semi_major_axis_au;
         let e = b.eccentricity;
+        let mass_me = b.total_mass_me();
         Some(OrbitData {
             id,
+            mass_me,
+            mass_mj: mass_me / EARTH_MASSES_PER_JUPITER,
+            semi_major_axis_au: a,
+            inclination_deg: b.inclination_deg,
             period: (a.powi(3) / (self.host_mass_solar() + b.total_mass_solar())).sqrt(),
             speed: b.vel.length() * CODE_TIME_PER_YEAR * 149_597_870.7 / (365.25 * 86400.),
             eccentricity: e,
@@ -133,6 +138,10 @@ impl Simulation {
 #[derive(Serialize)]
 struct OrbitData {
     id: u32,
+    mass_me: f64,
+    mass_mj: f64,
+    semi_major_axis_au: f64,
+    inclination_deg: f64,
     period: f64,
     speed: f64,
     eccentricity: f64,
@@ -301,6 +310,9 @@ mod tests {
         let o = sim.orbit_data(id).unwrap();
         assert!((o.speed - 59.57).abs() < 0.01);
         assert!((o.period - 1.).abs() < 1e-10);
+        assert!((o.semi_major_axis_au - 1.).abs() < 1e-10);
+        assert!(o.inclination_deg.abs() < 1e-10);
+        assert_eq!(o.mass_me, 0.);
         assert!((o.nearest - 0.4).abs() < 1e-10 && (o.farthest - 1.6).abs() < 1e-10);
         let mut lap = Some(Lap {
             normal: DVec3::Y,

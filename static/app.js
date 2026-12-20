@@ -6,11 +6,12 @@ import { setupInstall, setupWakeLock } from './install.js';
 import { createPlayback } from './playback.js';
 import { createSystemLineup } from './lineup.js';
 import {
-  DEFAULT_SPEED, FOLLOW_MAX, REPLAY_SPEED, SPEED_MAX, createSpeedMeter, isCoarsePointer, isTouchDevice,
-  setSliderText, setupConfigControls, setupControlPanel, setupInfoButtons, sliderToSpeed, speedToSlider,
+  DEFAULT_SPEED, FOLLOW_MAX, REPLAY_SPEED, SPEED_MAX, createSpeedMeter, formatAlpha, formatGasDust,
+  isCoarsePointer, isTouchDevice, setSliderText, setupConfigControls, setupControlPanel,
+  setupInfoButtons, sliderToSpeed, speedToSlider,
 } from './controls.js';
 import { createBalance, createBudgetReadings, createFormationHistory, createMassChart, createSystemLab } from './panels.js';
-import { linkPhysics, linkSettings, shareSettings } from './settings.js';
+import { linkPhysics, linkSettings, parseSeedInput, shareSettings } from './settings.js';
 import init, { AccretoApp } from './pkg/accreto.js';
 
 // Only an opt-out preference persists; no identifiers or simulation values.
@@ -282,9 +283,16 @@ async function boot() {
     const toggleSnow = document.getElementById('toggle-snow');
     const toggleHz = document.getElementById('toggle-hz');
     const toggleOrbits = document.getElementById('toggle-orbits');
+    const toggleAxes = document.getElementById('toggle-axes');
+    const orreryAxesBtn = document.getElementById('orrery-axes-btn');
     const toggleChart = document.getElementById('toggle-chart');
     const toggleClock = document.getElementById('toggle-clock');
     const toggleLineup = document.getElementById('toggle-lineup');
+    const seedForm = document.getElementById('seed-form');
+    const seedInput = document.getElementById('seed-input');
+    const exportCsvBtn = document.getElementById('export-csv-btn');
+    const exportLabBtn = document.getElementById('export-lab-btn');
+    const setupDialog = document.getElementById('setup-dialog');
     const scalePills = Array.from(document.querySelectorAll('.scale-pill'));
     const lineupRefBtn = document.getElementById('lineup-ref-btn');
     const btnRoguePlanet = document.getElementById('btn-rogue-planet');
@@ -405,9 +413,16 @@ async function boot() {
       }
     };
 
+    const syncSeedInput = () => {
+      if (seedInput && document.activeElement !== seedInput && app) {
+        seedInput.value = app.current_seed();
+      }
+    };
+
     const initCfgJson = app.config_json();
     captureScenarioBase(initCfgJson);
     syncConfigSliders(initCfgJson);
+    syncSeedInput();
 
     const initialView = scenario =>
       ['compact-super-earths', 'trappist-resonant'].includes(scenario) ? 'inner' : 'oblique';
@@ -428,14 +443,39 @@ async function boot() {
           cfgJson = app.apply_config_keep_seed();
         }
         syncConfigSliders(cfgJson);
+        syncSeedInput();
         viewSelect.value = initialView(targetSc);
         syncAutopilotUi();
         const age = Number(params.get('age'));
-        if (qSeed && age > 0 && age <= 100) app.pause_at(age);
+        if (qSeed && age > 0 && age <= 1000) app.pause_at(age);
         markTelemetryDirty();
       }
     } catch (err) {
       console.warn('Invalid URL query parameters:', err);
+    }
+
+    const startPausedPrefKey = 'accreto:start-paused';
+    const readStartPausedPref = () => {
+      try {
+        return localStorage.getItem(startPausedPrefKey) === 'on';
+      } catch {
+        return false;
+      }
+    };
+    const writeStartPausedPref = (enabled) => {
+      try {
+        localStorage.setItem(startPausedPrefKey, enabled ? 'on' : 'off');
+      } catch {
+        // ignore storage restrictions
+      }
+    };
+    const explicitReplay = Boolean(params.get('age')) || params.get('view') === 'analysis';
+    const openSetupOnBoot =
+      params.get('setup') === '1' ||
+      (!explicitReplay && !params.get('seed') && readStartPausedPref());
+    if (openSetupOnBoot || params.get('paused') === '1') {
+      app.set_paused(true);
+      syncPlayPauseUi();
     }
 
     // Sync dust slider to exact live GPU particle count (~60k)
@@ -496,6 +536,7 @@ async function boot() {
       scenarioSelect.value = 'discovery';
       captureScenarioBase(config);
       syncConfigSliders(config);
+      syncSeedInput();
       viewSelect.value = 'oblique';
       syncAutopilotUi();
       app.set_paused(false);
@@ -533,6 +574,7 @@ async function boot() {
         lab.reset();
         captureScenarioBase(cfgJson);
         syncConfigSliders(cfgJson);
+        syncSeedInput();
         viewSelect.value = initialView(scenarioSelect.value);
         syncAutopilotUi();
         panelCtrl.collapse();
@@ -549,6 +591,7 @@ async function boot() {
       app.restart();
       lab.reset();
       syncConfigSliders(app.config_json());
+      syncSeedInput();
       syncAutopilotUi();
       markTelemetryDirty();
       toast(label);
@@ -561,10 +604,268 @@ async function boot() {
       lab.reset();
       countAction('parameters_changed');
       syncConfigSliders(cfgJson);
+      syncSeedInput();
       syncAutopilotUi();
       markTelemetryDirty();
       toast(`Applied changes (seed ${app.current_seed()})`);
     };
+
+    const loadSeedOrUrl = (raw, { startPaused = false, stopAge = null } = {}) => {
+      const parsed = parseSeedInput(raw);
+      if (!parsed) return { ok: false, error: 'Enter a non-negative integer seed or a full Accreto Share Seed URL.' };
+      try {
+        views.exitPreview();
+        restoreFollowSpeed();
+        const q = parsed.params;
+        const targetSc = q?.get('scenario') || scenarioSelect.value;
+        const seed = parsed.seed || (targetSc === 'discovery' ? randomSeed() : '');
+        const changes = q ? linkSettings(q, [...formationModel.options]) : [];
+        let cfgJson = app.load_scenario_with_seed(targetSc, seed);
+        scenarioSelect.value = targetSc;
+        captureScenarioBase(cfgJson);
+        if (changes.length) {
+          for (const [method, value] of changes) app[method](value);
+          cfgJson = app.apply_config_keep_seed();
+        }
+        const urlAge = q ? Number(q.get('age')) : 0;
+        const targetAge = stopAge != null && stopAge > 0 ? stopAge : urlAge > 0 && urlAge <= 1000 ? urlAge : 0;
+        if (targetAge > 0) app.pause_at(targetAge);
+        else app.clear_stop_age();
+        app.set_paused(Boolean(startPaused));
+        lab.reset();
+        syncConfigSliders(cfgJson);
+        syncSeedInput();
+        viewSelect.value = initialView(targetSc);
+        syncAutopilotUi();
+        syncPlayPauseUi();
+        markTelemetryDirty();
+        return { ok: true, seed: app.current_seed() };
+      } catch (err) {
+        return { ok: false, error: err?.message || String(err) };
+      }
+    };
+
+    seedForm?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const res = loadSeedOrUrl(seedInput.value, { startPaused: false });
+      if (!res.ok) {
+        toast(res.error);
+        seedInput.setAttribute('aria-invalid', 'true');
+        return;
+      }
+      seedInput.removeAttribute('aria-invalid');
+      panelCtrl.collapse();
+      toast(`Replaying seed ${res.seed}`);
+    }, { signal });
+    seedInput?.addEventListener('input', () => seedInput.removeAttribute('aria-invalid'), { signal });
+
+    // Pre-run Disk & Run Setup dialog (accessible native modal with live derived disk preview)
+    const setupScenario = document.getElementById('setup-scenario');
+    const setupSeed = document.getElementById('setup-seed');
+    const setupStopAge = document.getElementById('setup-stop-age');
+    const setupModel = document.getElementById('setup-model');
+    const setupFine = document.getElementById('setup-fine');
+    const setupStartPaused = document.getElementById('setup-start-paused');
+    const setupError = document.getElementById('setup-error');
+    const setupControls = [
+      { id: 'setup-star-mass', field: 'star_mass_solar', set: 'set_star_mass', fmt: v => `${v.toFixed(2)} M☉` },
+      { id: 'setup-disk-mass', field: 'disk_mass_mmsn', set: 'set_disk_mass', fmt: v => `${v.toFixed(2)}×` },
+      { id: 'setup-slope', field: 'sigma_slope', set: 'set_sigma_slope', fmt: v => `r⁻${v.toFixed(2)}` },
+      { id: 'setup-metallicity', field: 'metallicity', set: 'set_metallicity', fmt: v => `${v.toFixed(2)} Z☉ (${formatGasDust(v)})` },
+      { id: 'setup-alpha', field: 'alpha_visc', set: 'set_viscosity', log: true, fmt: v => formatAlpha(v) },
+      { id: 'setup-lifetime', field: 'disk_lifetime_myr', set: 'set_disk_lifetime', fmt: v => `${v.toFixed(1)} Myr` },
+      { id: 'setup-migration', field: 'migration_strength', set: 'set_migration_strength', fmt: v => `${v.toFixed(2)}×` },
+    ].map(c => ({ ...c, el: document.getElementById(c.id), out: document.getElementById(c.id + '-out') }));
+
+    if (setupScenario && scenarioSelect) {
+      for (const child of scenarioSelect.children) setupScenario.append(child.cloneNode(true));
+    }
+    if (setupModel && formationModel) {
+      for (const child of formationModel.children) setupModel.append(child.cloneNode(true));
+    }
+
+    const updateDiskSummary = () => {
+      if (!app || !setupDialog?.open) return;
+      const s = JSON.parse(app.disk_summary_json());
+      document.getElementById('sum-gas').textContent = `${s.gas_mass_msun.toFixed(4)} M☉ (${s.gas_mass_mj.toFixed(1)} M♃)`;
+      document.getElementById('sum-solids').textContent = `${s.pebble_mass_me.toFixed(1)} M⊕`;
+      document.getElementById('sum-gd-bulk').textContent = `${Math.round(s.gas_to_dust_bulk)}:1`;
+      document.getElementById('sum-gd-split').textContent = `${Math.round(s.gas_to_dust_inner)}:1 / ${Math.round(s.gas_to_dust_outer)}:1`;
+      document.getElementById('sum-sigma1').textContent = `${Math.round(s.sigma_g_1au_cgs).toLocaleString('en-US')} g/cm²`;
+      document.getElementById('sum-snow').textContent = formatAuLabel(s.r_snow_au);
+      document.getElementById('sum-extent').textContent = `${formatAuLabel(s.r_in_au)} – ${formatAuLabel(s.r_out_au)}`;
+      document.getElementById('sum-profile').textContent = `Σ ∝ r⁻${s.sigma_slope.toFixed(2)} · α ${formatAlpha(s.alpha_visc)}`;
+    };
+
+    const syncSetupFromConfig = (cfg) => {
+      if (setupScenario) setupScenario.value = cfg.scenario;
+      if (setupSeed) setupSeed.value = String(cfg.seed);
+      if (setupModel) setupModel.value = cfg.profile;
+      if (setupFine) setupFine.value = cfg.fine_orbits ? 'fine' : 'normal';
+      if (setupStopAge) {
+        const sa = app.stop_age();
+        setupStopAge.value = sa > 0 ? String(sa) : '';
+      }
+      if (setupStartPaused) setupStartPaused.checked = readStartPausedPref();
+      for (const c of setupControls) {
+        if (!c.el) continue;
+        const val = cfg[c.field] ?? (c.field === 'sigma_slope' ? 1.0 : 0);
+        c.el.value = c.log ? String(Math.round(Math.log10(Math.max(2e-4, Math.min(1.25e-3, val))) * 1000) / 1000) : String(val);
+        if (c.out) c.out.textContent = c.fmt(val);
+      }
+      if (setupError) setupError.textContent = '';
+      updateDiskSummary();
+    };
+
+    let setupDraftApplied = false;
+    const openSetupDialog = () => {
+      if (!setupDialog || setupDialog.open) return;
+      views.exitPreview();
+      if (panelCtrl.isOpen()) panelCtrl.collapse();
+      setupDraftApplied = false;
+      app.discard_config();
+      setupDialog.showModal();
+      syncSetupFromConfig(JSON.parse(app.config_json()));
+    };
+
+    // Light-dismiss fallback for browsers without native closedby="any" (Safari)
+    if (setupDialog && !('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e) => {
+        const r = setupDialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      setupDialog.addEventListener('pointerdown', (e) => { pressedOutside = outside(e); }, { signal });
+      setupDialog.addEventListener('pointerup', (e) => { if (pressedOutside && outside(e)) setupDialog.close(); }, { signal });
+    }
+
+    setupDialog?.addEventListener('close', () => {
+      if (!setupDraftApplied && app) {
+        syncConfigSliders(app.discard_config());
+      }
+      setupDialog.returnValue = '';
+    }, { signal });
+
+    document.getElementById('open-setup')?.addEventListener('click', openSetupDialog, { signal });
+    document.getElementById('setup-open')?.addEventListener('click', openSetupDialog, { signal });
+    document.getElementById('setup-close')?.addEventListener('click', () => setupDialog?.close(), { signal });
+
+    setupStartPaused?.addEventListener('change', () => {
+      writeStartPausedPref(setupStartPaused.checked);
+    }, { signal });
+
+    setupScenario?.addEventListener('change', () => {
+      const target = setupScenario.value;
+      const seed = target === 'discovery' ? randomSeed() : '';
+      const cfgJson = app.load_scenario_with_seed(target, seed);
+      scenarioSelect.value = target;
+      captureScenarioBase(cfgJson);
+      syncConfigSliders(cfgJson);
+      syncSeedInput();
+      app.set_paused(true);
+      syncPlayPauseUi();
+      syncSetupFromConfig(JSON.parse(cfgJson));
+    }, { signal });
+
+    document.getElementById('setup-random-seed')?.addEventListener('click', () => {
+      const seed = randomSeed();
+      setupSeed.value = seed;
+      try {
+        const cfgJson = app.set_seed(seed);
+        syncSetupFromConfig(JSON.parse(cfgJson));
+      } catch {
+        // ignore
+      }
+    }, { signal });
+
+    for (const c of setupControls) {
+      c.el?.addEventListener('input', () => {
+        const raw = c.el.valueAsNumber;
+        const val = c.log ? Number((10 ** raw).toPrecision(3)) : raw;
+        app[c.set](val);
+        if (c.out) c.out.textContent = c.fmt(val);
+        updateDiskSummary();
+      }, { signal });
+    }
+
+    setupModel?.addEventListener('change', () => {
+      app.set_formation_model(setupModel.value);
+      updateDiskSummary();
+    }, { signal });
+
+    setupFine?.addEventListener('change', () => {
+      app.set_fine_orbits(setupFine.value === 'fine');
+    }, { signal });
+
+    const commitSetup = (startPaused) => {
+      setupError.textContent = '';
+      const rawSeed = setupSeed.value.trim();
+      const rawStop = setupStopAge.value.trim();
+      let stopAge = 0;
+      if (rawStop !== '') {
+        const parsedAge = Number(rawStop);
+        if (!Number.isFinite(parsedAge) || parsedAge <= 0 || parsedAge > 1000) {
+          setupError.textContent = 'Stop age must be blank or between 0.01 and 1000 Myr.';
+          setupStopAge.focus();
+          return;
+        }
+        stopAge = parsedAge;
+      }
+
+      const parsed = parseSeedInput(rawSeed);
+      if (!parsed) {
+        setupError.textContent = 'Enter a non-negative integer seed or a full Accreto Share Seed URL.';
+        setupSeed.focus();
+        return;
+      }
+
+      if (parsed.params) {
+        const res = loadSeedOrUrl(rawSeed, { startPaused, stopAge });
+        if (!res.ok) {
+          setupError.textContent = res.error;
+          setupSeed.focus();
+          return;
+        }
+        setupDraftApplied = true;
+        setupDialog.close();
+        toast(startPaused ? `Loaded seed ${res.seed} paused at t = 0` : `Running seed ${res.seed}`);
+        return;
+      }
+
+      try {
+        app.set_seed(parsed.seed);
+        views.exitPreview();
+        restoreFollowSpeed();
+        const cfgJson = app.apply_config_keep_seed();
+        if (stopAge > 0) app.pause_at(stopAge);
+        else app.clear_stop_age();
+        app.set_paused(Boolean(startPaused));
+        lab.reset();
+        syncConfigSliders(cfgJson);
+        syncSeedInput();
+        viewSelect.value = initialView(scenarioSelect.value);
+        syncAutopilotUi();
+        syncPlayPauseUi();
+        markTelemetryDirty();
+        setupDraftApplied = true;
+        setupDialog.close();
+        toast(
+          startPaused
+            ? `Loaded seed ${app.current_seed()} paused at t = 0`
+            : stopAge > 0
+              ? `Running seed ${app.current_seed()} (stops at ${stopAge} Myr)`
+              : `Running seed ${app.current_seed()}`,
+        );
+      } catch (err) {
+        setupError.textContent = err?.message || String(err);
+      }
+    };
+
+    document.getElementById('setup-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      commitSetup(false);
+    }, { signal });
+    document.getElementById('setup-apply-paused')?.addEventListener('click', () => commitSetup(true), { signal });
 
     restartBtn.addEventListener('click', () => triggerRestart('New seed started'));
     document.getElementById('discard-config').addEventListener('click', () => {
@@ -673,6 +974,16 @@ async function boot() {
     toggleSnow.addEventListener('change', () => app.set_show_snow_line(toggleSnow.checked));
     toggleHz.addEventListener('change', () => app.set_show_habitable_zone(toggleHz.checked));
     toggleOrbits.addEventListener('change', () => app.set_show_orbits(toggleOrbits.checked));
+
+    const setAxesVisible = (show, announce = false) => {
+      const enabled = Boolean(show);
+      app.set_show_axes(enabled);
+      if (toggleAxes) toggleAxes.checked = enabled;
+      if (orreryAxesBtn) orreryAxesBtn.setAttribute('aria-pressed', String(enabled));
+      if (announce) toast(enabled ? 'Astronomical X, Y, Z axes shown' : 'Axes hidden');
+    };
+    toggleAxes?.addEventListener('change', () => setAxesVisible(toggleAxes.checked, false));
+    orreryAxesBtn?.addEventListener('click', () => setAxesVisible(!app.show_axes(), true), { signal });
 
     const setChartVisible = (show) => {
       toggleChart.checked = show;
@@ -850,6 +1161,41 @@ async function boot() {
       toast(ok ? `Seed link copied (${app.current_seed()} · V${current.physics_version})` : 'Copy failed — check permissions');
     });
 
+    const downloadTextFile = (filename, content, mime) => {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    };
+
+    exportCsvBtn?.addEventListener('click', () => {
+      if (halted || !app) return;
+      try {
+        const tel = JSON.parse(app.telemetry_json());
+        const age = tel.age_myr.toFixed(tel.age_myr < 10 ? 2 : 1);
+        downloadTextFile(`accreto-${tel.scenario}-${tel.seed_str}-${age}Myr.csv`, app.export_csv(), 'text/csv;charset=utf-8');
+        toast('Planet table CSV saved');
+      } catch (err) {
+        toast(err?.message || 'CSV export unavailable');
+      }
+    });
+
+    exportLabBtn?.addEventListener('click', () => {
+      if (halted || !app) return;
+      try {
+        const tel = JSON.parse(app.telemetry_json());
+        const age = tel.age_myr.toFixed(tel.age_myr < 10 ? 2 : 1);
+        const json = app.export_lab_json();
+        downloadTextFile(`accreto-lab-${tel.seed_str}-${age}Myr.json`, json, 'application/json');
+        toast('Accreto Lab JSON checkpoint saved');
+      } catch (err) {
+        toast(err?.message || 'Lab export requires a single-star system with planets');
+      }
+    });
+
     savePosterBtn?.addEventListener('click', async () => {
       if (halted || !app) return;
       try {
@@ -1002,7 +1348,7 @@ async function boot() {
         const tag = activeEl?.tagName;
         const isTextControl = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
 
-        if (chronicle.active) return;
+        if (chronicle.active || setupDialog?.open) return;
         if (analysis.active) {
           if (!e.repeat && e.key.toLowerCase() === 'x' && tag !== 'SELECT') analysis.close();
           if (e.code === 'Space' && !isTextControl && tag !== 'A' && tag !== 'BUTTON') {
@@ -1067,6 +1413,8 @@ async function boot() {
           e.preventDefault();
           panelCtrl.toggleFromKeyboard();
         } else if (key === 'x') { views.exitPreview(); analysis.open(); }
+        else if (key === 'p') openSetupDialog();
+        else if (key === 'z') setAxesVisible(!app.show_axes(), true);
         else if (key === 'd') lab.open();
         else if (key === '1') applyViewPreset('oblique');
         else if (key === '2') applyViewPreset('top');
@@ -1531,6 +1879,7 @@ async function boot() {
       if (!firstFrameDone) {
         firstFrameDone = true;
         if (new URLSearchParams(location.search).get('view') === 'analysis') analysis.open();
+        else if (openSetupOnBoot) openSetupDialog();
         if (loading) {
           loading.classList.add('fade-out');
           setTimeout(() => {

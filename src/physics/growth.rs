@@ -187,9 +187,14 @@ impl Simulation {
                         let omega_rel =
                             (m_star / r.powi(3)).sqrt() / (1.0 / 5.2_f64.powi(3)).sqrt();
                         let local_bg_mass = (sigma_bg * r * r / 240.0).clamp(0.0, 35.0);
+                        let gap_exp = if self.config.profile.kanagawa_migration() {
+                            0.50
+                        } else {
+                            0.35
+                        };
                         let tt_rate = 295.0
                             * local_bg_mass
-                            * libm::pow(gap_local, 0.35)
+                            * libm::pow(gap_local, gap_exp)
                             * omega_rel.clamp(0.08, 3.0)
                             * libm::pow((core_after + gas_now) / 20.0, 0.60);
                         let visc_supply = 560.0

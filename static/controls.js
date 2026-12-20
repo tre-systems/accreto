@@ -34,11 +34,15 @@ export const INFO = {
   'disk-mass-slider':
     'Set the starting supply of gas and solids. One unit is the minimum mass solar nebula, a reference disk for our Solar System.',
   'metallicity-slider':
-    'Set the abundance of heavy elements relative to the Sun. More solids can help cores grow before the gas clears.',
+    'Set the abundance of heavy elements relative to the Sun (sets the disk gas-to-dust ratio: ~67:1 at 1.0 Z☉). More solids help cores grow before the gas clears.',
   'lifetime-slider':
     'A shorter disk lifetime gives growing cores less time to capture gas. One Myr is a million years.',
   'migration-slider':
     'Disk torque strength (0–2.5×). Gas can push planets inward or outward. Compare the same seed with migration set to zero.',
+  'alpha-slider':
+    'Shakura–Sunyaev turbulent viscosity α (2×10⁻⁴ to 1.25×10⁻³). Lower α makes gaps deeper and slows viscous spreading.',
+  'slope-slider':
+    'Surface-density power-law slope p in Σ ∝ (r/r_c)^−p exp(−r/r_c). Standard viscous disks use p = 1.0; steeper Hayashi MMSN profiles use p = 1.5.',
   'particles-slider':
     'More dust tracers show finer detail and use more GPU time. Release the slider to apply. Planet growth is unchanged.',
 };
@@ -90,7 +94,17 @@ export const setSliderText = (slider, readout, text) => {
   if (slider) slider.setAttribute('aria-valuetext', text);
 };
 
-export function setupConfigControls(app, signal) {
+export function formatAlpha(alpha) {
+  const scaled = alpha * 1e4;
+  return `${scaled.toFixed(1)}×10⁻⁴`;
+}
+
+export function formatGasDust(z) {
+  const ratio = 1 / (0.015 * Math.max(0.15, z));
+  return `${Math.round(ratio)}:1`;
+}
+
+export function setupConfigControls(app, signal, onDraftChange) {
   const applyReseedWrap = document.getElementById('apply-reseed-wrap');
   const physicsDirtyDot = document.getElementById('physics-dirty-dot');
 
@@ -117,10 +131,22 @@ export function setupConfigControls(app, signal) {
   }));
   const control = key => sliders.find(p => p.key === key);
   const showValue = ({ key, slider, readout, unit = '' }, value) => {
+    if (!slider) return;
+    if (key === 'alpha') {
+      slider.value = String(Math.round(Math.log10(Math.max(2e-4, Math.min(1.25e-3, value))) * 1000) / 1000);
+      setSliderText(slider, readout, formatAlpha(value));
+      return;
+    }
     const wide = key === 'sep' && starArchSelect.value === 'wide-binary';
     const text = value.toFixed(wide || key === 'lt' ? 1 : 2);
     slider.value = text;
-    setSliderText(slider, readout, text + unit);
+    if (key === 'z') {
+      setSliderText(slider, readout, `${text} Z☉ (${formatGasDust(value)})`);
+    } else if (key === 'p') {
+      setSliderText(slider, readout, `r⁻${text}`);
+    } else {
+      setSliderText(slider, readout, text + unit);
+    }
   };
 
   const syncOuterOrbit = (inner, outer) => {
@@ -165,34 +191,41 @@ export function setupConfigControls(app, signal) {
   starArchSelect.addEventListener('change', () => {
     syncMultiStarControls(JSON.parse(app.set_star_architecture(starArchSelect.value)));
     setPhysicsDirty(true);
+    if (onDraftChange) onDraftChange();
   }, { signal });
 
   for (const p of sliders) {
+    if (!p.slider) continue;
     p.slider.addEventListener('input', () => {
-      const value = p.slider.valueAsNumber;
+      const raw = p.slider.valueAsNumber;
+      const value = p.key === 'alpha' ? Number((10 ** raw).toPrecision(3)) : raw;
       app[p.set](value);
       if (p.key === 'sep' && starArchSelect.value === 'trinary') {
         syncOuterOrbit(value, control('osep').slider.valueAsNumber);
       }
       showValue(p, value);
       setPhysicsDirty(true);
+      if (onDraftChange) onDraftChange();
     }, { signal });
   }
 
   physicsVersion.addEventListener('change', () => {
     app.set_physics_version(physicsVersion.value);
     setPhysicsDirty(true);
+    if (onDraftChange) onDraftChange();
   }, { signal });
 
   lateOrbits.addEventListener('change', () => {
     app.set_fine_orbits(lateOrbits.value === 'fine');
     setPhysicsDirty(true);
+    if (onDraftChange) onDraftChange();
   }, { signal });
 
   formationModel.addEventListener('change', () => {
     app.set_formation_model(formationModel.value);
     syncStudy();
     setPhysicsDirty(true);
+    if (onDraftChange) onDraftChange();
   }, { signal });
 
   return { syncConfigSliders, formationModel, starArchSelect };

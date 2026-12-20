@@ -170,9 +170,13 @@ impl Simulation {
         }
     }
 
-    fn disk_bounds_for_config(config: &SimConfig) -> DiskBounds {
+    pub(crate) fn disk_bounds_for_config(config: &SimConfig) -> DiskBounds {
+        let sigma_slope = config.sigma_slope.clamp(0.5, 1.5);
         match config.star_architecture {
-            StarArchitecture::Single => DiskBounds::default(),
+            StarArchitecture::Single => DiskBounds {
+                sigma_slope,
+                ..DiskBounds::default()
+            },
             StarArchitecture::CloseBinary => {
                 let m_a = config.star_mass_solar;
                 let m_b = config.companion_mass_solar;
@@ -183,6 +187,7 @@ impl Simulation {
                     inner_cavity_au: inner_cav,
                     outer_trunc_au: 0.0,
                     initial_host_lum_solar: l0,
+                    sigma_slope,
                 }
             }
             StarArchitecture::WideBinary => {
@@ -198,6 +203,7 @@ impl Simulation {
                     inner_cavity_au: 0.0,
                     outer_trunc_au: outer_t,
                     initial_host_lum_solar: effective_luminosity(m_a, 0.0, 1.0),
+                    sigma_slope,
                 }
             }
             StarArchitecture::Trinary => {
@@ -213,6 +219,7 @@ impl Simulation {
                     inner_cavity_au: inner_cav,
                     outer_trunc_au: outer_t,
                     initial_host_lum_solar: l0,
+                    sigma_slope,
                 }
             }
         }

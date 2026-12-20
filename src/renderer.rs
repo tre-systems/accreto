@@ -182,6 +182,7 @@ pub struct VisualSettings {
     pub show_snow_line: bool,
     pub show_habitable_zone: bool,
     pub show_orbits: bool,
+    pub show_axes: bool,
     pub bloom_strength: f32,
     pub scale_mode: PlanetScaleMode,
     pub compact_gpu: bool,
@@ -199,6 +200,7 @@ impl Default for VisualSettings {
             show_snow_line: false,
             show_habitable_zone: false,
             show_orbits: true,
+            show_axes: false,
             bloom_strength: 0.38,
             scale_mode: PlanetScaleMode::Adaptive,
             compact_gpu: false,
@@ -1916,6 +1918,115 @@ impl Renderer {
                 });
             }
         };
+
+        // 0. Optional right-handed astronomical X, Y, Z axes (thin crimson).
+        // Internal frame is right-handed Y-up (XZ = initial disk plane, +X -> -Z prograde, +Y = polar).
+        // Map right-handedly to astronomical Z-up: X_astro = +X_int, Y_astro = -Z_int, Z_astro = +Y_int.
+        if visual.show_axes {
+            let span = visual
+                .orbit_id
+                .and_then(|id| sim.body_by_id(id))
+                .filter(|b| b.resolved_orbit && !b.is_rogue)
+                .map(|b| (b.semi_major_axis_au * (1.0 + b.eccentricity)) as f32 * 1.32)
+                .unwrap_or_else(|| camera.distance * 0.42)
+                .clamp(0.45, 45.0);
+            let z_span = span * 0.65;
+            let pos_xy = Vec4::new(0.96, 0.24, 0.26, 0.58);
+            let neg_xy = Vec4::new(0.96, 0.24, 0.26, 0.20);
+            let pos_z = Vec4::new(1.0, 0.34, 0.34, 0.70);
+            let neg_z = Vec4::new(0.96, 0.24, 0.26, 0.22);
+            let tick_col = Vec4::new(0.96, 0.26, 0.28, 0.42);
+            let label_col = Vec4::new(1.0, 0.38, 0.38, 0.85);
+
+            // X_astro (+X_int) and Y_astro (-Z_int) in the original disk plane; Z_astro (+Y_int) polar.
+            let x_dir = Vec3::X;
+            let y_dir = -Vec3::Z;
+            let z_dir = Vec3::Y;
+
+            push_seg(&mut self.overlay_segments, Vec3::ZERO, x_dir * span, pos_xy);
+            push_seg(
+                &mut self.overlay_segments,
+                Vec3::ZERO,
+                -x_dir * span,
+                neg_xy,
+            );
+            push_seg(&mut self.overlay_segments, Vec3::ZERO, y_dir * span, pos_xy);
+            push_seg(
+                &mut self.overlay_segments,
+                Vec3::ZERO,
+                -y_dir * span,
+                neg_xy,
+            );
+            push_seg(
+                &mut self.overlay_segments,
+                Vec3::ZERO,
+                z_dir * z_span,
+                pos_z,
+            );
+            push_seg(
+                &mut self.overlay_segments,
+                Vec3::ZERO,
+                -z_dir * z_span,
+                neg_z,
+            );
+
+            // Subtle AU reference ticks along +X and +Y in the disk plane
+            let tick_h = span * 0.016;
+            for &r in &[0.2_f32, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 40.0] {
+                if r > span * 0.06 && r < span * 0.94 {
+                    push_seg(
+                        &mut self.overlay_segments,
+                        x_dir * r - y_dir * tick_h,
+                        x_dir * r + y_dir * tick_h,
+                        tick_col,
+                    );
+                    push_seg(
+                        &mut self.overlay_segments,
+                        y_dir * r - x_dir * tick_h,
+                        y_dir * r + x_dir * tick_h,
+                        tick_col,
+                    );
+                }
+            }
+
+            // Crisp camera-aligned vector-stroke X, Y, Z labels just past the positive tips
+            let (cam_right, cam_up, _) = camera.basis_vectors();
+            let eye = camera.eye_position();
+            let draw_glyph = |segments: &mut Vec<OverlaySegment>,
+                              center: Vec3,
+                              strokes: &[([f32; 2], [f32; 2])]| {
+                let s = ((center - eye).length() * 0.014).clamp(0.012, span * 0.08);
+                for &(p0, p1) in strokes {
+                    let a = center + cam_right * (p0[0] * s) + cam_up * (p0[1] * s);
+                    let b = center + cam_right * (p1[0] * s) + cam_up * (p1[1] * s);
+                    push_seg(segments, a, b, label_col);
+                }
+            };
+            let tip_pad = (span * 0.055).max(0.04);
+            draw_glyph(
+                &mut self.overlay_segments,
+                x_dir * (span + tip_pad),
+                &[([-0.6, -0.8], [0.6, 0.8]), ([-0.6, 0.8], [0.6, -0.8])],
+            );
+            draw_glyph(
+                &mut self.overlay_segments,
+                y_dir * (span + tip_pad),
+                &[
+                    ([-0.6, 0.8], [0.0, 0.0]),
+                    ([0.6, 0.8], [0.0, 0.0]),
+                    ([0.0, 0.0], [0.0, -0.8]),
+                ],
+            );
+            draw_glyph(
+                &mut self.overlay_segments,
+                z_dir * (z_span + tip_pad),
+                &[
+                    ([-0.6, 0.8], [0.6, 0.8]),
+                    ([0.6, 0.8], [-0.6, -0.8]),
+                    ([-0.6, -0.8], [0.6, -0.8]),
+                ],
+            );
+        }
 
         // 1. Water Snow Line dashed circle (170 K frost condensation boundary)
         if visual.show_snow_line {

@@ -11,8 +11,31 @@ export const parameters = {
   z:    { field: 'metallicity', id: 'metallicity', unit: ' Z☉', set: 'set_metallicity' },
   lt:   { field: 'disk_lifetime_myr', id: 'lifetime', unit: ' Myr', set: 'set_disk_lifetime' },
   mig:  { field: 'migration_strength', id: 'migration', unit: '×', set: 'set_migration_strength' },
-  alpha: { field: 'alpha_visc', set: 'set_viscosity' },
+  alpha: { field: 'alpha_visc', id: 'alpha', set: 'set_viscosity' },
+  p:    { field: 'sigma_slope', id: 'slope', set: 'set_sigma_slope', defaultValue: 1 },
 };
+
+/** Parse either a bare integer seed or a pasted Accreto share URL / query string. */
+export function parseSeedInput(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  if (/^\d+$/.test(text)) {
+    return { seed: text, params: null };
+  }
+  let query = '';
+  if (text.includes('?')) {
+    query = text.slice(text.indexOf('?') + 1).split('#')[0];
+  } else if (text.includes('=')) {
+    query = text.split('#')[0];
+  } else {
+    return null;
+  }
+  const params = new URLSearchParams(query);
+  const seed = params.get('seed')?.trim() || '';
+  if (seed && !/^\d+$/.test(seed)) return null;
+  if (!seed && !params.get('scenario')) return null;
+  return { seed, params };
+}
 
 export function starCount(arch) {
   return arch === 'single' ? 1 : arch === 'trinary' ? 3 : 2;
@@ -51,7 +74,12 @@ export function shareSettings(params, current, base) {
   const stars = starCount(current.star_architecture);
   const include = field => current.scenario === 'discovery' || current[field] !== base[field];
   if (include('star_architecture')) params.set('arch', current.star_architecture);
-  for (const [key, { field, stars: min = 1 }] of Object.entries(parameters)) {
-    if (stars >= min && include(field)) params.set(key, current[field]);
+  for (const [key, { field, stars: min = 1, defaultValue }] of Object.entries(parameters)) {
+    if (stars < min) continue;
+    const val = current[field];
+    if (val === undefined) continue;
+    if (defaultValue !== undefined && val === defaultValue && base[field] === undefined) continue;
+    if (defaultValue !== undefined && current.scenario === 'discovery' && val === defaultValue) continue;
+    if (include(field)) params.set(key, val);
   }
 }

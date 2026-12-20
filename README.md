@@ -21,7 +21,7 @@ Compare [half solar metallicity](https://accreto.tre.systems/?scenario=solar-ana
 2. Compare the planet masses. Select a planet and open **Formation history** to see when it first captured gas.
 3. Use **Repeat original** to check the replay. Try another seed to see whether the pattern holds.
 
-**Share Seed** saves the starting conditions and physics version in a link. It opens the share sheet on supported touch devices or copies the link. Manual encounters and comparisons stay in the current tab.
+**Share Seed** saves the starting conditions and physics version in a link. It opens the share sheet on supported touch devices or copies the link. Paste either a bare seed or a full copied link into the **Seed** box (or **Setup**, key **P**) to replay from `t = 0`. Manual encounters and comparisons stay in the current tab.
 
 New systems and all five studies use **V2**. The [original studies and downloads](https://accreto.tre.systems/archive/2026-12-15/census) remain available. Seed links without a version open with the **V1** browser rules. To see how the [pebble isolation check](https://accreto.tre.systems/physics#versions) affects later encounters, compare the same disk at 5 Myr in [V1](https://accreto.tre.systems/?scenario=solar-analog&seed=20260103&physics=1&age=5) and [V2](https://accreto.tre.systems/?scenario=solar-analog&seed=20260103&physics=2&age=5). Open the controls to see the impact count. Under **Nebula & Star → Physics**, you can switch versions and apply the change to the same seed.
 
@@ -29,14 +29,16 @@ New systems and all five studies use **V2**. The [original studies and downloads
 
 | Control | What to look for |
 | --- | --- |
+| **P** · Setup | Configure preset, seed/URL, optional auto-pause age, disk mass, surface-density slope *p*, metallicity (gas:dust), viscosity *α*, lifetime and formation model with a live `t = 0` disk summary before pressing **Run** (with an optional *Open setup paused on page load* switch). |
 | **D** · Discover | Draw a disk or find the planet that migrated farthest. Ten presets cover single stars, binaries and a triple. |
 | **X** · Analysis | Compare masses, eccentricities and remaining solids. The lineup smooths and separates crowded planets. Analysis shows their measured orbits. |
 | Select a planet · **Esc** to release | Inspect growth, impacts and composition. Follow mode limits playback to keep the orbit readable. Releasing restores the system speed. |
 | Speed slider | Set a target from 0.00001× to 100×. Above 1×, open the clock to see the measured rate. Fast playback runs more steps while keeping the same accuracy settings. |
 | **Flow** | Slide the dashed ring across the disk to read pebble transport. Cyan moves inward, orange moves outward and gold rings mark traps. |
-| **Orrery** | Hold formation and explore the orbits under gravity. Pick a body, then choose **Follow one orbit**. **Formation** returns to the saved moment. |
+| **Orrery** | Hold formation and explore orbits under gravity with live mass, semi-major axis, inclination, period, speed, eccentricity and apsides. Pick a body, choose **Follow one orbit**, or toggle **Axes** (**Z**) for right-handed astronomical X–Y (disk plane) / Z (polar) axes. |
 | **Planet history** | Choose a surviving seed. Play its growth, scrub by sample or jump to a milestone. The gold trace shows log mass. Compare the orbit in cyan with the dashed snow line. |
 | **Replays** | Filter close passes and impacts. Jump to the closest sample or contact. The encounter clock counts orbital time. Motion after impact is illustrative. |
+| **Export CSV / Lab** | Download surviving planet elements and composition as CSV, or export a single-star system as a Z-up barycentric `accreto-lab/v1` JSON checkpoint for [Accreto Lab](https://accreto-lab.tre.systems/). |
 | Epoch clock | Compare system age with elapsed orbital years. Accreto accelerates growth relative to orbits, so a run spanning millions of years cannot establish long-term stability. |
 | **B** then **4** | Compare scattered light and a 1.3 mm dust illustration edge-on. Visible grains are tracers. Impacts use physical radii even when planets look larger. |
 | **V** | Compare the lineup with the Solar System. |
@@ -55,6 +57,7 @@ The [physics guide](https://accreto.tre.systems/physics) explains the model and 
 | How much material stays in the outer disk? | [Migration and dust](https://accreto.tre.systems/balance) | <a name="reproducing-the-migration-and-dust-study"></a>[Paired disks](studies/README.md#reproducing-the-migration-and-dust-study) |
 | What survives after the gas clears? | [Orbital stability](https://accreto.tre.systems/stability) | <a name="reproducing-the-independent-orbit-tests"></a>[Independent integrations](studies/README.md#reproducing-the-independent-orbit-tests) |
 | What survives a migrating giant? | [Fogg–Nelson comparison](https://accreto.tre.systems/physics#fogg-nelson) | <a name="reproducing-the-migration-experiments"></a>[Migration experiments](studies/README.md#reproducing-the-migration-experiments) |
+| Why does the Solar Analog over-migrate? | [Kanagawa + rings note](studies/solar-analog.md) | [Paired 12-seed benchmark](studies/README.md#reproducing-the-solar-analog-kanagawa-comparison) |
 
 ## Run locally
 

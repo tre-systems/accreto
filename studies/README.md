@@ -207,3 +207,12 @@ uv run scripts/migration-report.py "$out"
 ```
 
 The report checks the matched inputs and mass partitions, prints the group statistics and writes sorted CSVs to `static/data/`. Each population row pairs a seed and torque multiplier with its control. Outcomes count planets. The article counts systems with at least one qualifying planet. Floating point differences between platforms can change individual encounter histories.
+
+## Reproducing the Solar Analog Kanagawa comparison
+
+See [Why does the Solar System Analog preset over-migrate?](solar-analog.md) for the paired 12-seed test (`186000000–186000011` at `5.55`, `11.1`, and `16.65 Myr`) comparing `Standard`, `Moderate + inertia`, and `Kanagawa + rings` (`model=kanagawa`).
+
+```bash
+npm run build:wasm
+node scripts/solar-kanagawa.mjs 12 static/data/solar-kanagawa.csv
+```

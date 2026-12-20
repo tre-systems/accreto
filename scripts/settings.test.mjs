@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSpeedMeter, sliderToSpeed, speedToSlider } from '../static/controls.js';
-import { linkSettings, shareSettings } from '../static/settings.js';
+import { linkSettings, parseSeedInput, shareSettings } from '../static/settings.js';
 
 test('seed links keep exact inputs, including zero, and drop unused companions and stale overrides', () => {
   const params = new URLSearchParams('view=analysis&age=5&arch=trinary&mb=1&mc=1&osep=18&fine=1&model=free');
@@ -58,6 +58,29 @@ test('the slider preserves fine inspection and reaches 100× at the system limit
     }
     assert.equal(previous, limit);
   }
+});
+
+test('parseSeedInput accepts bare integer seeds, full Share URLs, and query strings', () => {
+  assert.deepEqual(parseSeedInput('20260101'), { seed: '20260101', params: null });
+  assert.deepEqual(parseSeedInput('  42  '), { seed: '42', params: null });
+  const fromUrl = parseSeedInput('https://accreto.tre.systems/?scenario=solar-analog&seed=20260103&d=0.9&p=1.5&physics=2');
+  assert.equal(fromUrl.seed, '20260103');
+  assert.equal(fromUrl.params.get('p'), '1.5');
+  assert.deepEqual(linkSettings(fromUrl.params, []), [
+    ['set_physics_version', '2'], ['set_disk_mass', 0.9], ['set_sigma_slope', 1.5],
+  ]);
+  assert.equal(parseSeedInput('not-a-seed'), null);
+  assert.equal(parseSeedInput('https://accreto.tre.systems/?seed=abc'), null);
+});
+
+test('surface-density slope p is omitted at default 1.0 and preserved when customized', () => {
+  const base = { physics_version: '2', scenario: 'solar-analog', star_architecture: 'single', profile: 'standard', sigma_slope: 1 };
+  const same = new URLSearchParams();
+  shareSettings(same, base, base);
+  assert.equal(same.has('p'), false);
+  const steep = new URLSearchParams();
+  shareSettings(steep, { ...base, sigma_slope: 1.5 }, base);
+  assert.equal(steep.get('p'), '1.5');
 });
 
 test('measured speed uses elapsed orbital years and ignores pauses, resets and long gaps', () => {

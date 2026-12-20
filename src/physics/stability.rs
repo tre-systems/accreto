@@ -96,6 +96,150 @@ impl Simulation {
         }
         self.dynamical_state()
     }
+
+    /// Export the current single-star system directly into Accreto Lab's `accreto-lab/v1` JSON schema,
+    /// rotating Accreto's right-handed Y-up frame `(x, y, z)` to Lab's Z-up frame `(x, -z, y)`
+    /// and transforming to the barycentric inertial frame in AU, solar masses and AU/year.
+    pub(crate) fn export_lab_checkpoint(&self) -> Result<String, AppError> {
+        if self.stars.len() != 1 || self.flyby_star.active {
+            return Err(AppError::Config(
+                "Accreto Lab export requires an isolated single-star system".into(),
+            ));
+        }
+        let star_solar = self.host_mass_solar();
+        let star_rad = star_radius_au(star_solar, self.age_myr);
+
+        let mut kept: Vec<&Body> = self
+            .bodies
+            .iter()
+            .filter(|b| b.alive && !b.is_rogue && b.total_mass_me() >= 0.12)
+            .collect();
+        kept.sort_by(|a, b| a.semi_major_axis_au.total_cmp(&b.semi_major_axis_au));
+        kept.truncate(64);
+        if kept.is_empty() {
+            return Err(AppError::Config(
+                "Need at least one planet (>= 0.12 M_earth) to export to Accreto Lab".into(),
+            ));
+        }
+
+        let kept_ids: std::collections::HashSet<u32> = kept.iter().map(|b| b.id).collect();
+        let mut omitted = 0_usize;
+        let mut omitted_me = 0.0_f64;
+        for b in &self.bodies {
+            if b.alive && !kept_ids.contains(&b.id) {
+                omitted += 1;
+                omitted_me += b.total_mass_me();
+            }
+        }
+
+        // Rotate Accreto (+Y prograde normal) -> Lab (+Z prograde normal): [x, -z, y]
+        let rotate = |v: DVec3| [v.x, -v.z, v.y];
+        let mut rows: Vec<[f64; 7]> = Vec::with_capacity(1 + kept.len());
+        let mut names: Vec<String> = Vec::with_capacity(1 + kept.len());
+        let mut radii: Vec<f64> = Vec::with_capacity(1 + kept.len());
+
+        rows.push([star_solar, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        names.push("Host".into());
+        radii.push(star_rad);
+
+        for b in &kept {
+            let p = rotate(b.pos);
+            let v = rotate(b.vel * CODE_TIME_PER_YEAR);
+            rows.push([b.total_mass_solar(), p[0], p[1], p[2], v[0], v[1], v[2]]);
+            names.push(format!("#{}", b.id));
+            radii.push(b.physical_radius_earth() * EARTH_RADIUS_IN_AU);
+        }
+
+        // Shift to system barycentre so linear momentum and COM are zero
+        let total_mass: f64 = rows.iter().map(|r| r[0]).sum();
+        for col in 1..7 {
+            let mean = rows.iter().map(|r| r[0] * r[col]).sum::<f64>() / total_mass;
+            for r in &mut rows {
+                r[col] -= mean;
+            }
+        }
+
+        let profile = serde_json::to_value(self.config.profile)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "standard".into());
+
+        let payload = serde_json::json!({
+            "schema": "accreto-lab/v1",
+            "units": "AU, solar mass, year (G=4π²)",
+            "frame": "inertial XYZ, initially barycentric",
+            "state": {
+                "name": format!("Accreto {}", self.config.seed),
+                "names": names,
+                "rows": rows,
+                "radii": radii,
+                "epoch": 0.0,
+                "source": {
+                    "kind": "accreto",
+                    "seed": self.config.seed.to_string(),
+                    "profile": profile,
+                    "age_myr": self.age_myr,
+                    "orbital_years": self.orbital_years,
+                    "earth_solar": EARTH_MASS_IN_SOLAR,
+                    "minimumME": 0.12,
+                    "omitted": omitted,
+                    "omittedME": omitted_me,
+                    "limitation": "Exported from Accreto interactive formation. Disk age is not elapsed orbital time; residual gas, growth and collision response are excluded in Lab."
+                }
+            }
+        });
+        serde_json::to_string_pretty(&payload).map_err(|e| AppError::Config(e.to_string()))
+    }
+
+    /// Export surviving bodies (>= 0.015 M_earth) as a clean CSV table for spreadsheet/script analysis.
+    pub(crate) fn export_planets_csv(&self) -> String {
+        let snap = self.snapshot();
+        let mut out = String::with_capacity(2048);
+        out.push_str(&format!(
+            "# Accreto CSV · scenario={} · seed={} · physics=V{} · model={:?} · age_myr={:.4} · orbital_yr={:.2} · gas_frac={:.5} · star_msun={:.3} · disk_mmsn={:.3} · slope={:.2} · z_solar={:.3} · alpha={:.6}\n",
+            snap.scenario.as_str(),
+            snap.seed_str,
+            match self.config.physics_version {
+                PhysicsVersion::V1 => 1,
+                PhysicsVersion::V2 => 2,
+            },
+            self.config.profile,
+            snap.age_myr,
+            snap.orbital_years,
+            snap.gas_fraction,
+            self.config.star_mass_solar,
+            self.config.disk_mass_mmsn,
+            self.config.sigma_slope,
+            self.config.metallicity,
+            self.config.alpha_visc,
+        ));
+        out.push_str("id,label,kind,mass_me,mass_mj,radius_re,density_g_cm3,a_au,e,i_deg,birth_a_au,temp_k,iron_pct,silicate_pct,water_pct,gas_pct,impacts,in_hz,orbit_in_hz\n");
+        for b in &snap.chart_bodies {
+            out.push_str(&format!(
+                "{},\"{}\",{},{:.6},{:.6},{:.4},{:.3},{:.6},{:.5},{:.3},{:.5},{:.1},{:.2},{:.2},{:.2},{:.2},{},{},{}\n",
+                b.id,
+                b.label.replace('"', "\"\""),
+                b.kind_label,
+                b.mass_me,
+                b.mass_mj,
+                b.radius_re,
+                b.density_g_cm3,
+                b.semi_major_axis_au,
+                b.eccentricity,
+                b.inclination_deg,
+                b.birth_a_au,
+                b.temperature_k,
+                b.iron_pct,
+                b.silicate_pct,
+                b.water_pct,
+                b.gas_pct,
+                b.impact_count,
+                b.in_habitable_zone,
+                b.orbit_within_hz,
+            ));
+        }
+        out
+    }
 }
 
 #[wasm_bindgen]
@@ -148,8 +292,60 @@ mod tests {
         assert!(sim.dynamical_state().is_err());
         assert!(sim.export_cutoff(f64::NAN).is_err());
         assert!(sim.export_cutoff(1e-6).is_err());
-        let mut binary = Simulation::new(SimConfig::for_scenario(ScenarioId::Circumbinary));
+        let binary = Simulation::new(SimConfig::for_scenario(ScenarioId::Circumbinary));
+        assert!(binary.export_lab_checkpoint().is_err());
+        let mut binary = binary;
         assert!(binary.export_cutoff(30.).is_err());
         assert_eq!(binary.age_myr, 0.);
+    }
+
+    #[test]
+    fn lab_export_preserves_right_handed_elements_and_zero_barycentre() {
+        let mut sim = Simulation::new(SimConfig::default());
+        sim.bodies.truncate(1);
+        let b = &mut sim.bodies[0];
+        b.iron_me = 1.0;
+        b.silicate_me = 0.0;
+        b.water_me = 0.0;
+        b.gas_me = 0.0;
+        // Inclined prograde orbit in Accreto's internal Y-up frame
+        let inc = 20.0_f64.to_radians();
+        b.pos = DVec3::new(1.5, 0.0, 0.0);
+        let v = (1.0 / 1.5_f64).sqrt();
+        b.vel = DVec3::new(0.0, v * inc.sin(), -v * inc.cos());
+        b.update_elements(1.0);
+
+        let json: serde_json::Value =
+            serde_json::from_str(&sim.export_lab_checkpoint().unwrap()).unwrap();
+        assert_eq!(json["schema"], "accreto-lab/v1");
+        let rows = json["state"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        // Check zero barycentric position & momentum
+        for col in 1..7 {
+            let sum: f64 = rows
+                .iter()
+                .map(|r| r[0].as_f64().unwrap() * r[col].as_f64().unwrap())
+                .sum();
+            assert!(sum.abs() < 1e-14, "col {col} non-zero barycentre: {sum}");
+        }
+        // Check angular momentum direction in Lab Z-up frame matches 20 deg inclination
+        let host = &rows[0];
+        let body = &rows[1];
+        let r = DVec3::new(
+            body[1].as_f64().unwrap() - host[1].as_f64().unwrap(),
+            body[2].as_f64().unwrap() - host[2].as_f64().unwrap(),
+            body[3].as_f64().unwrap() - host[3].as_f64().unwrap(),
+        );
+        let vel = DVec3::new(
+            body[4].as_f64().unwrap() - host[4].as_f64().unwrap(),
+            body[5].as_f64().unwrap() - host[5].as_f64().unwrap(),
+            body[6].as_f64().unwrap() - host[6].as_f64().unwrap(),
+        );
+        let h = r.cross(vel);
+        let lab_inc_deg = (h.z / h.length()).acos().to_degrees();
+        assert!(
+            (lab_inc_deg - 20.0).abs() < 1e-9,
+            "expected 20 deg in Lab Z-up frame, got {lab_inc_deg}"
+        );
     }
 }

@@ -871,7 +871,12 @@
           The <a href="/balance#physics">migration and dust experiments</a> vary
           ring strength and slow the gap-opening contribution as the surrounding gas
           disperses. Moderate + corotation also uses the diffusive torque without
-          the spacing brake. These experimental rates have no fitted occurrence weights.
+          the spacing brake. <strong>Kanagawa + rings</strong> (<code>model=kanagawa</code>)
+          replaces Standard’s Σ<sup>0.45</sup> Type&nbsp;II law with linear local gas scaling,
+          planet inertia and a Kanagawa gap-floor brake alongside tighter gap-limited gas
+          delivery; see the
+          <a href="https://github.com/tre-systems/accreto/blob/main/studies/solar-analog.md" target="_blank" rel="noopener">paired Solar Analog comparison</a>.
+          These experimental rates have no fitted occurrence weights.
         </p>
         <p>
           A period ratio near 3:2 means that the inner planet completes about three orbits
@@ -1703,6 +1708,18 @@
         <p>The lineup smooths semi-major axes and links crowded icons to their
           ruler positions. Belt edges follow the 10th and 90th percentiles of
           member semi-major axes as the group changes.</p>
+        <h3 id="coordinates">Coordinate system and 3D axes</h3>
+        <p>Internally, the integrator and WebGPU renderer use a right-handed
+          <strong>Y-up</strong> frame: the initial protoplanetary disk lies in the
+          internal <em>X–Z</em> plane, prograde orbits move from +<em>X</em> toward
+          −<em>Z</em>, and the disk’s initial angular-momentum vector points along
+          +<em>Y</em>. When you toggle the red <strong>Axes (XYZ)</strong> overlay
+          (<kbd>Z</kbd>, or <strong>Axes</strong> inside Orrery) or export a
+          checkpoint for <a href="https://accreto-lab.tre.systems/">Accreto Lab</a>,
+          Accreto applies the right-handed rotation
+          <code>(X, Y, Z)<sub>astro</sub> = (x, −z, y)<sub>internal</sub></code>
+          so the <em>X–Y</em> plane is the original disk plane (stellar equator) and
+          +<em>Z</em> is the polar axis.</p>
 
         <!-- Diagram 5: Hybrid Pipeline + Log-AU Scale Ruler -->
         <figure class="diagram">

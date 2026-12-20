@@ -53,6 +53,8 @@ pub struct DiskBounds {
     pub outer_trunc_au: f64,
     /// Optional combined effective luminosity (L_sun) of disk-hosting stars at t = 0 (`0.0` = single-star default).
     pub initial_host_lum_solar: f64,
+    /// Surface-density power-law slope p in Sigma_g ~ (r / r_c)^(-p) exp(-r / r_c) (`0.0` = default 1.0).
+    pub sigma_slope: f64,
 }
 
 /// A temporary reduction in gas transport. Only the forcing is prescribed.
@@ -218,9 +220,14 @@ impl DiskGrid {
             r_c_default
         };
 
-        // Self-similar Lynden-Bell & Pringle surface density profile: Sigma ~ (r/r_c)^-1 * exp(-r/r_c)
+        // Self-similar Lynden-Bell & Pringle surface density profile: Sigma ~ (r/r_c)^(-p) * exp(-r/r_c)
         // with smooth inner magnetospheric / Artymowicz-Lubow circumbinary cavity roll-off and
         // optional wide-companion outer tidal truncation taper.
+        let p_slope = if bounds.sigma_slope > 0.0 {
+            bounds.sigma_slope.clamp(0.5, 1.5)
+        } else {
+            1.0
+        };
         let mut sigma_g = [0.0; GRID_BINS];
         let mut raw_mass = 0.0;
         for k in 0..GRID_BINS {
@@ -238,7 +245,7 @@ impl DiskGrid {
                 1.0
             };
             let prof =
-                cavity_taper * outer_taper * libm::pow(rk / r_c, -1.0) * libm::exp(-rk / r_c);
+                cavity_taper * outer_taper * libm::pow(rk / r_c, -p_slope) * libm::exp(-rk / r_c);
             sigma_g[k] = prof;
             raw_mass += prof * area[k];
         }
@@ -1491,6 +1498,7 @@ mod tests {
                 inner_cavity_au: 0.90,
                 outer_trunc_au: 0.0,
                 initial_host_lum_solar: 1.5,
+                sigma_slope: 1.0,
             },
         );
         // Inside the Artymowicz-Lubow cavity edge, pressure rises outward -> eta < 0 (parking trap!)
@@ -1512,6 +1520,7 @@ mod tests {
                 inner_cavity_au: 0.0,
                 outer_trunc_au: 6.2,
                 initial_host_lum_solar: 0.0,
+                sigma_slope: 1.0,
             },
         );
         let sigma_inner = wb_disk.sample_sigma_g(1.5);

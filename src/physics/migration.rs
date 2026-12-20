@@ -243,13 +243,31 @@ impl Simulation {
                     * alpha_rel
                     * libm::pow(sigma_local_rel, 0.45)
                     * libm::pow(r_xz / 3.0, -0.45);
-                let type_ii = if self.config.profile.planet_inertia() {
+                let type_ii = if self.config.profile.kanagawa_migration() {
+                    // Kanagawa, Tanaka & Szuszkiewicz (2018) gap-depth & Syer-Clarke inertia
+                    // attenuation on Type II migration: scales linearly with local gas density
+                    // (replacing Standard's sigma^0.45), with planet inertia B/(B+M_p) and
+                    // gap-floor factor sqrt(g_self) so massive gap-opening giants brake naturally
+                    // instead of plunging into the inner system as the disk depletes.
+                    let inertia = torques::inertia_factor(m_me, sigma_g, r_xz);
+                    let linear_sigma = sigma_local_rel.min(2.5);
+                    0.60 * alpha_rel
+                        * linear_sigma
+                        * libm::pow(r_xz / 3.0, -0.45)
+                        * inertia
+                        * g_self.sqrt()
+                } else if self.config.profile.planet_inertia() {
                     type_ii * torques::inertia_factor(m_me, sigma_g, r_xz)
                 } else {
                     type_ii
                 };
+                let eff_dir = if self.config.profile.kanagawa_migration() {
+                    dir_factor.clamp(-1.0, 1.0)
+                } else {
+                    dir_factor
+                };
                 let mut raw_mig_rate =
-                    (type_i * g_self + type_ii * (1.0 - g_self)) * dir_factor * mig_strength;
+                    (type_i * g_self + type_ii * (1.0 - g_self)) * eff_dir * mig_strength;
 
                 if let Some(regime) = regime {
                     // Replace only the embedded low-mass component. The signed

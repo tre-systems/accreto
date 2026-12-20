@@ -68,7 +68,10 @@ test('the screen, development disks and validation panel retain their design', (
   }
   const choices = read('index.html').match(/<select id="formation-model"[\s\S]*?<\/select>/)[0];
   const profiles = [...choices.matchAll(/option value="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(new Set(profiles), new Set([...growth, ...systems, ...table('balance')].map(s => s.profile)));
+  assert.deepEqual(
+    new Set(profiles),
+    new Set([...growth, ...systems, ...table('balance'), ...table('solar-kanagawa')].map(s => s.profile)),
+  );
   const urls = new Set();
   for (const group of Map.groupBy(systems, s => s.seed).values()) {
     for (const s of group) {

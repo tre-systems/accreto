@@ -187,6 +187,7 @@ pub enum FormationModel {
     Partial,
     Moderate,
     ModerateDrift,
+    Kanagawa,
 }
 
 impl FormationModel {
@@ -194,7 +195,7 @@ impl FormationModel {
         match self {
             Self::Structured | Self::Balanced => Some(2.),
             Self::FaintRings | Self::Partial => Some(0.5),
-            Self::Moderate | Self::ModerateDrift => Some(1.),
+            Self::Moderate | Self::ModerateDrift | Self::Kanagawa => Some(1.),
             _ => None,
         }
     }
@@ -202,9 +203,17 @@ impl FormationModel {
     pub(crate) fn planet_inertia(self) -> bool {
         matches!(
             self,
-            Self::Inertia | Self::Partial | Self::Moderate | Self::ModerateDrift
+            Self::Inertia | Self::Partial | Self::Moderate | Self::ModerateDrift | Self::Kanagawa
         )
     }
+
+    pub(crate) fn kanagawa_migration(self) -> bool {
+        matches!(self, Self::Kanagawa)
+    }
+}
+
+fn default_sigma_slope() -> f64 {
+    1.0
 }
 
 /// Numerical rules for a seeded run, independent of the formation experiment.
@@ -267,6 +276,9 @@ pub struct SimConfig {
     pub migration_strength: f64,
     /// Shakura-Sunyaev viscous turbulence alpha (~2e-4 to 1.2e-3).
     pub alpha_visc: f64,
+    /// Power-law surface-density slope p in Sigma_g ~ (r / r_c)^(-p) exp(-r / r_c) (0.5 - 1.5; default 1.0).
+    #[serde(default = "default_sigma_slope")]
+    pub sigma_slope: f64,
     /// Deterministic RNG seed.
     pub seed: u64,
 }
@@ -292,6 +304,7 @@ impl SimConfig {
                 disk_lifetime_myr: 4.8,
                 migration_strength: 0.55,
                 alpha_visc: 4.0e-4,
+                sigma_slope: 1.0,
                 seed: 2026_0101,
             },
             ScenarioId::CompactSuperEarths => Self {
@@ -311,6 +324,7 @@ impl SimConfig {
                 disk_lifetime_myr: 5.5,
                 migration_strength: 1.15,
                 alpha_visc: 3.5e-4,
+                sigma_slope: 1.0,
                 seed: 2026_0202,
             },
             ScenarioId::HotJupiter => Self {
@@ -330,6 +344,7 @@ impl SimConfig {
                 disk_lifetime_myr: 6.8,
                 migration_strength: 2.20,
                 alpha_visc: 1.25e-3,
+                sigma_slope: 1.0,
                 seed: 2026_0303,
             },
             ScenarioId::HeavyMultiGiant => Self {
@@ -349,6 +364,7 @@ impl SimConfig {
                 disk_lifetime_myr: 5.8,
                 migration_strength: 0.65,
                 alpha_visc: 4.5e-4,
+                sigma_slope: 1.0,
                 seed: 2026_0404,
             },
             ScenarioId::MetalPoorRocky => Self {
@@ -368,6 +384,7 @@ impl SimConfig {
                 disk_lifetime_myr: 2.6,
                 migration_strength: 0.50,
                 alpha_visc: 3.5e-4,
+                sigma_slope: 1.0,
                 seed: 2026_0505,
             },
             ScenarioId::GrandTack => Self {
@@ -387,6 +404,7 @@ impl SimConfig {
                 disk_lifetime_myr: 4.8,
                 migration_strength: 0.72,
                 alpha_visc: 3.2e-4,
+                sigma_slope: 1.0,
                 seed: 2026_0606,
             },
             ScenarioId::TrappistResonant => Self {
@@ -406,6 +424,7 @@ impl SimConfig {
                 disk_lifetime_myr: 4.6,
                 migration_strength: 0.72,
                 alpha_visc: 2.6e-4,
+                sigma_slope: 1.0,
                 seed: 2026_0708,
             },
             ScenarioId::Circumbinary => Self {
@@ -425,6 +444,7 @@ impl SimConfig {
                 disk_lifetime_myr: 5.0,
                 migration_strength: 0.72,
                 alpha_visc: 4.0e-4,
+                sigma_slope: 1.0,
                 seed: 2026_0808,
             },
             ScenarioId::WideBinary => Self {
@@ -444,6 +464,7 @@ impl SimConfig {
                 disk_lifetime_myr: 4.6,
                 migration_strength: 0.55,
                 alpha_visc: 4.0e-4,
+                sigma_slope: 1.0,
                 seed: 2026_0909,
             },
             ScenarioId::HierarchicalTrinary => Self {
@@ -463,6 +484,7 @@ impl SimConfig {
                 disk_lifetime_myr: 4.8,
                 migration_strength: 0.65,
                 alpha_visc: 4.0e-4,
+                sigma_slope: 1.0,
                 seed: 2026_1010,
             },
         }

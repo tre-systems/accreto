@@ -4,6 +4,13 @@ All notable changes to Accreto are documented in this file.
 
 ## [Unreleased]
 
+### Researcher Controls, Orrery & Solar Analog Migration (2026-12-20)
+- **Orrery telemetry & astronomical 3D axes:** Added live **Mass**, **Semi-major axis**, and **Inclination** to the Orrery target readout, plus toggleable thin crimson astronomical **X, Y, Z axes** (`Z` key, Orrery **Axes** button, and `Overlays & Graphics` switch) mapped right-handedly from internal Y-up via `(X, Y, Z)_astro = (x, −z, y)_internal` with AU ticks and camera-aligned labels.
+- **Pre-run Disk & Run Setup (`P`):** Added a native modal setup dialog (`?setup=1` or persisted *Open setup paused on page load* preference) exposing **Surface Density Slope (`p`)**, **Viscosity (`α`)**, live **Gas : Dust** ratio readouts, optional **Auto-pause at age (Myr)** (up to `1,000 Myr`), and a live `t = 0` initial disk summary before pressing **Run Simulation**.
+- **In-app Seed/URL replay & data exports:** Added a **Seed / Share URL** replay input accepting either bare seed integers or pasted `Share Seed` links directly inside the UI, plus **Export CSV** (planet table) and **Export to Lab** (`accreto-lab/v1` Z-up barycentric JSON checkpoint).
+- **Kanagawa + rings (`model=kanagawa`):** Added a new formation model combining moderate evolving dust rings, linear-Σ planet-inertia & gap-floor-damped Type II migration, and tighter gap-floor gas delivery, backed by a paired 12-seed Solar Analog benchmark (`studies/solar-analog.md`, `static/data/solar-kanagawa.csv`) while preserving V1/V2 replay fingerprints bit-for-bit.
+- **UI polish:** Fixed 2-line wrapping on the `Analysis ↗` chart header button and kept the collapsed top-left `⚙` cog subtly visible so touch/iPad users don’t lose controls.
+
 ### Visualization & Multiscale Rendering
 - Added **sublinear distance-adaptive semantic zoom** (`r_vis ∝ d^0.80` in free-cam, smooth handoff to true perspective close-up on planet focus) so planets keep a clean, comfortable screen size across zoom while shrinking toward true physical AU to reveal inner orbits and dust wakes.
 - Added an opt-in **1:1 True Scale** mode (`Scale: Adaptive | True Scale` in the `⚙` drawer) rendering exact physical planetary and stellar radii with telescope-style photometric glints and optical stellar corona at system scale, plus seamless close-up inspection on click.

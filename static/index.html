@@ -131,8 +131,11 @@
         </button>
       </div>
       <div id="story-launch" class="glass-card view-switch">
+        <button type="button" id="setup-open" aria-haspopup="dialog" title="Configure disk, seed, and stop age before running (P)">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="1.8" fill="currentColor"/><circle cx="13" cy="10" r="1.8" fill="currentColor"/><circle cx="8" cy="15" r="1.8" fill="currentColor"/></svg>Setup
+        </button>
         <button type="button" id="history-open" aria-haspopup="dialog">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6a8 8 0 1 1 0 8M3 2v5h5M10 6v4l3 2"/></svg>Planet history
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6a8 8 0 1 1 0 8M3 2v5h5M10 6v4l3 2"/></svg>History
         </button>
         <button type="button" id="replays-open" aria-haspopup="dialog">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l12 7-12 7Z"/></svg>Replays <span id="replay-count">0</span>
@@ -155,17 +158,23 @@
         <div class="view-row"><strong id="orbit-elapsed"></strong><span id="orbit-rate"></span></div>
         <select id="orbit-body" aria-label="Body to track"></select>
         <dl id="orbit-stats">
+          <div><dt>Mass</dt><dd id="orbit-mass"></dd></div>
+          <div><dt>Semi-major axis</dt><dd id="orbit-a"></dd></div>
+          <div><dt>Inclination</dt><dd id="orbit-inc"></dd></div>
           <div><dt>Period</dt><dd id="orbit-period"></dd></div>
           <div><dt>Speed</dt><dd id="orbit-speed"></dd></div>
           <div><dt>Eccentricity</dt><dd id="orbit-e"></dd></div>
           <div><dt>Periapsis</dt><dd id="orbit-near"></dd></div>
           <div><dt>Apoapsis</dt><dd id="orbit-far"></dd></div>
         </dl>
-        <button type="button" id="orbit-lap">Follow one orbit</button>
+        <div class="orrery-actions">
+          <button type="button" id="orbit-lap">Follow one orbit</button>
+          <button type="button" id="orrery-axes-btn" aria-pressed="false" title="Toggle astronomical X, Y, Z axes (Z)">Axes</button>
+        </div>
         <div role="status" id="orbit-status"></div>
         <details><summary>How the clock works</summary>
           <p>Gravity moves the bodies while growth and disk evolution pause. Formation returns you to the saved moment.</p>
-          <p>The menu shows starting distances. Periapsis is the nearest point of the current ellipse and apoapsis is the farthest. Eccentricity measures how far it departs from a circle. The button follows a full turn in the starting orbital plane. Other bodies can change the timing.</p>
+          <p>The menu shows starting distances. Inclination is measured relative to the initial disk plane (X–Y, with Z polar). Periapsis is the nearest point of the current ellipse and apoapsis is the farthest. Eccentricity measures how far it departs from a circle. The button follows a full turn in the starting orbital plane. Other bodies can change the timing.</p>
         </details>
       </section>
     </aside>
@@ -234,10 +243,26 @@
         </div>
 
         <div class="lab-launch">
+          <button id="open-setup" type="button" aria-haspopup="dialog" title="Configure disk and seed before running (P)">Setup <span>↗</span></button>
           <button id="open-discover" type="button" aria-haspopup="dialog">Discover <span>↗</span></button>
           <button id="open-compare" type="button" aria-haspopup="dialog">Compare <span>↗</span></button>
           <button id="open-analysis" type="button" aria-haspopup="dialog" title="Orbital analysis (X)">Analysis <span>↗</span></button>
         </div>
+
+        <form id="seed-form" class="control seed-row" autocomplete="off">
+          <label for="seed-input">Seed</label>
+          <input
+            id="seed-input"
+            name="seed"
+            type="text"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            enterkeyhint="go"
+            placeholder="Seed or Share URL"
+          />
+          <button id="seed-load-btn" type="submit" class="mini-pill" title="Replay from pasted seed or Share URL">Replay</button>
+        </form>
 
         <!-- Playback + Speed -->
         <div class="control">
@@ -367,10 +392,21 @@
               <span id="migration-readout" class="readout">0.55×</span>
             </div>
             <div class="control">
+              <label for="slope-slider">Density Slope</label>
+              <input id="slope-slider" type="range" min="0.50" max="1.50" step="0.05" value="1.00" />
+              <span id="slope-readout" class="readout">r⁻¹.⁰⁰</span>
+            </div>
+            <div class="control">
+              <label for="alpha-slider">Viscosity α</label>
+              <input id="alpha-slider" type="range" min="-3.70" max="-2.90" step="0.01" value="-3.398" />
+              <span id="alpha-readout" class="readout">4.0×10⁻⁴</span>
+            </div>
+            <div class="control">
               <label for="formation-model">Model</label>
               <select id="formation-model" aria-label="Formation model">
                 <option value="standard">Standard</option>
                 <optgroup label="Migration and dust" data-study="/balance#physics">
+                  <option value="kanagawa">Kanagawa + rings</option>
                   <option value="inertia">Giant inertia</option>
                   <option value="faint-rings">Weak rings</option>
                   <option value="partial">Weak + inertia</option>
@@ -447,6 +483,10 @@
               <input id="toggle-orbits" type="checkbox" class="switch" role="switch" checked />
             </div>
             <div class="control compact">
+              <label for="toggle-axes">Axes (XYZ)</label>
+              <input id="toggle-axes" type="checkbox" class="switch" role="switch" />
+            </div>
+            <div class="control compact">
               <label for="toggle-chart">Mass Plot</label>
               <input id="toggle-chart" type="checkbox" class="switch" role="switch" checked />
             </div>
@@ -454,8 +494,8 @@
               <label for="toggle-clock">Clock</label>
               <input id="toggle-clock" type="checkbox" class="switch" role="switch" checked />
             </div>
-            <div class="control compact full-span">
-              <label for="toggle-lineup">Bottom Lineup Strip</label>
+            <div class="control compact">
+              <label for="toggle-lineup">Lineup Strip</label>
               <input id="toggle-lineup" type="checkbox" class="switch" role="switch" checked />
             </div>
           </div>
@@ -554,6 +594,22 @@
             title="Download high-resolution PNG portrait of this solar system"
           >
             Save Poster
+          </button>
+          <button
+            id="export-csv-btn"
+            type="button"
+            class="doclink"
+            title="Download surviving planet elements and composition as CSV"
+          >
+            Export CSV
+          </button>
+          <button
+            id="export-lab-btn"
+            type="button"
+            class="doclink"
+            title="Download Accreto Lab JSON checkpoint (Z-up barycentric AU/yr)"
+          >
+            Export to Lab
           </button>
           <button
             id="shortcuts-btn"
@@ -979,10 +1035,12 @@
         <div><dt><kbd>C</kbd> / <kbd>,</kbd></dt><dd>Toggle controls</dd></div>
         <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Camera viewpoints</dd></div>
         <div><dt><kbd>D</kbd></dt><dd>Discover &amp; compare</dd></div>
+        <div><dt><kbd>P</kbd></dt><dd>Disk &amp; run setup</dd></div>
         <div><dt><kbd>X</kbd></dt><dd>Orbital analysis</dd></div>
         <div><dt><kbd>A</kbd></dt><dd>Toggle Autopilot</dd></div>
         <div><dt><kbd>B</kbd></dt><dd>Disk light / 1.3 mm dust</dd></div>
-        <div><dt><kbd>O</kbd> / <kbd>S</kbd> / <kbd>H</kbd> / <kbd>G</kbd></dt><dd>Orbits / Snow / HZ / Gas</dd></div>
+        <div><dt><kbd>O</kbd> / <kbd>Z</kbd></dt><dd>Orbits / X-Y-Z Axes</dd></div>
+        <div><dt><kbd>S</kbd> / <kbd>H</kbd> / <kbd>G</kbd></dt><dd>Snow / HZ / Gas</dd></div>
         <div><dt><kbd>M</kbd> / <kbd>T</kbd> / <kbd>L</kbd> / <kbd>V</kbd></dt><dd>Plot / Clock / Lineup / Solar Ref</dd></div>
         <div><dt><kbd>R</kbd> / <kbd>Shift+R</kbd></dt><dd>Reset view / Restart</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>Close panel / selection</dd></div>
@@ -1023,6 +1081,136 @@
         ✕
       </button>
     </aside>
+
+    <!-- Pre-run Disk & Seed Setup Modal (native top-layer modal dialog) -->
+    <dialog id="setup-dialog" aria-labelledby="setup-title" closedby="any">
+      <form id="setup-form" class="setup-sheet" novalidate>
+        <header class="setup-head">
+          <div>
+            <h1 id="setup-title">Disk &amp; Run Setup</h1>
+            <p class="setup-sub">Review or adjust initial nebula parameters, paste a seed or replay link, and choose when to stop before pressing Run.</p>
+          </div>
+          <button id="setup-close" type="button" class="close-btn" aria-label="Close setup">✕</button>
+        </header>
+
+        <div class="setup-grid">
+          <fieldset class="setup-section">
+            <legend>Scenario &amp; Seed</legend>
+            <div class="setup-field">
+              <label for="setup-scenario">Preset</label>
+              <select id="setup-scenario" name="scenario"></select>
+            </div>
+            <div class="setup-field">
+              <label for="setup-seed">Seed or pasted Share URL</label>
+              <div class="setup-inline">
+                <input
+                  id="setup-seed"
+                  name="seed"
+                  type="text"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  enterkeyhint="next"
+                  aria-describedby="setup-seed-hint"
+                />
+                <button id="setup-random-seed" type="button" class="mini-pill">Random</button>
+              </div>
+              <small id="setup-seed-hint" class="setup-hint">Accepts a seed integer or a full copied Share Seed link.</small>
+            </div>
+            <div class="setup-field">
+              <label for="setup-stop-age">Auto-pause at age (Myr, optional)</label>
+              <input
+                id="setup-stop-age"
+                name="stop_age"
+                type="number"
+                inputmode="decimal"
+                min="0"
+                max="1000"
+                step="any"
+                placeholder="No limit (runs indefinitely)"
+              />
+            </div>
+            <div class="setup-field">
+              <label for="setup-model">Formation model</label>
+              <select id="setup-model" name="model"></select>
+            </div>
+            <div class="setup-field">
+              <label for="setup-fine">Post-gas gravity steps</label>
+              <select id="setup-fine" name="fine">
+                <option value="normal">Standard steps</option>
+                <option value="fine">Fine steps · slower</option>
+              </select>
+            </div>
+          </fieldset>
+
+          <fieldset class="setup-section">
+            <legend>Protoplanetary Disk</legend>
+            <div class="setup-slider-row">
+              <label for="setup-star-mass">Star Mass</label>
+              <input id="setup-star-mass" name="star_mass" type="range" min="0.10" max="2.00" step="0.01" />
+              <output id="setup-star-mass-out" for="setup-star-mass" class="tabular"></output>
+            </div>
+            <div class="setup-slider-row">
+              <label for="setup-disk-mass">Disk Mass (MMSN)</label>
+              <input id="setup-disk-mass" name="disk_mass" type="range" min="0.30" max="3.00" step="0.01" />
+              <output id="setup-disk-mass-out" for="setup-disk-mass" class="tabular"></output>
+            </div>
+            <div class="setup-slider-row">
+              <label for="setup-slope">Surface Density Slope</label>
+              <input id="setup-slope" name="sigma_slope" type="range" min="0.50" max="1.50" step="0.05" />
+              <output id="setup-slope-out" for="setup-slope" class="tabular"></output>
+            </div>
+            <div class="setup-slider-row">
+              <label for="setup-metallicity">Metallicity / Gas:Dust</label>
+              <input id="setup-metallicity" name="metallicity" type="range" min="0.25" max="3.00" step="0.01" />
+              <output id="setup-metallicity-out" for="setup-metallicity" class="tabular"></output>
+            </div>
+            <div class="setup-slider-row">
+              <label for="setup-alpha">Viscosity α</label>
+              <input id="setup-alpha" name="alpha_visc" type="range" min="-3.70" max="-2.90" step="0.01" />
+              <output id="setup-alpha-out" for="setup-alpha" class="tabular"></output>
+            </div>
+            <div class="setup-slider-row">
+              <label for="setup-lifetime">Gas Disk Lifetime</label>
+              <input id="setup-lifetime" name="lifetime" type="range" min="1.5" max="10.0" step="0.1" />
+              <output id="setup-lifetime-out" for="setup-lifetime" class="tabular"></output>
+            </div>
+            <div class="setup-slider-row">
+              <label for="setup-migration">Migration Torque</label>
+              <input id="setup-migration" name="migration" type="range" min="0.00" max="2.50" step="0.01" />
+              <output id="setup-migration-out" for="setup-migration" class="tabular"></output>
+            </div>
+          </fieldset>
+        </div>
+
+        <section class="setup-summary" aria-label="Derived initial disk properties">
+          <h2>Initial Disk Summary (t = 0)</h2>
+          <dl class="setup-metrics tabular">
+            <div><dt>Total gas</dt><dd id="sum-gas">—</dd></div>
+            <div><dt>Total solids</dt><dd id="sum-solids">—</dd></div>
+            <div><dt>Gas : Dust (bulk)</dt><dd id="sum-gd-bulk">—</dd></div>
+            <div><dt>Gas : Dust (in / out)</dt><dd id="sum-gd-split">—</dd></div>
+            <div><dt>Σg at 1 AU</dt><dd id="sum-sigma1">—</dd></div>
+            <div><dt>Water snow line</dt><dd id="sum-snow">—</dd></div>
+            <div><dt>Radial grid</dt><dd id="sum-extent">—</dd></div>
+            <div><dt>Profile</dt><dd id="sum-profile">—</dd></div>
+          </dl>
+        </section>
+
+        <p id="setup-error" class="setup-error" role="status" aria-live="polite"></p>
+
+        <footer class="setup-footer">
+          <label class="setup-pref">
+            <input id="setup-start-paused" type="checkbox" />
+            <span>Open setup paused on page load</span>
+          </label>
+          <div class="setup-actions">
+            <button id="setup-apply-paused" type="button" class="mini-pill">Load Paused (t = 0)</button>
+            <button id="setup-run" type="submit" class="reseed-pill" autofocus>Run Simulation ▶</button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
 
     <!-- Hoisted Lineup Tooltip (top-level fixed outside #system-lineup stacking context!) -->
     <div id="lineup-tooltip" class="lineup-tooltip" role="tooltip" hidden></div>
