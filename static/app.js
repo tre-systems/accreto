@@ -1727,6 +1727,9 @@ async function boot() {
         if (inspectorCard.hidden) setInspectorExpanded(false);
         inspectorCard.hidden = false;
         inspName.textContent = sel.label;
+        inspName.title = sel.designation && tel.naming_collection
+          ? `${tel.naming_collection} collection · Orbit ${sel.designation}`
+          : '';
         const orbit = sel.resolved_orbit ? sel.semi_major_axis_au : null;
         const showingHistory = point && (!narrowInspector.matches || expandInspector.getAttribute('aria-expanded') === 'true');
         inspKind.textContent = showingHistory ? `Now · ${sel.kind_label}` : narrowInspector.matches

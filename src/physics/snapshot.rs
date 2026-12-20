@@ -175,25 +175,32 @@ impl Simulation {
         let mut sub_neptune_count = 0usize;
         let mut rocky_planet_count = 0usize;
 
+        let (naming_collection, planet_names) =
+            naming::assign_planet_names(self.config.seed, &self.bodies, &major_indices);
+
         let axes: Vec<_> = self.bodies.iter().map(|b| self.guide_axis(b)).collect();
         let make_snapshot =
             |idx: usize, rank: Option<usize>, include_origin: bool| -> PlanetSnapshot {
                 let b = &self.bodies[idx];
                 let kind = b.classify();
                 let total = b.total_mass_me().max(1e-9);
+                let designation = if b.is_rogue {
+                    None
+                } else {
+                    rank.and_then(|r| (r < 25).then(|| ((b'b' + r as u8) as char).to_string()))
+                };
                 let label = if b.is_rogue {
                     "Rogue Intruder".to_string()
+                } else if let Some(name) = planet_names.get(&b.id) {
+                    name.clone()
+                } else if !b.resolved_orbit {
+                    format!("Body #{:03}", b.id)
+                } else if rank.is_some() {
+                    format!("Planet #{:03}", b.id)
+                } else if kind == BodyKind::Planetesimal {
+                    format!("Planetesimal #{:03}", b.id)
                 } else {
-                    match rank {
-                        Some(r) if r < 25 => {
-                            let letter = (b'b' + r as u8) as char;
-                            format!("Accreto {letter}")
-                        }
-                        _ if !b.resolved_orbit => format!("Body #{:03}", b.id),
-                        _ if rank.is_some() => format!("Planet #{:03}", b.id),
-                        _ if kind == BodyKind::Planetesimal => format!("Planetesimal #{:03}", b.id),
-                        _ => format!("Embryo #{:03}", b.id),
-                    }
+                    format!("Embryo #{:03}", b.id)
                 };
                 // Reference band for solid worlds, independent of their current model temperature.
                 let (in_hz, orbit_within_hz) = b.hz_membership(self.hz_inner, self.hz_outer);
@@ -201,6 +208,7 @@ impl Simulation {
                 PlanetSnapshot {
                     id: b.id,
                     label,
+                    designation,
                     kind,
                     kind_label: kind.label(),
                     mass_me: b.total_mass_me(),
@@ -318,6 +326,7 @@ impl Simulation {
             star_architecture: self.config.star_architecture,
             star_architecture_label: self.config.star_architecture.label(),
             seed_str: self.config.seed.to_string(),
+            naming_collection,
             epoch,
             epoch_label: epoch.roman_label(),
             epoch_summary: epoch.summary(),

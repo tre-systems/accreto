@@ -89,8 +89,9 @@ function drawPoster(c, tel, showSolarRef) {
   c.fillText(`ACCRETO  ·  ${tel.scenario_label || 'Solar System Analog'}`, 42, 26);
   c.fillStyle = 'rgba(199, 210, 254, 0.78)';
   c.font = '500 13px -apple-system, BlinkMacSystemFont, sans-serif';
+  const collectionTag = tel.naming_collection ? `  ·  ${tel.naming_collection}` : '';
   c.fillText(
-    `Epoch ${tel.epoch_label}  ·  ${formatAge(tel.age_myr || 0)}  ·  ${starSummary}  ·  Seed ${tel.seed_str || ''}  ·  V${tel.physics_version}`,
+    `Epoch ${tel.epoch_label}  ·  ${formatAge(tel.age_myr || 0)}  ·  ${starSummary}${collectionTag}  ·  Seed ${tel.seed_str || ''}  ·  V${tel.physics_version}`,
     42,
     56,
   );

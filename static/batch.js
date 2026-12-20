@@ -350,7 +350,8 @@ function createRunRow(seed, job) {
       row.classList.remove('running');
       progressTrack.hidden = true;
       const stats = analyzeSystem(tel);
-      sub.textContent = `${tel.host_mass_solar.toFixed(2)} M☉ · ${tel.age_myr.toFixed(2)} Myr · ${(elapsedMs / 1000).toFixed(1)}s`;
+      const colNote = tel.naming_collection ? ` · ${tel.naming_collection}` : '';
+      sub.textContent = `${tel.host_mass_solar.toFixed(2)} M☉${colNote} · ${tel.age_myr.toFixed(2)} Myr · ${(elapsedMs / 1000).toFixed(1)}s`;
       counts.textContent = `${stats.planets.length} pl · ${stats.giants.length} GG · ${tel.total_impacts} imp`;
       badges.replaceChildren();
       if (stats.hasHotJupiter) badges.append(makeTag('Hot Jupiter', 'hj', 'Gas giant (or ≥50 M⊕) orbiting inside 0.1 AU'));

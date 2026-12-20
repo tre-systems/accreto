@@ -132,6 +132,16 @@ impl Simulation {
             }
         }
 
+        let major_indices: Vec<usize> = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.is_counted_planet())
+            .map(|(idx, _)| idx)
+            .collect();
+        let (_, planet_names) =
+            naming::assign_planet_names(self.config.seed, &self.bodies, &major_indices);
+
         // Rotate Accreto (+Y prograde normal) -> Lab (+Z prograde normal): [x, -z, y]
         let rotate = |v: DVec3| [v.x, -v.z, v.y];
         let mut rows: Vec<[f64; 7]> = Vec::with_capacity(1 + kept.len());
@@ -146,7 +156,12 @@ impl Simulation {
             let p = rotate(b.pos);
             let v = rotate(b.vel * CODE_TIME_PER_YEAR);
             rows.push([b.total_mass_solar(), p[0], p[1], p[2], v[0], v[1], v[2]]);
-            names.push(format!("#{}", b.id));
+            names.push(
+                planet_names
+                    .get(&b.id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("#{}", b.id)),
+            );
             radii.push(b.physical_radius_earth() * EARTH_RADIUS_IN_AU);
         }
 
@@ -200,9 +215,10 @@ impl Simulation {
             .unwrap_or_else(|| "standard".into());
         let mut out = String::with_capacity(2048);
         out.push_str(&format!(
-            "# Accreto CSV · scenario={} · seed={} · physics=V{} · model={} · age_myr={:.4} · orbital_yr={:.2} · gas_frac={:.5} · star_msun={:.3} · disk_mmsn={:.3} · slope={:.2} · z_solar={:.3} · alpha={:.6}\n",
+            "# Accreto CSV · scenario={} · seed={} · collection={} · physics=V{} · model={} · age_myr={:.4} · orbital_yr={:.2} · gas_frac={:.5} · star_msun={:.3} · disk_mmsn={:.3} · slope={:.2} · z_solar={:.3} · alpha={:.6}\n",
             snap.scenario.as_str(),
             snap.seed_str,
+            snap.naming_collection,
             match self.config.physics_version {
                 PhysicsVersion::V1 => 1,
                 PhysicsVersion::V2 => 2,

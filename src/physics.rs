@@ -19,6 +19,7 @@ pub mod experiments;
 mod forward;
 mod growth;
 mod migration;
+mod naming;
 pub(crate) mod orrery;
 mod recording;
 mod seeding;
@@ -347,6 +348,8 @@ pub struct ImpactEvent {
 pub struct PlanetSnapshot {
     pub id: u32,
     pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub designation: Option<String>,
     pub kind: BodyKind,
     pub kind_label: &'static str,
     pub mass_me: f64,
@@ -464,6 +467,7 @@ pub struct SystemTelemetry {
     pub star_architecture: StarArchitecture,
     pub star_architecture_label: &'static str,
     pub seed_str: String,
+    pub naming_collection: &'static str,
     pub epoch: FormationEpoch,
     pub epoch_label: &'static str,
     pub epoch_summary: &'static str,
