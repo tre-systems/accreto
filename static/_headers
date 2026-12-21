@@ -11,11 +11,16 @@
 /index.html
   Cache-Control: no-cache
 
+/archive/*
+  X-Robots-Tag: noindex
+
 /archive/2026-12-15/data/*
   Cache-Control: no-cache
+  X-Robots-Tag: noindex
 
 /data/*
   Cache-Control: no-cache
+  X-Robots-Tag: noindex
 
 /sw.js
   Cache-Control: no-cache
