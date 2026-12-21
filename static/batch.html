@@ -423,8 +423,8 @@
           </div>
 
           <div class="field">
-            <label for="batch-age">Target Age (Myr)</label>
-            <input id="batch-age" name="age" type="number" min="0.5" max="100" step="any" value="16.65" />
+            <label for="batch-age" title="Target formation age up to 500 Myr (after gas clears, 1 Myr = 56 orbital yr)">Target Age (Myr)</label>
+            <input id="batch-age" name="age" type="number" min="0.5" max="500" step="any" value="16.65" />
           </div>
 
           <div class="field">
@@ -511,7 +511,7 @@
           <span class="legend-item"><i class="swatch" style="background:#f5d28e"></i>Gas Giant</span>
           <span class="legend-item"><i class="swatch" style="background:rgba(110,231,183,0.45)"></i>Mature HZ</span>
           <span class="legend-item"><i class="swatch" style="background:#6be6ff"></i>Snow line</span>
-          <span>Hover or tap any planet dot for details · Shared log axis: 0.04 → 60 AU (0.01 AU floor for close-in worlds) · <code>GG</code> = gas giant (≥50 M⊕), <code>Tight pair</code> = adjacent a₂/a₁ &lt; 1.18</span>
+          <span>Hover or tap any planet dot for details · Shared log axis: 0.04 → 60 AU (0.01 AU floor for close-in worlds) · <code>GG</code> = gas giant (≥50 M⊕), <code>★</code> = lost to star, <code>ej</code> = ejected, <code>Tight pair</code> = adjacent a₂/a₁ &lt; 1.18</span>
         </div>
         <div id="gallery-list" class="gallery-list">
           <div class="empty-hint">

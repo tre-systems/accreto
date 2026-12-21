@@ -352,7 +352,11 @@ function createRunRow(seed, job) {
       const stats = analyzeSystem(tel);
       const colNote = tel.naming_collection ? ` · ${tel.naming_collection}` : '';
       sub.textContent = `${tel.host_mass_solar.toFixed(2)} M☉${colNote} · ${tel.age_myr.toFixed(2)} Myr · ${(elapsedMs / 1000).toFixed(1)}s`;
-      counts.textContent = `${stats.planets.length} pl · ${stats.giants.length} GG · ${tel.total_impacts} imp`;
+      const losses = [];
+      if (tel.accreted_by_star_count) losses.push(`${tel.accreted_by_star_count}★`);
+      if (tel.ejected_count) losses.push(`${tel.ejected_count} ej`);
+      counts.textContent = `${stats.planets.length} pl · ${stats.giants.length} GG · ${tel.total_impacts} imp${losses.length ? ' · ' + losses.join(' · ') : ''}`;
+      counts.title = `${stats.planets.length} planets, ${stats.giants.length} gas giants, ${tel.total_impacts} impacts, ${tel.accreted_by_star_count ?? 0} lost to star, ${tel.ejected_count ?? 0} ejected`;
       badges.replaceChildren();
       if (stats.hasHotJupiter) badges.append(makeTag('Hot Jupiter', 'hj', 'Gas giant (or ≥50 M⊕) orbiting inside 0.1 AU'));
       else if (stats.hasWarmGiant) badges.append(makeTag('Warm Giant', 'warm', 'Gas giant (or ≥50 M⊕) orbiting inside 2.0 AU'));
@@ -412,7 +416,7 @@ function exportCsv() {
   if (!activeRun || !activeRun.results.length) return;
   const header = [
     'seed', 'scenario', 'model', 'physics', 'age_myr', 'orbital_years', 'star_mass_solar',
-    'gas_fraction', 'total_impacts', 'planet_label', 'kind', 'mass_me', 'radius_re',
+    'gas_fraction', 'total_impacts', 'star_lost', 'ejected', 'planet_label', 'kind', 'mass_me', 'radius_re',
     'a_au', 'ecc', 'inc_deg', 'water_pct', 'gas_pct', 'planet_impacts', 'in_hz',
   ];
   const lines = [header.join(',')];
@@ -422,7 +426,7 @@ function exportCsv() {
     const common = [
       seed, cfg.scenario, cfg.profile, `V${cfg.physics_version}`,
       tel.age_myr.toFixed(4), tel.orbital_years.toFixed(2), tel.host_mass_solar.toFixed(3),
-      tel.gas_fraction.toFixed(4), tel.total_impacts,
+      tel.gas_fraction.toFixed(4), tel.total_impacts, tel.accreted_by_star_count ?? 0, tel.ejected_count ?? 0,
     ];
     if (!planets.length) {
       lines.push([...common, '', '', '', '', '', '', '', '', '', '', ''].map(csvCell).join(','));
@@ -463,7 +467,7 @@ function startBatch() {
 
   const rawAgeStr = ageEl.value.trim();
   const parsedAge = rawAgeStr === '' ? 16.65 : Number(rawAgeStr);
-  const age = Number.isFinite(parsedAge) ? Math.max(0.5, Math.min(100, parsedAge)) : 16.65;
+  const age = Number.isFinite(parsedAge) ? Math.max(0.5, Math.min(500, parsedAge)) : 16.65;
   ageEl.value = String(age);
 
   const alphaRaw = parseClampedOpt(ovAlpha, 2.0, 12.5);

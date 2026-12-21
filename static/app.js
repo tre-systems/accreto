@@ -1624,6 +1624,8 @@ async function boot() {
     const measureRate = createSpeedMeter();
     const stageGas = document.getElementById('stage-gas');
     const stageSnow = document.getElementById('stage-snow');
+    const stageStarLost = document.getElementById('stage-star-lost');
+    const stageEjected = document.getElementById('stage-ejected');
     const stageLate = document.getElementById('stage-late');
     const stageImpacts = document.getElementById('stage-impacts');
     expandInspector.addEventListener('click', () => {
@@ -1685,6 +1687,8 @@ async function boot() {
         }
         stageGas.textContent = gasPct;
         stageSnow.textContent = formatAuLabel(tel.snow_line_au);
+        if (stageStarLost) stageStarLost.textContent = String(tel.accreted_by_star_count ?? 0);
+        if (stageEjected) stageEjected.textContent = String(tel.ejected_count ?? 0);
       }
 
       if (!analysis.active && !chartCard.hidden) {

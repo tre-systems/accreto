@@ -233,8 +233,8 @@ impl HeadlessSystem {
     }
 
     pub fn run_to(&mut self, age: f64) -> Result<String, JsValue> {
-        if !age.is_finite() || age < self.0.age_myr - 1e-10 || age > 100. {
-            return Err(AppError::Config("Expected a later age up to 100 Myr".into()).into());
+        if !age.is_finite() || age < self.0.age_myr - 1e-10 || age > 500. {
+            return Err(AppError::Config("Expected a later age up to 500 Myr".into()).into());
         }
         while self.0.age_myr + 1e-10 < age {
             self.0.step_until(0.05, 10., age);

@@ -45,8 +45,8 @@ self.onmessage = ({ data }) => {
       );
     }
 
-    const target = Math.max(0.1, Math.min(100, Number(age) || 10));
-    const chunks = Math.max(4, Math.min(20, Math.round(target)));
+    const target = Math.max(0.1, Math.min(500, Number(age) || 10));
+    const chunks = Math.max(4, Math.min(40, Math.round(target / (target > 50 ? 5 : 1))));
     let snapJson = '';
     for (let i = 1; i <= chunks; i++) {
       const nextAge = i === chunks ? target : (target * i) / chunks;

@@ -477,6 +477,8 @@ def check(browser, base, downloads):
     assert js("return document.getElementById('epoch-guide').getBoundingClientRect().left < 40")
     assert element("stage-late").text + " since gas cutoff" in late
     assert int(element("stage-impacts").text) >= 0
+    assert int(element("stage-star-lost").text) >= 0
+    assert int(element("stage-ejected").text) >= 0
     assert element("stage-orbits").text.removesuffix(" yr") + " orbital yr" in late
     assert not element("error-banner").is_displayed()
     print("Post-gas clocks, collision count and mobile layout passed", late)
@@ -606,6 +608,7 @@ def check(browser, base, downloads):
     browser.get(base + "batch")
     wait.until(lambda _: element("batch-run-btn").is_displayed())
     assert js("return getComputedStyle(document.querySelector('.batch-overrides')).borderLeftWidth") == "0px"
+    assert element("batch-age").get_attribute("max") == "500"
     Select(element("batch-count")).select_by_value("4")
     age_input = element("batch-age")
     age_input.clear()
