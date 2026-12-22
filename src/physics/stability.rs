@@ -215,7 +215,7 @@ impl Simulation {
             .unwrap_or_else(|| "standard".into());
         let mut out = String::with_capacity(2048);
         out.push_str(&format!(
-            "# Accreto CSV · scenario={} · seed={} · collection={} · physics=V{} · model={} · age_myr={:.4} · orbital_yr={:.2} · gas_frac={:.5} · star_msun={:.3} · disk_mmsn={:.3} · slope={:.2} · z_solar={:.3} · alpha={:.6}\n",
+            "# Accreto CSV · scenario={} · seed={} · collection={} · physics=V{} · model={} · age_myr={:.4} · orbital_yr={:.2} · gas_frac={:.5} · star_msun={:.3} · disk_mmsn={:.3} · slope={:.2} · z_solar={:.3} · lt_myr={:.2} · mig={:.2} · alpha={:.6}\n",
             snap.scenario.as_str(),
             snap.seed_str,
             snap.naming_collection,
@@ -231,6 +231,8 @@ impl Simulation {
             self.config.disk_mass_mmsn,
             self.config.sigma_slope,
             self.config.metallicity,
+            self.config.disk_lifetime_myr,
+            self.config.migration_strength,
             self.config.alpha_visc,
         ));
         out.push_str("id,label,kind,mass_me,mass_mj,radius_re,density_g_cm3,a_au,e,i_deg,birth_a_au,temp_k,iron_pct,silicate_pct,water_pct,gas_pct,impacts,in_hz,orbit_in_hz\n");
@@ -400,10 +402,12 @@ mod tests {
         assert_eq!(rows.len(), 2, "only star + bound body should be exported");
 
         let csv = sim.export_planets_csv();
+        let header = csv.lines().next().unwrap_or("");
         assert!(
-            csv.contains("model=kanagawa"),
-            "CSV header must use canonical kebab-case model slug, got: {}",
-            csv.lines().next().unwrap_or("")
+            header.contains("model=kanagawa")
+                && header.contains("lt_myr=4.80")
+                && header.contains("mig=0.55"),
+            "CSV header must include canonical model slug, lifetime, and migration, got: {header}",
         );
     }
 }

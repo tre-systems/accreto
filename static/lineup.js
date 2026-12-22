@@ -1166,11 +1166,11 @@ export function createSystemLineup(canvasEl, tooltipEl, liveEl, onPickBodyId) {
     if (lastTel) draw(lastTel);
   };
 
-  const exportPoster = async (tel = lastTel) => {
+  const exportPoster = async (tel = lastTel, cfg = null) => {
     if (!tel || exportingPoster) return false;
     exportingPoster = true;
     try {
-      return await savePoster(tel, showSolarRef);
+      return await savePoster(tel, showSolarRef, cfg);
     } finally {
       exportingPoster = false;
     }

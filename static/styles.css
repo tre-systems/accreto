@@ -2465,6 +2465,7 @@ kbd {
 #analysis-speed { accent-color: var(--accent); width: min(145px, 37vw); }
 #analysis-rate { min-width: 65px; text-align: right; }
 .analysis-meta { justify-content: space-between; color: #aebedb; }
+#analysis-disk { flex: 1 0 100%; font-size: 11px; color: var(--ink-dim); margin-top: -4px; }
 .analysis-plot { flex: 1 0 350px; position: relative; }
 #analysis-canvas { width: 100%; height: 100%; display: block; position: absolute; cursor: crosshair; }
 .analysis-legend { justify-content: center; }

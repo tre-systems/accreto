@@ -1,4 +1,4 @@
-import { PLANET_MASS, bodyColor, countLabel, formationLabel } from './display.js';
+import { PLANET_MASS, bodyColor, countLabel, formatDiskParams, formationLabel } from './display.js';
 
 // Use the unsmoothed, host-centred elements at the sampled age.
 const EARTH_MASS_IN_SOLAR = 3.0034896e-6;
@@ -412,6 +412,11 @@ export function createAnalysis({ app, markDirty, follow, signal }) {
     const experiment = tel.profile && tel.profile !== 'standard' ? ' · ' + formationLabel(tel.profile) : '';
     const fine = tel.fine_orbits && tel.post_gas_years != null ? ' · Fine steps' : '';
     el('system').textContent = tel.scenario_label + experiment + fine + ' · V' + tel.physics_version + ' · Seed ' + tel.seed_str;
+    const diskEl = el('disk');
+    if (diskEl && typeof app.config_json === 'function') {
+      const diskText = formatDiskParams(JSON.parse(app.config_json()), { includeStar: true });
+      diskEl.textContent = diskText ? 'Initial disk · ' + diskText : '';
+    }
     const merged = tel.giant_mergers ? ' · ' + countLabel(tel.giant_mergers, 'giant merger') : '';
     const late = tel.post_gas_years == null ? '' : ' · ' + tel.post_gas_years.toFixed(1) + ' yr since gas cutoff';
     el('time').textContent = tel.age_myr.toFixed(2) + ' Myr · ' + tel.orbital_years.toFixed(1) + ' orbital yr' + late + merged;

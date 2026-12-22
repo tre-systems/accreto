@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { closestSpacing, inventory } from '../static/analysis.js';
+import { formatDiskParams, formationLabel } from '../static/display.js';
 import { table } from './study-data.mjs';
 
 test('mutual Hill spacing follows the closest counted neighbour and reports radial overlap', () => {
@@ -215,4 +216,38 @@ test('the prescribed migration table uses six matched 48-step sweeps per cell', 
       assert.ok(guide.includes('<tr><td>' + label + '</td><td>' + means.join('</td><td>') + '</td></tr>'), label);
     }
   }
+});
+
+test('formatDiskParams stamps reproducible initial disk and stellar settings for Analysis and Posters', () => {
+  const solarHalfZ = {
+    star_architecture: 'single',
+    star_mass_solar: 1.0,
+    disk_mass_mmsn: 1.25,
+    metallicity: 0.5,
+    disk_lifetime_myr: 4.8,
+    migration_strength: 0.55,
+    alpha_visc: 4e-4,
+    sigma_slope: 1.0,
+  };
+  assert.equal(
+    formatDiskParams(solarHalfZ, { includeStar: true }),
+    '1.00 M☉ · 1.25× MMSN · 0.50 Z☉ · 4.8 Myr · 0.55× mig · α 4.0×10⁻⁴ · Σ ∝ r⁻1.00',
+  );
+  assert.equal(
+    formatDiskParams(solarHalfZ, { includeStar: false }),
+    '1.25× MMSN · 0.50 Z☉ · 4.8 Myr · 0.55× mig · α 4.0×10⁻⁴ · Σ ∝ r⁻1.00',
+  );
+  assert.equal(
+    formatDiskParams({
+      ...solarHalfZ,
+      star_architecture: 'trinary',
+      star_mass_solar: 0.95,
+      companion_mass_solar: 0.42,
+      outer_star_mass_solar: 0.62,
+      sigma_slope: 1.5,
+    }, { includeStar: true }),
+    '0.95+0.42+0.62 M☉ · 1.25× MMSN · 0.50 Z☉ · 4.8 Myr · 0.55× mig · α 4.0×10⁻⁴ · Σ ∝ r⁻1.50',
+  );
+  assert.equal(formatDiskParams(null), '');
+  assert.equal(formationLabel('standard'), 'Standard');
 });

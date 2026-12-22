@@ -1,18 +1,18 @@
-import { EMBRYO_MASS, countLabel, formatAge, formatAuLabel, formatMass } from './display.js';
+import { EMBRYO_MASS, countLabel, formatAge, formatAuLabel, formatDiskParams, formatMass, formationLabel } from './display.js';
 import { SOLAR_SYSTEM_REF, computeNiceLogTicks, evaluateRungBounds, lineupBodies, packLineup } from './layout.js';
 import { drawCompanionStarOn, drawMoonsOn, drawPlanetSphereOn, hash01, starPaletteForTemp } from './portraits.js';
 
 const WIDTH = 1600;
 const HEIGHT = 540;
 
-export async function savePoster(tel, showSolarRef) {
+export async function savePoster(tel, showSolarRef, cfg = null) {
   const canvas = document.createElement('canvas');
   canvas.width = WIDTH;
   canvas.height = HEIGHT;
   try {
     const ctx = canvas.getContext('2d');
     if (!ctx) return false;
-    drawPoster(ctx, tel, showSolarRef);
+    drawPoster(ctx, tel, showSolarRef, cfg);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
     if (!blob) return false;
     const url = URL.createObjectURL(blob);
@@ -34,7 +34,7 @@ export async function savePoster(tel, showSolarRef) {
   }
 }
 
-function drawPoster(c, tel, showSolarRef) {
+function drawPoster(c, tel, showSolarRef, cfg = null) {
   const W = WIDTH;
   const H = HEIGHT;
   const pStars = tel.stars || [];
@@ -90,11 +90,20 @@ function drawPoster(c, tel, showSolarRef) {
   c.fillStyle = 'rgba(199, 210, 254, 0.78)';
   c.font = '500 13px -apple-system, BlinkMacSystemFont, sans-serif';
   const collectionTag = tel.naming_collection ? `  ·  ${tel.naming_collection}` : '';
+  const modelTag = tel.profile ? `  ·  ${formationLabel(tel.profile)}` : '';
   c.fillText(
-    `Epoch ${tel.epoch_label}  ·  ${formatAge(tel.age_myr || 0)}  ·  ${starSummary}${collectionTag}  ·  Seed ${tel.seed_str || ''}  ·  V${tel.physics_version}`,
+    `Epoch ${tel.epoch_label}  ·  ${formatAge(tel.age_myr || 0)}  ·  ${starSummary}${collectionTag}${modelTag}  ·  Seed ${tel.seed_str || ''}  ·  V${tel.physics_version}`,
     42,
-    56,
+    55,
   );
+  if (cfg) {
+    const diskText = formatDiskParams(cfg, { includeStar: false });
+    if (diskText) {
+      c.fillStyle = 'rgba(174, 190, 219, 0.72)';
+      c.font = '500 11.5px -apple-system, BlinkMacSystemFont, sans-serif';
+      c.fillText(`Initial disk  ·  ${diskText.replaceAll(' · ', '  ·  ')}`, 42, 74);
+    }
+  }
 
   // Shared top-band collision registry (HZ, Snow Line, Belts)
   const topBand = [];

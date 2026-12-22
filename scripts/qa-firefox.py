@@ -108,6 +108,8 @@ def check(browser, base, downloads):
     click("chart-analysis")
     wait.until(lambda _: "orbital yr" in element("analysis-time").text)
     assert "20260708" in element("analysis-system").text
+    disk_meta = element("analysis-disk").text
+    assert "Initial disk" in disk_meta and "MMSN" in disk_meta and "Z☉" in disk_meta
     assert element("analysis-play").get_attribute("aria-label") == "Resume simulation"
     assert element("analysis-rate").text == "100×"
     plot = element("analysis-canvas")

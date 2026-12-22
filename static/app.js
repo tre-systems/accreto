@@ -1306,7 +1306,8 @@ async function boot() {
       if (halted || !app) return;
       try {
         const tel = JSON.parse(app.telemetry_json());
-        const ok = await lineup.exportPoster(tel);
+        const cfg = JSON.parse(app.config_json());
+        const ok = await lineup.exportPoster(tel, cfg);
         toast(ok ? 'System portrait PNG saved' : 'Poster export unavailable');
       } catch {
         toast('Poster export unavailable');

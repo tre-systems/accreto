@@ -23,10 +23,46 @@ export const countLabel = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 // Look up the active configuration, even when the settings drawer contains an unapplied draft.
 export function formationLabel(profile) {
-  for (const option of document.getElementById('formation-model').options) {
-    if (option.value === profile) return option.label;
+  if (typeof document !== 'undefined') {
+    const select = document.getElementById('formation-model');
+    for (const option of select?.options || []) {
+      if (option.value === profile) return option.label;
+    }
   }
-  return profile;
+  return profile === 'standard' ? 'Standard' : profile;
+}
+
+/** Compact, reproducible summary of the initial disk/stellar configuration. */
+export function formatDiskParams(cfg, { includeStar = false } = {}) {
+  if (!cfg) return '';
+  const parts = [];
+  if (includeStar && Number.isFinite(cfg.star_mass_solar)) {
+    const arch = cfg.star_architecture || 'single';
+    if (
+      arch === 'trinary' &&
+      Number.isFinite(cfg.companion_mass_solar) &&
+      Number.isFinite(cfg.outer_star_mass_solar)
+    ) {
+      parts.push(
+        `${cfg.star_mass_solar.toFixed(2)}+${cfg.companion_mass_solar.toFixed(2)}+${cfg.outer_star_mass_solar.toFixed(2)} M☉`,
+      );
+    } else if (
+      (arch === 'close-binary' || arch === 'wide-binary') &&
+      Number.isFinite(cfg.companion_mass_solar)
+    ) {
+      parts.push(`${cfg.star_mass_solar.toFixed(2)}+${cfg.companion_mass_solar.toFixed(2)} M☉`);
+    } else {
+      parts.push(`${cfg.star_mass_solar.toFixed(2)} M☉`);
+    }
+  }
+  if (Number.isFinite(cfg.disk_mass_mmsn)) parts.push(`${cfg.disk_mass_mmsn.toFixed(2)}× MMSN`);
+  if (Number.isFinite(cfg.metallicity)) parts.push(`${cfg.metallicity.toFixed(2)} Z☉`);
+  if (Number.isFinite(cfg.disk_lifetime_myr)) parts.push(`${cfg.disk_lifetime_myr.toFixed(1)} Myr`);
+  if (Number.isFinite(cfg.migration_strength)) parts.push(`${cfg.migration_strength.toFixed(2)}× mig`);
+  if (Number.isFinite(cfg.alpha_visc)) parts.push(`α ${(cfg.alpha_visc * 1e4).toFixed(1)}×10⁻⁴`);
+  const slope = Number.isFinite(cfg.sigma_slope) ? cfg.sigma_slope : 1.0;
+  parts.push(`Σ ∝ r⁻${slope.toFixed(2)}`);
+  return parts.join(' · ');
 }
 
 export const prefersReducedMotion = () =>
