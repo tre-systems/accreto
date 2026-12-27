@@ -419,7 +419,7 @@ fn compute_mass_concentration_sc(planets: &[&BodyRecord]) -> Option<f64> {
         .iter()
         .map(|p| p.mass_me * (center - p.a_au.log10()).powi(2))
         .sum();
-    (denom > 0.).then(|| total / denom)
+    (denom > 0.).then_some(total / denom)
 }
 
 fn mutual_hill_k(p1: &BodyRecord, p2: &BodyRecord, m_star: f64) -> f64 {
